@@ -60,6 +60,7 @@ const RestaurantFoodCost = lazy(() => import('./pages/admin/restaurant/Restauran
 const RestaurantReservations = lazy(() => import('./pages/admin/restaurant/RestaurantReservations'))  // R8.1
 const RestaurantDashboard = lazy(() => import('./pages/admin/restaurant/RestaurantDashboard'))  // bosh sahifa
 const RestaurantTerminals = lazy(() => import('./pages/admin/restaurant/RestaurantTerminals'))  // R6.1
+const RestaurantDelivery = lazy(() => import('./pages/admin/restaurant/RestaurantDelivery'))  // R8.2
 const WaiterApp = lazy(() => import('./pages/waiter/WaiterApp'))  // R6.1: ofitsiant plansheti (PIN bilan)
 const Tariflar        = lazy(() => import('./pages/admin/Tariflar'))
 const MarketplaceAgents = lazy(() => import('./pages/admin/MarketplaceAgents'))
@@ -190,6 +191,7 @@ export default function App() {
             <Route path="restaurant/stop-list" element={<PrivateRoute roles={RESTAURANT_ROUTE_ROLES}><FeatureGate feature="restaurant"><Suspense fallback={<PageLoader />}><RestaurantStopList /></Suspense></FeatureGate></PrivateRoute>} />
             <Route path="restaurant/production" element={<PrivateRoute roles={RESTAURANT_ROUTE_ROLES}><FeatureGate feature="restaurant"><Suspense fallback={<PageLoader />}><RestaurantProduction /></Suspense></FeatureGate></PrivateRoute>} />
             <Route path="restaurant/food-cost" element={<PrivateRoute roles={RESTAURANT_ROUTE_ROLES}><FeatureGate feature="restaurant"><Suspense fallback={<PageLoader />}><RestaurantFoodCost /></Suspense></FeatureGate></PrivateRoute>} />
+            <Route path="restaurant/delivery" element={<PrivateRoute roles={RESTAURANT_ROUTE_ROLES}><FeatureGate feature="restaurant"><Suspense fallback={<PageLoader />}><RestaurantDelivery /></Suspense></FeatureGate></PrivateRoute>} />
             <Route path="restaurant/reservations" element={<PrivateRoute roles={RESTAURANT_ROUTE_ROLES}><FeatureGate feature="restaurant"><Suspense fallback={<PageLoader />}><RestaurantReservations /></Suspense></FeatureGate></PrivateRoute>} />
             <Route path="restaurant/dashboard" element={<PrivateRoute roles={RESTAURANT_ROUTE_ROLES}><FeatureGate feature="restaurant"><Suspense fallback={<PageLoader />}><RestaurantDashboard /></Suspense></FeatureGate></PrivateRoute>} />
             <Route path="restaurant/print" element={<PrivateRoute roles={RESTAURANT_ROUTE_ROLES}><FeatureGate feature="restaurant"><Suspense fallback={<PageLoader />}><RestaurantPrintStation /></Suspense></FeatureGate></PrivateRoute>} />

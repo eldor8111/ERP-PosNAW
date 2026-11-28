@@ -7,7 +7,7 @@ from typing import Optional, List
 from decimal import Decimal
 from urllib.parse import parse_qsl
 
-from fastapi import APIRouter, Depends, HTTPException, Header  # type: ignore
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Header  # type: ignore
 from sqlalchemy.orm import Session  # type: ignore
 from pydantic import BaseModel  # type: ignore
 
@@ -172,6 +172,24 @@ def shop_info(company_id: int, db: Session = Depends(get_db)):
         # Qoldiqsiz mahsulotlarga buyurtma ruxsati (CRM sozlamasi) —
         # frontend savat cheklovini shu bayroqqa qarab qo'llaydi.
         "allow_out_of_stock": company.shop_allow_out_of_stock_orders is not False,
+        # R8.2: restoran korxonasida Mini App restoran menyusini ko'rsatadi
+        **_restaurant_info(db, company),
+    }
+
+
+def _restaurant_info(db: Session, company) -> dict:
+    from app.services.restaurant import is_restaurant_company, restaurant_settings_of
+    from app.services.restaurant_tariff import feature_on
+    if not is_restaurant_company(company) or not feature_on(db, company.id, "delivery"):
+        return {"restaurant": False}
+    st = restaurant_settings_of(company)
+    from app.services.restaurant_delivery import online_branches
+    return {
+        "restaurant": True,
+        "delivery_enabled": bool(st.get("delivery_enabled", True)),
+        "takeaway_enabled": bool(st.get("takeaway_enabled", True)),
+        "restaurant_branches": [{"id": b.id, "name": b.name, "address": b.address, "phone": b.phone}
+                                for b in online_branches(db, company.id)],
     }
 
 
@@ -559,3 +577,102 @@ def shop_create_order(
         "orders_count": len(created_orders),
         "order_ids": [o.id for o in created_orders],
     }
+
+
+# ── R8.2: restoran (Telegram Mini App) ───────────────────────────
+
+class RestCartItemIn(BaseModel):
+    product_id: int
+    quantity: int
+    modifiers: Optional[List[int]] = None
+    comment: Optional[str] = None
+
+
+class RestOrderIn(BaseModel):
+    order_type: str = "delivery"          # delivery | takeaway
+    branch_id: Optional[int] = None
+    items: List[RestCartItemIn]
+    address: Optional[str] = None
+    lat: Optional[float] = None
+    lng: Optional[float] = None
+    phone: Optional[str] = None
+    pay_method: Optional[str] = "cash"
+    comment: Optional[str] = None
+
+
+class RestQuoteIn(BaseModel):
+    order_type: str = "delivery"
+    branch_id: Optional[int] = None
+    lat: Optional[float] = None
+    lng: Optional[float] = None
+    subtotal: float = 0
+
+
+def _rest_ctx(db: Session, company_id: int, x_init_data, u, t):
+    company, customer = _resolve_shop_context(db, company_id, x_init_data, u, t)
+    if not _restaurant_info(db, company).get("restaurant"):
+        raise HTTPException(status_code=404, detail="Restoran buyurtmasi yoqilmagan")
+    from app.services.restaurant import restaurant_settings_of
+    return company, customer, restaurant_settings_of(company)
+
+
+@router.get("/{company_id}/restaurant/menu")
+def shop_restaurant_menu(
+    company_id: int,
+    branch_id: Optional[int] = None,
+    u: Optional[str] = None,
+    t: Optional[str] = None,
+    db: Session = Depends(get_db),
+    x_init_data: Optional[str] = Header(None, alias="X-Init-Data"),
+):
+    from app.services import restaurant_delivery as dlv
+    company, customer, settings = _rest_ctx(db, company_id, x_init_data, u, t)
+    bid = dlv.resolve_branch(db, company, customer, branch_id)
+    return dlv.public_menu(db, company, bid, settings)
+
+
+@router.post("/{company_id}/restaurant/quote")
+def shop_restaurant_quote(
+    company_id: int,
+    data: RestQuoteIn,
+    u: Optional[str] = None,
+    t: Optional[str] = None,
+    db: Session = Depends(get_db),
+    x_init_data: Optional[str] = Header(None, alias="X-Init-Data"),
+):
+    from app.services import restaurant_delivery as dlv
+    company, customer, settings = _rest_ctx(db, company_id, x_init_data, u, t)
+    bid = dlv.resolve_branch(db, company, customer, data.branch_id)
+    return dlv.quote(db, company, settings, bid, data.order_type, data.lat, data.lng, data.subtotal)
+
+
+@router.post("/{company_id}/restaurant/order", status_code=201)
+def shop_restaurant_order(
+    company_id: int,
+    data: RestOrderIn,
+    bg: BackgroundTasks,
+    u: Optional[str] = None,
+    t: Optional[str] = None,
+    db: Session = Depends(get_db),
+    x_init_data: Optional[str] = Header(None, alias="X-Init-Data"),
+):
+    from app.services import restaurant_delivery as dlv
+    company, customer, settings = _rest_ctx(db, company_id, x_init_data, u, t)
+    o = dlv.create_online_order(db, company, customer, settings, data.model_dump())
+    db.commit()
+    db.refresh(o)
+    bg.add_task(dlv.notify_customer, db, o.id, "new" if o.delivery_status == "new" else "accepted")
+    return dlv.customer_order_out(o)
+
+
+@router.get("/{company_id}/restaurant/orders")
+def shop_restaurant_orders(
+    company_id: int,
+    u: Optional[str] = None,
+    t: Optional[str] = None,
+    db: Session = Depends(get_db),
+    x_init_data: Optional[str] = Header(None, alias="X-Init-Data"),
+):
+    from app.services import restaurant_delivery as dlv
+    company, customer, _ = _rest_ctx(db, company_id, x_init_data, u, t)
+    return [dlv.customer_order_out(o) for o in dlv.customer_orders(db, company.id, customer.id)]

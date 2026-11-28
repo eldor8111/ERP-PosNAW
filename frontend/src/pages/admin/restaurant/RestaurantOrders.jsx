@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { Plus, Minus, Search, X, Send, Printer, Lock, Unlock, Percent, ArrowRightLeft, Merge, Ban, KeyRound, ShoppingBag, Wallet, Trash2, Split } from 'lucide-react';
 import { fiscalizeAndPrint, registerReturn } from '../../../api/hippoLocal';
@@ -213,6 +214,7 @@ function PrecheckView({ order, onClose, t }) {
         <div className="flex justify-between"><span>{t('restOrd.subtotal')}</span><span>{money(order.subtotal)}</span></div>
         {order.discount_amount > 0 && <div className="flex justify-between"><span>{t('restOrd.discount')}</span><span>-{money(order.discount_amount)}</span></div>}
         {order.service_amount > 0 && <div className="flex justify-between"><span>{t('restOrd.service')} {order.service_pct}%</span><span>{money(order.service_amount)}</span></div>}
+        {order.delivery_fee > 0 && <div className="flex justify-between"><span>{t('restOrd.deliveryFee')}</span><span>{money(order.delivery_fee)}</span></div>}
         <div className="flex justify-between font-bold text-sm"><span>{t('restOrd.total')}</span><span>{money(order.total)}</span></div>
       </div>
       <div className="flex justify-end gap-2">
@@ -589,6 +591,14 @@ function OrderPanel({ orderId, menu, categories, tables, onClose, onChanged, t }
               <div className="flex justify-between text-slate-600"><span>{t('restOrd.subtotal')}</span><span className="tabular-nums">{money(order.subtotal)}</span></div>
               {order.discount_amount > 0 && <div className="flex justify-between text-slate-600"><span>{t('restOrd.discount')}{order.discount_pct ? ` ${order.discount_pct}%` : ''}</span><span className="tabular-nums">-{money(order.discount_amount)}</span></div>}
               {order.service_amount > 0 && <div className="flex justify-between text-slate-600"><span>{t('restOrd.service')} {order.service_pct}%</span><span className="tabular-nums">{money(order.service_amount)}</span></div>}
+              {order.delivery_fee > 0 && <div className="flex justify-between text-slate-600"><span>{t('restOrd.deliveryFee')}</span><span className="tabular-nums">{money(order.delivery_fee)}</span></div>}
+              {order.delivery_status && (
+                <div className="text-xs text-slate-500 border-t border-slate-100 pt-1 mt-1">
+                  {t('restOrd.onlineOrder')}: {order.customer_name || '-'}{order.contact_phone ? `, ${order.contact_phone}` : ''}
+                  {order.delivery_address ? `, ${order.delivery_address}` : ''}
+                  {order.pay_method ? `, ${order.pay_method === 'card' ? t('restDel.payCard') : t('restDel.payCash')}` : ''}
+                </div>
+              )}
               <div className="flex justify-between text-base font-bold text-slate-800"><span>{t('restOrd.total')}</span><span className="tabular-nums">{money(order.total)}</span></div>
             </div>
 
@@ -828,6 +838,16 @@ export default function RestaurantOrders({ fixedBranchId = null } = {}) {
   const [menu, setMenu] = useState([]);
   const [categories, setCategories] = useState([]);
   const [orderId, setOrderId] = useState(null);
+  // R8.2: yetkazish panelidan `?order=ID` bilan ochilganda chek darhol ochiladi
+  const [searchParams, setSearchParams] = useSearchParams();
+  useEffect(() => {
+    const id = Number(searchParams.get('order'));
+    if (!id) return;
+    setOrderId(id);
+    const next = new URLSearchParams(searchParams);
+    next.delete('order');
+    setSearchParams(next, { replace: true });
+  }, [searchParams, setSearchParams]);
   const [choose, setChoose] = useState(null);      // {table, orders}
   const [newFor, setNewFor] = useState(null);      // {table|null, order_type}
   const [resFor, setResFor] = useState(null);      // R8.1: {table, reservation}

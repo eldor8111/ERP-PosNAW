@@ -3,6 +3,7 @@ import axios from 'axios'
 import { ShoppingCart, Search, Plus, Minus, X, Package, CheckCircle2, Loader2, ClipboardList, Clock, Truck, AlertCircle, Wallet, CreditCard, Copy, Receipt, Menu, Store, ChevronRight, Download } from 'lucide-react'
 import { ECodeIconLight } from '../components/ECodeLogo'
 import { loadXLSX } from '../utils/excelLazy'
+import RestaurantShop from './RestaurantShop'
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8010/api'
 const fmt = (v) => Number(v || 0).toLocaleString('uz-UZ')
@@ -182,6 +183,8 @@ export default function TelegramShop() {
   const [branches, setBranches] = useState([])
   const [branchId, setBranchId] = useState(null)
   const [productsLoading, setProductsLoading] = useState(false)
+  // R8.2: restoran korxonasi — restoran menyusi ekrani (RestaurantShop)
+  const [restInfo, setRestInfo] = useState(null)
   const multiBranch = branches.length > 1
   const selectedBranch = branches.find(b => b.id === branchId) || branches[0] || null
 
@@ -209,6 +212,12 @@ export default function TelegramShop() {
       api.get(`/shop/${companyId}/categories`).then(r => r.data).catch(() => []),
     ]).then(([info, me, cats]) => {
       if (cancelled) return undefined
+      if (info?.restaurant) {
+        if (me) setMeData(me)
+        setRestInfo(info)
+        setLoading(false)
+        return undefined
+      }
       // T3.13: filial tanlovi — saqlangan tanlov -> mijoz filiali -> korxona standart filiali
       const list = Array.isArray(info?.branches) ? info.branches : []
       const valid = (id) => list.some(b => b.id === id)
@@ -448,6 +457,10 @@ export default function TelegramShop() {
         <Loader2 className="w-8 h-8 text-blue-500 animate-spin" />
       </div>
     )
+  }
+
+  if (restInfo && !error) {
+    return <RestaurantShop api={api} companyId={companyId} info={restInfo} me={meData} />
   }
 
   if (error) {

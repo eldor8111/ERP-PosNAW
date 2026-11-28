@@ -67,6 +67,22 @@ class RestaurantOrder(Base):
     # R5.0: E-Code POS Restoran oflayn ochgan chek — qurilmadagi identifikator va oflayn raqam (chekda ko'ringan)
     client_uuid = Column(String(40), nullable=True)
     offline_no = Column(String(20), nullable=True)
+    # R8.2: onlayn buyurtma (Telegram Mini App). source NULL — kassa/ofitsiant cheki.
+    # delivery_status: new -> accepted -> ready -> on_way -> delivered (olib ketishda on_way yo'q); bekor — status orqali
+    source = Column(String(20), nullable=True)
+    delivery_status = Column(String(20), nullable=True)
+    delivery_address = Column(String(500), nullable=True)
+    delivery_lat = Column(Numeric(10, 7), nullable=True)
+    delivery_lng = Column(Numeric(10, 7), nullable=True)
+    contact_phone = Column(String(32), nullable=True)
+    delivery_fee = Column(Numeric(16, 2), nullable=False, default=0, server_default="0")
+    zone_id = Column(Integer, ForeignKey("restaurant_delivery_zones.id", ondelete="SET NULL"), nullable=True)
+    courier_id = Column(Integer, ForeignKey("couriers.id", ondelete="SET NULL"), nullable=True, index=True)
+    pay_method = Column(String(20), nullable=True)      # mijoz tanlagan to'lov usuli (cash / card)
+    accepted_at = Column(DateTime, nullable=True)
+    ready_at = Column(DateTime, nullable=True)
+    on_way_at = Column(DateTime, nullable=True)
+    delivered_at = Column(DateTime, nullable=True)
 
     items = relationship("RestaurantOrderItem", back_populates="order", cascade="all, delete-orphan",
                          order_by="RestaurantOrderItem.id")
@@ -76,6 +92,7 @@ class RestaurantOrder(Base):
         CheckConstraint("status IN ('open','prechecked','paid','cancelled')", name="ck_rest_orders_status"),
         Index("ix_rest_orders_branch_status", "company_id", "branch_id", "status"),
         Index("uq_rest_orders_client_uuid", "company_id", "client_uuid", unique=True),
+        Index("ix_rest_orders_delivery", "company_id", "branch_id", "delivery_status"),
     )
 
 

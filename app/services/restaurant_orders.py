@@ -217,7 +217,7 @@ def recalc(db: Session, order: RestaurantOrder, settings: dict) -> None:
     base = subtotal - discount if settings.get("service_after_discount", True) else subtotal
     service = _money(base * pct / 100) if pct > 0 else ZERO
     order.subtotal, order.discount_amount, order.service_pct, order.service_amount = subtotal, discount, pct, service
-    order.total = subtotal - discount + service
+    order.total = subtotal - discount + service + _money(order.delivery_fee or 0)    # R8.2: yetkazish haqi
 
 
 def _station_of(db: Session, product: Product) -> Optional[int]:

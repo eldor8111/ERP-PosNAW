@@ -207,3 +207,27 @@ class Reservation(Base):
     created_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at = Column(DateTime, default=_now)
     updated_at = Column(DateTime, default=_now)
+
+
+class RestaurantDeliveryZone(Base):
+    """R8.2: yetkazish zonasi. kind 'radius' — filial nuqtasidan (center) radius_km ichida; 'polygon' — polygon
+    [[lat, lng], ...] ichida. Bir nechta zonaga tushsa sort_order (keyin narx) bo'yicha birinchisi olinadi.
+    free_from — buyurtma shu summadan oshsa yetkazish bepul; min_order — eng kam buyurtma summasi."""
+    __tablename__ = "restaurant_delivery_zones"
+
+    id = Column(Integer, primary_key=True, index=True)
+    company_id = Column(Integer, ForeignKey("companies.id", ondelete="CASCADE"), nullable=False, index=True)
+    branch_id = Column(Integer, ForeignKey("branches.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = Column(String(100), nullable=False)
+    kind = Column(String(10), nullable=False, default="radius", server_default="radius")
+    center_lat = Column(Numeric(10, 7), nullable=True)
+    center_lng = Column(Numeric(10, 7), nullable=True)
+    radius_km = Column(Numeric(8, 2), nullable=True)
+    polygon = Column(JSON, nullable=True)
+    fee = Column(Numeric(16, 2), nullable=False, default=0, server_default="0")
+    min_order = Column(Numeric(16, 2), nullable=False, default=0, server_default="0")
+    free_from = Column(Numeric(16, 2), nullable=True)
+    eta_min = Column(Integer, nullable=True)
+    sort_order = Column(Integer, nullable=False, default=0, server_default="0")
+    is_active = Column(Boolean, nullable=False, default=True, server_default="true")
+    created_at = Column(DateTime, default=_now)

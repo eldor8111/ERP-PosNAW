@@ -111,6 +111,14 @@ function buildNavGroups(t, alertsCount = 0, approvalsCount = 0) {
           icon: <ClipboardList className="w-[18px] h-[18px]" />,
         },
         {
+          name: t('nav.restaurantDelivery') || 'Yetkazish',
+          path: '/admin/restaurant/delivery',
+          feature: 'restaurant',
+          restFeature: 'delivery',
+          roles: ROLE_GROUPS.SALES,
+          icon: <Truck className="w-[18px] h-[18px]" />,
+        },
+        {
           name: t('nav.restaurantReservations') || 'Bron',
           path: '/admin/restaurant/reservations',
           feature: 'restaurant',

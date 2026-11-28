@@ -7,7 +7,7 @@ qurilmada o'zgargan bo'lsa 409 `ORDER_CHANGED` (13-bo'lim, optimistik qulf).
 from datetime import datetime, timezone
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
@@ -188,9 +188,36 @@ def _order_out(db: Session, o: RestaurantOrder, settings: dict) -> dict:
         "refunded_amount": _f(o.refunded_amount or 0), "refunds": o.refunds or [],
         "locked": o.status == "prechecked" and bool(settings.get("precheck_lock", True)),
         "client_uuid": o.client_uuid, "offline_no": o.offline_no,     # R5.0: desktop oflayn chek
+        **_delivery_out(db, o),                                          # R8.2: onlayn buyurtma
         "deposit": _deposit_of(db, o),
         "items": [_item_out(it) for it in o.items],
     }
+
+
+def _delivery_out(db: Session, o: RestaurantOrder) -> dict:
+    out = {"source": o.source, "delivery_fee": _f(o.delivery_fee or 0)}
+    if o.source is None and o.order_type != "delivery":
+        return out
+    cust = courier = None
+    if o.customer_id:
+        from app.models.customer import Customer
+        cust = db.get(Customer, o.customer_id)
+    if o.courier_id:
+        from app.models.courier import Courier
+        courier = db.get(Courier, o.courier_id)
+    out.update({
+        "delivery_status": o.delivery_status, "delivery_address": o.delivery_address,
+        "delivery_lat": _f(o.delivery_lat) if o.delivery_lat is not None else None,
+        "delivery_lng": _f(o.delivery_lng) if o.delivery_lng is not None else None,
+        "contact_phone": o.contact_phone or (cust.phone if cust else None),
+        "customer_id": o.customer_id, "customer_name": cust.name if cust else None,
+        "zone_id": o.zone_id, "pay_method": o.pay_method,
+        "courier_id": o.courier_id, "courier_name": courier.name if courier else None,
+        "courier_phone": courier.phone if courier else None,
+        "accepted_at": _iso(o.accepted_at), "ready_at": _iso(o.ready_at), "on_way_at": _iso(o.on_way_at),
+        "delivered_at": _iso(o.delivered_at),
+    })
+    return out
 
 
 def _deposit_of(db: Session, o: RestaurantOrder) -> float:
@@ -412,10 +439,14 @@ def unlock(order_id: int, payload: ApprovalIn, version: Optional[int] = None, db
 
 
 @router.post("/orders/{order_id}/cancel")
-def cancel_order(order_id: int, payload: CancelIn, version: Optional[int] = None, db: Session = Depends(get_db),
-                 user: User = Depends(get_current_user), ctx: BranchContext = Depends(get_branch_context)):
+def cancel_order(order_id: int, payload: CancelIn, bg: BackgroundTasks, version: Optional[int] = None,
+                 db: Session = Depends(get_db), user: User = Depends(get_current_user),
+                 ctx: BranchContext = Depends(get_branch_context)):
     o, settings = _ctx_order(db, user, ctx, order_id, version)
     svc.cancel_order(db, user, o, settings, payload.reason, payload.note, _approval(payload.approval))
+    if o.delivery_status is not None:                    # R8.2: onlayn buyurtma bekor bo'lsa mijozga xabar
+        from app.services.restaurant_delivery import notify_customer
+        bg.add_task(notify_customer, db, o.id, "cancelled")
     return _done(db, o, settings)
 
 
@@ -507,6 +538,14 @@ def _fiscal_payload(db: Session, o: RestaurantOrder) -> dict:
                      "vat_rate_type": getattr(sp.vat_rate_type, "value", None),
                      "vat_percent": _vat_percent(sp, default_vat),
                      "unit_price": float(o.service_amount), "quantity": 1.0, "discount": 0.0})
+    if o.delivery_fee and Decimal(str(o.delivery_fee)) > 0:                    # R8.2: yetkazish haqi qatori
+        from app.services.restaurant_payment import delivery_product
+        dp = delivery_product(db, o.company_id)
+        cart.append({"name": dp.name, "barcode": dp.barcode, "mxik_code": dp.mxik_code or "",
+                     "package_code": dp.package_code,
+                     "vat_rate_type": getattr(dp.vat_rate_type, "value", None),
+                     "vat_percent": _vat_percent(dp, default_vat),
+                     "unit_price": float(o.delivery_fee), "quantity": 1.0, "discount": 0.0})
     # R8.1: depozit qatori fiskal modulga mijoz to'lagan usulda (reference: cash / card / ...) beriladi
     pays = [({**p, "type": p.get("reference") or "cash"} if p.get("type") == "deposit" else p) for p in (o.payments or [])]
     return {"cart": cart, "payments": pays, "discount": 0, "sale_id": o.sale_id}

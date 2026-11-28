@@ -13,6 +13,7 @@ from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal
 from typing import Optional
 
 from fastapi import HTTPException
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.core.audit import log_action
@@ -20,6 +21,7 @@ from app.models.product import Product
 from app.models.restaurant_order import RestaurantOrder, RestaurantOrderItem
 from app.models.sale import SaleItem
 from app.models.user import User
+from app.services.restaurant_payment import DELIVERY_SKU
 
 ZERO = Decimal("0")
 CENT = Decimal("0.01")
@@ -80,7 +82,9 @@ def plan_refund(db: Session, order: RestaurantOrder, lines: Optional[list]) -> d
         service_qty = rem_srv if full_rest else min(rem_srv, _q(share, Decimal("0.001"), ROUND_DOWN))
     discount_total = Decimal(str(order.discount_amount or 0))
     if full_rest:
-        amount = _q(Decimal(str(order.total or 0)) - refunded_before, CENT, ROUND_DOWN)
+        # R8.2: yetkazish haqi (xizmat ko'rsatilgan) qaytarilmaydi
+        fee = Decimal(str(order.delivery_fee or 0))
+        amount = _q(Decimal(str(order.total or 0)) - fee - refunded_before, CENT, ROUND_DOWN)
         discount = gross + service_amount * service_qty - amount
     else:
         discount = _q(discount_total * share)
@@ -93,7 +97,8 @@ def _service_sale_item(db: Session, order: RestaurantOrder) -> Optional[SaleItem
     if not order.sale_id:
         return None
     return (db.query(SaleItem).join(Product, Product.id == SaleItem.product_id)
-            .filter(SaleItem.sale_id == order.sale_id, Product.item_kind == "service").first())
+            .filter(SaleItem.sale_id == order.sale_id, Product.item_kind == "service",
+                    or_(Product.sku.is_(None), Product.sku != DELIVERY_SKU)).first())   # R8.2: yetkazish qatori emas
 
 
 def refund_order(db: Session, user: User, order: RestaurantOrder, settings: dict, *, lines: Optional[list],

@@ -94,7 +94,8 @@ def bootstrap(db: Session, user: User, branch_id: int, settings: dict) -> dict:
     mods = mod_svc.groups_by_product(db, cid, [p.id for p in items if p.item_kind == "dish"])
     open_orders = (db.query(RestaurantOrder).filter(RestaurantOrder.company_id == cid,
                                                     RestaurantOrder.branch_id == branch_id,
-                                                    RestaurantOrder.status.in_(("open", "prechecked")))
+                                                    RestaurantOrder.status.in_(("open", "prechecked")),
+                                                    RestaurantOrder.source.is_(None))    # R8.2: onlayn buyurtmalar webda
                    .order_by(RestaurantOrder.id).all())
     used_cats = {p.category_id for p in items if p.category_id}
     # oflayn fiskal chek (qurilmadagi fiskal modul) uchun: MXIK, o'lchov kodi, QQS foizi
@@ -105,8 +106,8 @@ def bootstrap(db: Session, user: User, branch_id: int, settings: dict) -> dict:
         return {"mxik_code": getattr(p, "mxik_code", None) or "", "package_code": getattr(p, "package_code", None),
                 "vat_percent": _vat_percent(p, default_vat)}
     # "Xizmat haqi" qatori (GET da yaratilmaydi; birinchi to'lovda serverning o'zi yaratadi)
-    sp = (db.query(Product).filter(Product.company_id == cid, Product.item_kind == "service",
-                                   Product.is_deleted == False).order_by(Product.id).first())  # noqa: E712
+    from app.services.restaurant_payment import find_service_product
+    sp = find_service_product(db, cid)
     return {
         "server_time": datetime.now(timezone.utc).isoformat(),
         "company": {"id": cid, "name": company.name if company else None,

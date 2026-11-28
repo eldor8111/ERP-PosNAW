@@ -26,6 +26,8 @@ ZERO = Decimal("0")
 CENT = Decimal("0.01")
 PAY_TYPES = ("cash", "card", "uzcard", "humo", "click", "payme", "uzum")
 SERVICE_PRODUCT_NAME = "Xizmat haqi"
+DELIVERY_PRODUCT_NAME = "Yetkazib berish"
+DELIVERY_SKU = "RM-DELIVERY"      # R8.2: yetkazish haqi qatori mahsuloti (nomi o'zgarsa ham shu kod bilan topiladi)
 MAX_DEPTH = 8
 
 
@@ -42,8 +44,7 @@ def _money(v) -> Decimal:
 def service_product(db: Session, company_id: int) -> Product:
     """Korxonaning "Xizmat haqi" qatori mahsuloti (item_kind='service', qoldiqsiz). Bo'lmasa yaratiladi.
     Fiskal chek uchun MXIK kodini korxona mahsulot kartasida o'zi kiritadi."""
-    p = db.query(Product).filter(Product.company_id == company_id, Product.item_kind == "service",
-                                 Product.is_deleted == False).order_by(Product.id).first()  # noqa: E712
+    p = find_service_product(db, company_id)
     if p is not None:
         return p
     from app.services.restaurant_menu import _new_code
@@ -51,6 +52,31 @@ def service_product(db: Session, company_id: int) -> Product:
                 unit="dona", sale_price=ZERO, cost_price=ZERO, sale_currency="UZS", cost_currency="UZS",
                 wholesale_currency="UZS", status=ProductStatus.active)
     p.sku = _new_code(db, company_id, "RM-", Product.sku)
+    p.barcode = _new_code(db, company_id, "29", Product.barcode)
+    db.add(p)
+    db.flush()
+    return p
+
+
+def find_service_product(db: Session, company_id: int) -> Optional[Product]:
+    """"Xizmat haqi" mahsuloti (yaratmaydi). Yetkazish haqi mahsuloti bunga kirmaydi."""
+    from sqlalchemy import or_
+    return (db.query(Product).filter(Product.company_id == company_id, Product.item_kind == "service",
+                                     Product.is_deleted == False,  # noqa: E712
+                                     or_(Product.sku.is_(None), Product.sku != DELIVERY_SKU))
+            .order_by(Product.id).first())
+
+
+def delivery_product(db: Session, company_id: int) -> Product:
+    """R8.2: "Yetkazib berish" qatori mahsuloti (item_kind='service', qoldiqsiz). Bo'lmasa yaratiladi."""
+    p = (db.query(Product).filter(Product.company_id == company_id, Product.sku == DELIVERY_SKU,
+                                  Product.is_deleted == False).first())  # noqa: E712
+    if p is not None:
+        return p
+    from app.services.restaurant_menu import _new_code
+    p = Product(company_id=company_id, name=DELIVERY_PRODUCT_NAME, item_kind="service", product_type="service",
+                unit="dona", sale_price=ZERO, cost_price=ZERO, sale_currency="UZS", cost_currency="UZS",
+                wholesale_currency="UZS", status=ProductStatus.active, sku=DELIVERY_SKU)
     p.barcode = _new_code(db, company_id, "29", Product.barcode)
     db.add(p)
     db.flush()
@@ -293,6 +319,10 @@ def pay_order(db: Session, user: User, order: RestaurantOrder, settings: dict, p
         sp = service_product(db, order.company_id)
         items.append({"product_id": sp.id, "quantity": Decimal("1"), "unit_price": _money(order.service_amount),
                       "price_manual": True, "discount": ZERO, "warehouse_id": wh.id})
+    if order.delivery_fee and Decimal(str(order.delivery_fee)) > 0:        # R8.2
+        dp = delivery_product(db, order.company_id)
+        items.append({"product_id": dp.id, "quantity": Decimal("1"), "unit_price": _money(order.delivery_fee),
+                      "price_manual": True, "discount": ZERO, "warehouse_id": wh.id})
 
     # Ingredientlar (to'lovda yechish rejimi yoki hali yechilmaganlar) — create_sale bilan bitta tranzaksiyada
     dish_cost = {}
@@ -333,6 +363,10 @@ def pay_order(db: Session, user: User, order: RestaurantOrder, settings: dict, p
         if it.status in ("sent", "cooking", "ready"):
             it.status = "served"
             it.served_at = it.served_at or now
+    # R8.2: onlayn olib ketish buyurtmasi to'langanda berilgan hisoblanadi (yetkazishda holat kuryer/operatordan)
+    if order.delivery_status is not None and order.order_type == "takeaway" and order.delivery_status != "delivered":
+        order.delivery_status = "delivered"
+        order.delivered_at = (created_at or now).replace(tzinfo=None) if (created_at or now).tzinfo else (created_at or now)
     from app.services.restaurant_orders import bump
     bump(order)
     rsv.close_for_order(db, order)

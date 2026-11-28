@@ -315,6 +315,48 @@ def courier_my_orders(
         SaleDelivery.delivered_at >= today_start,
     ).count()
 
+    # R8.2: restoran yetkazishlari (onlayn buyurtma, kuryerga biriktirilgan, hali yetkazilmagan)
+    from app.models.restaurant_order import RestaurantOrder
+    from app.models.branch import Branch as _Branch
+    rest = db.query(RestaurantOrder).filter(
+        RestaurantOrder.company_id == company.id,
+        RestaurantOrder.courier_id == courier.id,
+        RestaurantOrder.status != "cancelled",
+        RestaurantOrder.delivery_status.in_(("accepted", "ready", "on_way")),
+    ).order_by(RestaurantOrder.id).all()
+    for ro in rest:
+        cust = db.query(Customer.name, Customer.phone).filter(Customer.id == ro.customer_id).first() if ro.customer_id else None
+        br = db.get(_Branch, ro.branch_id)
+        groups[f"rest-{ro.id}"] = {
+            "group_id": f"rest-{ro.id}",
+            "source": "restaurant",
+            "sale_number": f"#{ro.daily_no}",
+            "status": "on_way" if ro.delivery_status == "on_way" else "assigned",
+            "customer_name": cust.name if cust else "—",
+            "customer_phone": ro.contact_phone or (cust.phone if cust else None),
+            "delivery_address": ro.delivery_address,
+            "delivery_lat": float(ro.delivery_lat) if ro.delivery_lat is not None else None,
+            "delivery_lng": float(ro.delivery_lng) if ro.delivery_lng is not None else None,
+            "payment_type": ro.pay_method,
+            "notes": ro.comment,
+            "delivery_fee": float(ro.delivery_fee or 0),
+            "total_amount": float(ro.total or 0),
+            "collect_amount": 0.0 if ro.status == "paid" else float(ro.total or 0),
+            "assigned_at": None,
+            "pickup_branch_name": br.name if br else None,
+            "pickup_address": br.address if br else None,
+            "items": [
+                {"product_name": it.name, "quantity": float(it.quantity),
+                 "total_amount": float(it.quantity) * (float(it.unit_price) + float(it.modifiers_total or 0))}
+                for it in ro.items if it.status != "cancelled"
+            ],
+        }
+    delivered_today += db.query(RestaurantOrder.id).filter(
+        RestaurantOrder.courier_id == courier.id,
+        RestaurantOrder.delivery_status == "delivered",
+        RestaurantOrder.delivered_at >= today_start.replace(tzinfo=None),
+    ).count()
+
     # T3.14: har guruhga olib ketish filiali (pickup_branch_name, pickup_address, ...)
     from app.routers.logistics import _Stop, _branches_map
     pickup_stops = {k: _Stop(k, orders=[o]) for k, o in first_orders.items()}
@@ -355,6 +397,8 @@ def courier_update_order_status(
 
     if group_id.startswith("sale-"):
         return _courier_update_sale_delivery(db, company, courier, group_id, data.status)
+    if group_id.startswith("rest-"):
+        return _courier_update_restaurant(db, bg, company, courier, group_id, data.status)
 
     if group_id.startswith("single-"):
         orders = db.query(Order).filter(
@@ -396,6 +440,34 @@ def courier_update_order_status(
         bg.add_task(maybe_create_sale_for_delivered_group, db, orders, acting)
 
     return {"message": "Status yangilandi", "status": data.status}
+
+
+def _courier_update_restaurant(db: Session, bg: BackgroundTasks, company, courier, group_id: str, status: str) -> dict:
+    """R8.2: restoran yetkazishi — holat chekda (delivery_status), to'lov kassada (pul kuryer orqali keladi)."""
+    from app.models.restaurant_order import RestaurantOrder
+    from app.services import restaurant_delivery as dlv
+    try:
+        oid = int(group_id[len("rest-"):])
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Buyurtma topilmadi")
+    o = db.query(RestaurantOrder).filter(
+        RestaurantOrder.id == oid, RestaurantOrder.company_id == company.id,
+        RestaurantOrder.courier_id == courier.id,
+    ).with_for_update().first()
+    if not o:
+        raise HTTPException(status_code=404, detail="Buyurtma topilmadi yoki sizga biriktirilmagan")
+    if o.status == "cancelled" or o.delivery_status == "delivered":
+        raise HTTPException(status_code=400, detail="Buyurtma allaqachon yakunlangan")
+    if status == "on_way" and o.delivery_status == "on_way":
+        return {"message": "Status yangilandi", "status": status}
+    dlv.set_status(db, None, o, status)
+    from app.core.audit import log_action
+    log_action(db=db, action="REST_ONLINE_STATUS", entity_type="restaurant_order", entity_id=o.id,
+               user_id=courier.user_id, company_id=company.id, branch_id=o.branch_id,
+               new_values={"delivery_status": status, "courier_id": courier.id})
+    db.commit()
+    bg.add_task(dlv.notify_customer, db, o.id, status)
+    return {"message": "Status yangilandi", "status": status}
 
 
 def _courier_update_sale_delivery(db: Session, company, courier, group_id: str, status: str) -> dict:
