@@ -604,6 +604,14 @@ def _do_close_shift(db: Session, shift: Shift, data: ShiftClose, user: "User") -
     handover: list = []
     handover_cash_amount = Decimal("0")
 
+    # R5.3: restoranda ochiq cheklar bo'lsa ogohlantirish (yopish to'xtatilmaydi, ro'yxat yopish oynasida ko'rsatiladi)
+    from app.services.restaurant import is_restaurant
+    if is_restaurant(db, shift_company_id):
+        from app.services.restaurant_shift import open_orders
+        _open = open_orders(db, shift)
+        if _open:
+            warnings.append(f"Filialda {len(_open)} ta ochiq chek qoldi (to'lanmagan)")
+
     try:
         if (cash_target or card_target) and source is None:
             warnings.append("Kassir kassasi aniqlanmadi: inkassatsiya bajarilmadi")
@@ -825,6 +833,18 @@ def get_shift(shift_id: int, db: Session = Depends(get_db), user: User = Depends
     return _shift_dict(shift)
 
 
+@router.get("/{shift_id}/restaurant")
+def get_shift_restaurant(shift_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """R5.3: smenaning restoran qismi (ochiq cheklar, xizmat haqi, choy puli, bekor qilishlar, chegirmalar).
+    Restoran bo'lmagan korxonada `{"enabled": false}`."""
+    shift = _get_visible_shift(db, user, shift_id)
+    from app.services.restaurant import is_restaurant
+    if not is_restaurant(db, shift.company_id):
+        return {"enabled": False}
+    from app.services.restaurant_shift import shift_summary
+    return {"enabled": True, **shift_summary(db, shift, _shift_sale_filter(shift))}
+
+
 @router.get("/{shift_id}/z-report")
 def get_shift_z_report(shift_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     """Smena Z-hisoboti (ochiq smena uchun X-hisobot): sotuvlar, qaytarishlar, qarz to'lovlari va naqd hisobi."""
@@ -859,7 +879,13 @@ def get_shift_z_report(shift_id: int, db: Session = Depends(get_db), user: User 
     debt_cash = _uzs(debts, "cash")
     expected = shift.expected_cash if shift.expected_cash is not None else opening + cash_sales - returns_cash + debt_cash
     difference = shift.cash_difference
+    restaurant = None
+    from app.services.restaurant import is_restaurant
+    if is_restaurant(db, shift.company_id):
+        from app.services.restaurant_shift import shift_summary
+        restaurant = shift_summary(db, shift, _shift_sale_filter(shift))
     return {
+        "restaurant": restaurant,
         "shift": _shift_dict(shift),
         "sales": {
             "count": int(cnt or 0),

@@ -592,6 +592,30 @@ function ZReportBody({ data, t }) {
         )}
         {cash.handed_over != null && <ZRow label={t('shift.handOverCash')} value={`${fmt(cash.handed_over)} ${sumLabel}`} />}
       </div>
+      {data.restaurant && <ZRestaurant r={data.restaurant} fmt={fmt} sumLabel={sumLabel} t={t} />}
     </>
+  );
+}
+
+// R5.3: smena hisobotining restoran qismi
+function ZRestaurant({ r, fmt, sumLabel, t }) {
+  const money = (v) => `${fmt(v)} ${sumLabel}`;
+  return (
+    <div className="space-y-1.5">
+      <div className="text-xs font-bold text-slate-500 uppercase">{tOr(t, 'shiftRest.section', 'Restoran')}</div>
+      <ZRow label={`${tOr(t, 'shiftRest.paidOrders', "To'langan cheklar")}: ${r.paid_orders}`} value={money(r.revenue)} />
+      <ZRow label={tOr(t, 'shiftRest.service', 'Xizmat haqi')} value={money(r.service_total)} />
+      <ZRow label={tOr(t, 'shiftRest.tips', 'Choy puli')} value={money(r.tips_total)} />
+      <ZRow label={`${tOr(t, 'shiftRest.discounts', 'Chegirmalar')}: ${r.discount_orders}`} value={money(r.discount_total)} />
+      <ZRow
+        label={`${tOr(t, 'shiftRest.cancelledItems', 'Bekor qilingan taomlar')}: ${r.cancelled_items}${r.cancelled_written_off ? ` (${tOr(t, 'shiftRest.writtenOff', 'shundan chiqimga')} ${r.cancelled_written_off})` : ''}`}
+        value={money(r.cancelled_items_total)}
+      />
+      <ZRow label={tOr(t, 'shiftRest.cancelledOrders', 'Bekor qilingan cheklar')} value={r.cancelled_orders} />
+      {r.open_orders?.length > 0 && (
+        <ZRow label={`${tOr(t, 'shiftRest.openNow', 'Hozir ochiq cheklar')}: ${r.open_orders.length}`} value={money(r.open_total)} className="text-amber-700" />
+      )}
+      <div className="text-xs text-slate-400">{tOr(t, 'shiftRest.cancelNote', '')}</div>
+    </div>
   );
 }
