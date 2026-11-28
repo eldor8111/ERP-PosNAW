@@ -876,6 +876,11 @@ export default function RestaurantOrders({ fixedBranchId = null } = {}) {
             if (st.status === 'ready' && prev[tid]?.status !== 'ready') {
               toast.success(`${t('restOrd.readyNotice')}: ${t('restOrd.table')} ${names[tid] || tid}`, { duration: 6000 });
             }
+            // R8.3: yangi QR chaqiruvi (ofitsiant, hisob, mehmon buyurtmasi)
+            const seen = new Set((prev[tid]?.calls || []).map(c => c.id));
+            for (const c of st.calls || []) {
+              if (!seen.has(c.id)) toast(`${t('restOrd.table')} ${names[tid] || tid}: ${t(`restOrd.call_${c.kind}`)}`, { duration: 8000 });
+            }
           }
         }
         prevStatus.current = next;
@@ -912,6 +917,12 @@ export default function RestaurantOrders({ fixedBranchId = null } = {}) {
     return { w: Math.max(24, ...ts.map(x => x.x + x.w + 1)), h: Math.max(14, ...ts.map(x => x.y + x.h + 1)) };
   }, [hall]);
   const noTableOrders = openOrders.filter(o => !o.table_id);
+  // R8.3: bajarilmagan QR chaqiruvlari (barcha zallar)
+  const tableName = id => allTables.find(x => x.id === id)?.name || id;
+  const calls = Object.values(status).flatMap(st => (st.calls || []).map(c => ({ ...c, table_id: st.table_id })))
+    .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
+  const resolveCall = c => api.post(`/restaurant/calls/${c.id}/resolve`).then(refresh)
+    .catch(err => toast.error(err.response?.data?.detail || t('restOrd.failed')));
 
   const clickTable = tb => {
     const st = status[tb.id];
@@ -992,12 +1003,34 @@ export default function RestaurantOrders({ fixedBranchId = null } = {}) {
                     {o && <span className="text-[10px] leading-tight mt-0.5 tabular-nums">{money(o.total)}</span>}
                     {o && <span className="text-[9px] leading-tight opacity-75">{o.minutes ?? 0}{t('restOrd.min')}{st.orders.length > 1 ? ` +${st.orders.length - 1}` : ''}</span>}
                     {!o && st?.reservation && <span className="text-[10px] leading-tight mt-0.5">{t('restRes.badge')} {hhmm(st.reservation.starts_at)}</span>}
+                    {st?.calls?.length > 0 && (
+                      <span className="absolute -top-2 -right-2 px-1.5 py-0.5 rounded-md bg-rose-600 text-white text-[10px] font-bold leading-none">
+                        {st.calls.map(c => t(`restOrd.callShort_${c.kind}`)).join(', ')}
+                      </span>
+                    )}
                   </button>
                 );
               })}
             </div>
           )}
         </div>
+        <div className="space-y-3">
+        {calls.length > 0 && (
+          <div className="bg-white border border-rose-200 rounded-xl">
+            <div className="px-3 py-2 border-b border-rose-100 text-sm font-bold text-rose-800">{t('restOrd.calls')}: {calls.length}</div>
+            <div className="divide-y divide-slate-100 max-h-[40vh] overflow-y-auto">
+              {calls.map(c => (
+                <div key={c.id} className="px-3 py-2 flex items-center justify-between gap-2 text-sm">
+                  <button className="text-left min-w-0" onClick={() => { const tb = allTables.find(x => x.id === c.table_id); if (tb) clickTable(tb); }}>
+                    <div className="font-semibold text-slate-800">{t('restOrd.table')} {tableName(c.table_id)}</div>
+                    <div className="text-xs text-slate-500">{t(`restOrd.call_${c.kind}`)}, {hhmm(c.created_at)}</div>
+                  </button>
+                  <button onClick={() => resolveCall(c)} className="px-2 py-1 rounded-md border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap">{t('restOrd.callDone')}</button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
         <div className="bg-white border border-slate-200 rounded-xl">
           <div className="px-3 py-2 border-b border-slate-100 text-sm font-bold text-slate-800">{t('restOrd.withoutTable')}</div>
           <div className="divide-y divide-slate-100 max-h-[60vh] overflow-y-auto">
@@ -1026,6 +1059,7 @@ export default function RestaurantOrders({ fixedBranchId = null } = {}) {
               </div>
             ))}
           </div>
+        </div>
         </div>
       </div>
 

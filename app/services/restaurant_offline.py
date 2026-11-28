@@ -22,6 +22,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import Optional
 
 from fastapi import HTTPException
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.models.product import Product, ProductStatus
@@ -95,7 +96,8 @@ def bootstrap(db: Session, user: User, branch_id: int, settings: dict) -> dict:
     open_orders = (db.query(RestaurantOrder).filter(RestaurantOrder.company_id == cid,
                                                     RestaurantOrder.branch_id == branch_id,
                                                     RestaurantOrder.status.in_(("open", "prechecked")),
-                                                    RestaurantOrder.source.is_(None))    # R8.2: onlayn buyurtmalar webda
+                                                    or_(RestaurantOrder.source.is_(None),   # R8.2: Telegram buyurtmalari webda
+                                                        RestaurantOrder.source != "telegram"))
                    .order_by(RestaurantOrder.id).all())
     used_cats = {p.category_id for p in items if p.category_id}
     # oflayn fiskal chek (qurilmadagi fiskal modul) uchun: MXIK, o'lchov kodi, QQS foizi

@@ -63,6 +63,8 @@ class RestaurantTable(Base):
     shape = Column(String(10), nullable=False, default="rect", server_default="rect")
     is_active = Column(Boolean, nullable=False, default=True, server_default="true")
     created_at = Column(DateTime, default=_now)
+    # R8.3: stol QR kodi tokeni (ochiq havola /m/{token}); qayta yaratilsa eski QR ishlamaydi
+    qr_token = Column(String(40), nullable=True, unique=True, index=True)
 
     hall = relationship("Hall", back_populates="tables")
 
@@ -231,3 +233,19 @@ class RestaurantDeliveryZone(Base):
     sort_order = Column(Integer, nullable=False, default=0, server_default="0")
     is_active = Column(Boolean, nullable=False, default=True, server_default="true")
     created_at = Column(DateTime, default=_now)
+
+
+class RestaurantTableCall(Base):
+    """R8.3: QR orqali stoldan chaqiruv. kind: 'waiter' (ofitsiant), 'bill' (hisob), 'order' (mehmon buyurtma berdi).
+    resolved_at NULL — hali bajarilmagan (zalda ko'rinadi)."""
+    __tablename__ = "restaurant_table_calls"
+
+    id = Column(Integer, primary_key=True, index=True)
+    company_id = Column(Integer, ForeignKey("companies.id", ondelete="CASCADE"), nullable=False, index=True)
+    branch_id = Column(Integer, ForeignKey("branches.id", ondelete="CASCADE"), nullable=False, index=True)
+    table_id = Column(Integer, ForeignKey("restaurant_tables.id", ondelete="CASCADE"), nullable=False, index=True)
+    order_id = Column(Integer, ForeignKey("restaurant_orders.id", ondelete="SET NULL"), nullable=True)
+    kind = Column(String(10), nullable=False)
+    created_at = Column(DateTime, default=_now, index=True)
+    resolved_at = Column(DateTime, nullable=True)
+    resolved_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)

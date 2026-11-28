@@ -370,6 +370,12 @@ def pay_order(db: Session, user: User, order: RestaurantOrder, settings: dict, p
     from app.services.restaurant_orders import bump
     bump(order)
     rsv.close_for_order(db, order)
+    if order.table_id:                                   # R8.3: chek yopilsa stol chaqiruvlari bajarilgan
+        from app.models.restaurant import RestaurantTableCall
+        for c in db.query(RestaurantTableCall).filter(RestaurantTableCall.table_id == order.table_id,
+                                                      RestaurantTableCall.resolved_at.is_(None)):
+            c.resolved_at = now.replace(tzinfo=None) if now.tzinfo else now
+            c.resolved_by = user.id
     db.flush()
 
     sale = create_sale(db, data, user, ip=ip)          # o'zi commit qiladi (yuqoridagi o'zgarishlar bilan birga)

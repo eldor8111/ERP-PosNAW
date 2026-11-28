@@ -165,6 +165,7 @@ def _item_out(it: RestaurantOrderItem) -> dict:
         "comment": it.comment, "sent_at": _iso(it.sent_at), "ready_at": _iso(it.ready_at), "served_at": _iso(it.served_at),
         "cancel_reason": it.cancel_reason, "write_off": bool(it.write_off),
         "refunded_qty": float(it.refunded_qty or 0),
+        "guest": it.created_by is None,          # R8.3/R8.2: mehmon (QR yoki Telegram) qo'shgan qator
     }
 
 
@@ -650,6 +651,17 @@ def tables_status(branch_id: Optional[int] = None, db: Session = Depends(get_db)
         if rec is None:
             rec = out[tid] = {"table_id": tid, "status": "reserved" if info["reserved"] else "free", "orders": []}
         rec["reservation"] = info["reservation"]
+    # R8.3: QR chaqiruvlari (ofitsiant, hisob, mehmon buyurtmasi) — bo'sh stolda ham ko'rinadi
+    from app.models.restaurant import RestaurantTableCall
+    for c in (db.query(RestaurantTableCall).filter(RestaurantTableCall.company_id == user.company_id,
+                                                   RestaurantTableCall.branch_id == bid,
+                                                   RestaurantTableCall.resolved_at.is_(None))
+              .order_by(RestaurantTableCall.created_at)):
+        rec = out.get(c.table_id)
+        if rec is None:
+            rec = out[c.table_id] = {"table_id": c.table_id, "status": "free", "orders": []}
+        rec.setdefault("calls", []).append({"id": c.id, "kind": c.kind, "order_id": c.order_id,
+                                            "created_at": _iso(c.created_at)})
     return list(out.values())
 
 

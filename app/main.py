@@ -907,6 +907,9 @@ from app.routers import restaurant_offline as _restaurant_offline_router  # noqa
 app.include_router(_restaurant_offline_router.router, prefix=API_PREFIX)  # R5.0: E-Code POS Restoran oflayn sinxronlash
 from app.routers import restaurant_delivery as _restaurant_delivery_router  # noqa: E402  # R8.2
 app.include_router(_restaurant_delivery_router.router, prefix=API_PREFIX)  # R8.2: yetkazish va olib ketish paneli
+from app.routers import restaurant_qr as _restaurant_qr_router  # noqa: E402  # R8.3
+app.include_router(_restaurant_qr_router.public, prefix=API_PREFIX)  # R8.3: stol QR menyusi (ochiq)
+app.include_router(_restaurant_qr_router.router, prefix=API_PREFIX)  # R8.3: QR kodlar va chaqiruvlar
 
 # Serve uploaded static files
 import os

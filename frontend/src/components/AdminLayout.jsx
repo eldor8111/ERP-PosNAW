@@ -13,7 +13,7 @@ import {
   ChevronRight, ShoppingBag, Navigation, Package, DollarSign, BarChart3,
   Settings as SettingsIcon, ShieldAlert, Layers, ShieldCheck, Store, Truck, Shield,
   Users, AlertTriangle, FileText, CheckCircle2, SlidersHorizontal,
-  Building2, Tag, Landmark, Scale, MapPin, MessageSquare, UtensilsCrossed, LayoutGrid, ClipboardList, ChefHat, Printer, Ban, Tablet, CookingPot, Percent, CalendarDays, LayoutDashboard
+  Building2, Tag, Landmark, Scale, MapPin, MessageSquare, UtensilsCrossed, LayoutGrid, ClipboardList, ChefHat, Printer, Ban, Tablet, CookingPot, Percent, CalendarDays, LayoutDashboard, QrCode
 } from 'lucide-react';
 import AnnouncementModal from './AnnouncementModal';
 import AnnouncementBanner from './AnnouncementBanner';
@@ -117,6 +117,14 @@ function buildNavGroups(t, alertsCount = 0, approvalsCount = 0) {
           restFeature: 'delivery',
           roles: ROLE_GROUPS.SALES,
           icon: <Truck className="w-[18px] h-[18px]" />,
+        },
+        {
+          name: t('nav.restaurantQr') || 'QR menyu',
+          path: '/admin/restaurant/qr',
+          feature: 'restaurant',
+          restFeature: 'qr_menu',
+          roles: ROLE_GROUPS.POS_ACCESS,
+          icon: <QrCode className="w-[18px] h-[18px]" />,
         },
         {
           name: t('nav.restaurantReservations') || 'Bron',

@@ -39,6 +39,10 @@ DEFAULT_SETTINGS = {
     "delivery_auto_send_kitchen": False,
     "delivery_enabled": True,            # R8.2: Telegram Mini App orqali yetkazish
     "takeaway_enabled": True,            # R8.2: Telegram Mini App orqali olib ketish
+    "qr_menu_enabled": True,             # R8.3: stol QR kodi orqali menyu
+    "qr_order_enabled": False,           # R8.3: mehmon QR orqali o'zi buyurtma beradi
+    "qr_call_enabled": True,             # R8.3: ofitsiant / hisobni chaqirish
+    "qr_auto_send_kitchen": False,       # R8.3: QR buyurtma ofitsiant tasdig'isiz oshxonaga
     "order_number_screen": False,
     "reservation_duration_min": 120,     # R8.1: bron davomiyligi (sukut)
     "reservation_hold_min": 60,          # stol bron vaqtidan shuncha daqiqa oldin zalda "bron" ko'rinadi
@@ -57,7 +61,8 @@ KITCHEN_WAREHOUSE_NAME = "Oshxona"
 _BOOL_KEYS = ("table_service", "service_after_discount", "semi_auto_expand", "precheck_lock",
               "waiter_can_take_payment", "waiter_sees_all_tables", "auto_stop_on_no_stock",
               "delivery_auto_send_kitchen", "order_number_screen", "reservation_sms_reminder",
-              "delivery_enabled", "takeaway_enabled")
+              "delivery_enabled", "takeaway_enabled", "qr_menu_enabled", "qr_order_enabled", "qr_call_enabled",
+              "qr_auto_send_kitchen")
 
 
 def normalize_business_type(value: Optional[str]) -> str:

@@ -35,7 +35,7 @@ const errText = (err, fallback) => {
 
 const lineKey = (pid, mods, comment) => `${pid}|${[...(mods || [])].sort((a, b) => a - b).join(',')}|${comment || ''}`
 
-function Sheet({ title, onClose, children, footer }) {
+export function Sheet({ title, onClose, children, footer }) {
   return (
     <div className="fixed inset-0 z-40 flex items-end sm:items-center justify-center bg-black/40" onClick={onClose}>
       <div className="bg-white w-full sm:max-w-md max-h-[92vh] rounded-t-2xl sm:rounded-2xl flex flex-col" onClick={e => e.stopPropagation()}>
@@ -50,7 +50,11 @@ function Sheet({ title, onClose, children, footer }) {
   )
 }
 
-function DishSheet({ dish, groups, onClose, onAdd }) {
+// R8.3: QR menyu ham ishlatadi (L — til yorliqlari)
+export const DISH_UZ = { required: 'majburiy', optional: 'ixtiyoriy', upTo: 'tagacha', comment: 'Izoh (ixtiyoriy)',
+  commentPh: 'Masalan: piyozsiz', pick: 'dan tanlang', toCart: 'Savatga', sum: "so'm" }
+
+export function DishSheet({ dish, groups, onClose, onAdd, L = DISH_UZ }) {
   const [picked, setPicked] = useState([])
   const [qty, setQty] = useState(1)
   const [comment, setComment] = useState('')
@@ -83,7 +87,7 @@ function DishSheet({ dish, groups, onClose, onAdd }) {
               modNames: groups.flatMap(g => g.modifiers).filter(m => picked.includes(m.id)).map(m => m.name) })}
             className="flex-1 py-3 rounded-xl bg-blue-600 disabled:bg-slate-300 text-white font-semibold text-sm"
           >
-            Savatga, {fmt(unit * qty)} so'm
+            {L.toCart}, {fmt(unit * qty)} {L.sum}
           </button>
         </div>
       )}
@@ -94,7 +98,7 @@ function DishSheet({ dish, groups, onClose, onAdd }) {
           <div className="flex items-baseline justify-between mb-1.5">
             <span className="text-sm font-semibold text-slate-700">{g.name}</span>
             <span className="text-xs text-slate-400">
-              {g.min_select > 0 ? 'majburiy' : 'ixtiyoriy'}{g.max_select > 1 ? `, ${g.max_select} tagacha` : ''}
+              {g.min_select > 0 ? L.required : L.optional}{g.max_select > 1 ? `, ${g.max_select} ${L.upTo}` : ''}
             </span>
           </div>
           <div className="space-y-1.5">
@@ -111,10 +115,10 @@ function DishSheet({ dish, groups, onClose, onAdd }) {
           </div>
         </div>
       ))}
-      <label className="block text-xs font-semibold text-slate-500 mb-1">Izoh (ixtiyoriy)</label>
-      <input value={comment} onChange={e => setComment(e.target.value)} maxLength={200} placeholder="Masalan: piyozsiz"
+      <label className="block text-xs font-semibold text-slate-500 mb-1">{L.comment}</label>
+      <input value={comment} onChange={e => setComment(e.target.value)} maxLength={200} placeholder={L.commentPh}
         className="w-full px-3 py-2.5 border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-blue-500" />
-      {missing && <p className="text-xs text-amber-700 mt-2">"{missing.name}" dan tanlang</p>}
+      {missing && <p className="text-xs text-amber-700 mt-2">"{missing.name}" {L.pick}</p>}
     </Sheet>
   )
 }
