@@ -46,6 +46,9 @@ DEFAULT_SETTINGS = {
     "birthday_discount_pct": 0,          # R8.4: tug'ilgan kun chegirmasi, % (0 = o'chiq)
     "birthday_window_days": 3,           # R8.4: tug'ilgan kundan oldin va keyin necha kun amal qiladi
     "customer_discount_auto": True,      # R8.4: mijozning shaxsiy chegirmasi chekka biriktirilganda qo'llanadi
+    "kiosk_kitchen_on": "paid",          # fast-food: kiosk buyurtmasi oshxonaga 'paid' (to'langach) | 'order' (darhol)
+    "kiosk_dine_in": True,               # kioskda "shu yerda" tanlovi
+    "kiosk_takeaway": True,              # kioskda "olib ketish" tanlovi
     "order_number_screen": False,
     "reservation_duration_min": 120,     # R8.1: bron davomiyligi (sukut)
     "reservation_hold_min": 60,          # stol bron vaqtidan shuncha daqiqa oldin zalda "bron" ko'rinadi
@@ -65,7 +68,7 @@ _BOOL_KEYS = ("table_service", "service_after_discount", "semi_auto_expand", "pr
               "waiter_can_take_payment", "waiter_sees_all_tables", "auto_stop_on_no_stock",
               "delivery_auto_send_kitchen", "order_number_screen", "reservation_sms_reminder",
               "delivery_enabled", "takeaway_enabled", "qr_menu_enabled", "qr_order_enabled", "qr_call_enabled",
-              "qr_auto_send_kitchen", "customer_discount_auto")
+              "qr_auto_send_kitchen", "customer_discount_auto", "kiosk_dine_in", "kiosk_takeaway")
 
 
 def normalize_business_type(value: Optional[str]) -> str:
@@ -107,6 +110,10 @@ def normalize_restaurant_settings(raw) -> dict:
             if not lo <= v <= hi:
                 raise HTTPException(status_code=400, detail=f"{key}: {lo} dan {hi} gacha bo'lishi kerak")
             out[key] = int(v) if v == int(v) else round(v, 2)
+    if raw.get("kiosk_kitchen_on") is not None:
+        if raw["kiosk_kitchen_on"] not in ("paid", "order"):
+            raise HTTPException(status_code=400, detail="kiosk_kitchen_on: 'paid' yoki 'order'")
+        out["kiosk_kitchen_on"] = raw["kiosk_kitchen_on"]
     if raw.get("deduct_stock_on") is not None:
         if raw["deduct_stock_on"] not in ("paid", "sent"):
             raise HTTPException(status_code=400, detail="deduct_stock_on: 'paid' yoki 'sent'")

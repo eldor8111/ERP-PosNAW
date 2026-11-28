@@ -64,6 +64,8 @@ const RestaurantDelivery = lazy(() => import('./pages/admin/restaurant/Restauran
 const RestaurantQr = lazy(() => import('./pages/admin/restaurant/RestaurantQr'))  // R8.3
 const RestaurantMenuPeriods = lazy(() => import('./pages/admin/restaurant/RestaurantMenuPeriods'))  // R1.6
 const QrMenu = lazy(() => import('./pages/QrMenu'))  // R8.3: stol QR menyusi (ochiq)
+const Kiosk = lazy(() => import('./pages/Kiosk'))  // fast-food: o'zi buyurtma berish kiosk
+const OrderBoard = lazy(() => import('./pages/OrderBoard'))  // fast-food: buyurtma raqami ekrani
 const WaiterApp = lazy(() => import('./pages/waiter/WaiterApp'))  // R6.1: ofitsiant plansheti (PIN bilan)
 const Tariflar        = lazy(() => import('./pages/admin/Tariflar'))
 const MarketplaceAgents = lazy(() => import('./pages/admin/MarketplaceAgents'))
@@ -154,6 +156,8 @@ export default function App() {
           <Route path="/register" element={<Suspense fallback={<PageLoader />}><RegisterCompany /></Suspense>} />
           <Route path="/shop" element={<Suspense fallback={<PageLoader />}><TelegramShop /></Suspense>} />
           <Route path="/m/:token" element={<Suspense fallback={<PageLoader />}><QrMenu /></Suspense>} />
+          <Route path="/kiosk" element={<Suspense fallback={<PageLoader />}><Kiosk /></Suspense>} />
+          <Route path="/board" element={<Suspense fallback={<PageLoader />}><OrderBoard /></Suspense>} />
           <Route path="/courier-app" element={<Suspense fallback={<PageLoader />}><CourierApp /></Suspense>} />
 
           <Route path="/admin" element={

@@ -3468,7 +3468,7 @@ function TariffsTab() {
 }
 
 /* ─── R9.1: RESTORANLAR TAB ─────────────────────────── */
-const REST_FEATURES = ['kds', 'reservations', 'delivery', 'aggregators', 'qr_menu'];
+const REST_FEATURES = ['kds', 'reservations', 'delivery', 'aggregators', 'qr_menu', 'kiosk'];
 
 function RestaurantsTab() {
   const { t } = useLang();

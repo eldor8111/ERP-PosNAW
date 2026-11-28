@@ -285,6 +285,10 @@ def pay_order(db: Session, user: User, order: RestaurantOrder, settings: dict, p
         raise HTTPException(status_code=403, detail="To'lov qabul qilishga ruxsat yo'q")
     if order.status not in ("open", "prechecked"):
         raise HTTPException(status_code=409, detail="Chek allaqachon yopilgan")
+    if order.source == "kiosk" and any(it.status == "draft" for it in order.items):
+        # fast-food kiosk: to'lov qabul qilinganda buyurtma oshxonaga ketadi
+        from app.services.restaurant_orders import send_to_kitchen
+        send_to_kitchen(db, user, order, settings, None)
     if any(it.status == "draft" for it in order.items):
         raise HTTPException(status_code=409, detail={"code": "HAS_DRAFT",
                                                      "message": "Oshxonaga yuborilmagan taomlar bor: yuboring yoki o'chiring"})
@@ -361,8 +365,10 @@ def pay_order(db: Session, user: User, order: RestaurantOrder, settings: dict, p
     order.change_amount = change
     order.payments = [{"type": r["type"], "amount": float(r["amount"]), "reference": r["reference"],
                        "terminal_id": r["terminal_id"]} for r in rows]
+    # fast-food (raqam ekrani): avval to'lanadi, keyin tayyorlanadi — taomlar "berildi" bo'lmaydi
+    fast = bool(settings.get("order_number_screen")) and order.table_id is None and order.order_type != "delivery"
     for it in live:
-        if it.status in ("sent", "cooking", "ready"):
+        if not fast and it.status in ("sent", "cooking", "ready"):
             it.status = "served"
             it.served_at = it.served_at or now
     # R8.2: onlayn olib ketish buyurtmasi to'langanda berilgan hisoblanadi (yetkazishda holat kuryer/operatordan)

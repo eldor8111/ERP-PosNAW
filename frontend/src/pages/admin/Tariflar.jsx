@@ -26,7 +26,7 @@ import {
 import PaymeLogo, { PaymeIcon } from '../../components/PaymeLogo';
 
 // R9.1: restoran tarifi imkoniyatlari (tarifda ro'yxat bo'lmasa hammasi kiradi)
-const RESTAURANT_FEATURE_CODES = ['kds', 'reservations', 'delivery', 'aggregators', 'qr_menu'];
+const RESTAURANT_FEATURE_CODES = ['kds', 'reservations', 'delivery', 'aggregators', 'qr_menu', 'kiosk'];
 import UzumLogo, { UzumIcon } from '../../components/UzumLogo';
 import paymeOfficialImg from '../../assets/images/payme_official.png';
 import uzumOfficialImg from '../../assets/images/uzum_official.png';

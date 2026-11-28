@@ -6,6 +6,7 @@ import { fiscalizeAndPrint, registerReturn } from '../../../api/hippoLocal';
 import api from '../../../api/axios';
 import { useLang } from '../../../context/LangContext';
 import { useBranch } from '../../../context/BranchContext';
+import useCompanyFeatures from '../../../hooks/useCompanyFeatures';
 
 // R3: ofitsiant va kassa ekrani — zal sxemasida stol holatlari, chek, oshxonaga yuborish, pre-chek, chegirma,
 // bekor qilish (menejer PIN tasdig'i), ko'chirish, birlashtirish. Backend: app/routers/restaurant_orders.py.
@@ -972,6 +973,7 @@ function RefundModal({ order, onClose, onDone, t }) {
 // fixedBranchId: R6.1 ofitsiant plansheti — filial planshetga biriktirilgan (tanlanmaydi)
 export default function RestaurantOrders({ fixedBranchId = null } = {}) {
   const { t } = useLang();
+  const features = useCompanyFeatures();
   const { branches, currentBranchId, assignedBranchId } = useBranch();
   const [branchId, setBranchId] = useState(fixedBranchId);
   const [halls, setHalls] = useState([]);
@@ -1062,6 +1064,16 @@ export default function RestaurantOrders({ fixedBranchId = null } = {}) {
     return { w: Math.max(24, ...ts.map(x => x.x + x.w + 1)), h: Math.max(14, ...ts.map(x => x.y + x.h + 1)) };
   }, [hall]);
   const noTableOrders = openOrders.filter(o => !o.table_id);
+  // fast-food: tayyor buyurtmalarni mijozga berish (raqam ekrani bilan bir xil ma'lumot)
+  const fastFood = !!features?.restaurant_settings?.order_number_screen;
+  const [readyOrders, setReadyOrders] = useState([]);
+  const loadBoard = useCallback(() => {
+    if (!fastFood || !branchId) return;
+    api.get('/restaurant/board', { params: { branch_id: branchId }, _silent: true }).then(r => setReadyOrders(r.data.ready || [])).catch(() => {});
+  }, [fastFood, branchId]);
+  useEffect(() => { loadBoard(); const p = setInterval(loadBoard, 8000); return () => clearInterval(p); }, [loadBoard]);
+  const handOver = o => api.post(`/restaurant/board/${o.id}/handed`).then(() => { loadBoard(); refresh(); })
+    .catch(err => toast.error(err.response?.data?.detail || t('restOrd.failed')));
   // R8.3: bajarilmagan QR chaqiruvlari (barcha zallar)
   const tableName = id => allTables.find(x => x.id === id)?.name || id;
   const calls = Object.values(status).flatMap(st => (st.calls || []).map(c => ({ ...c, table_id: st.table_id })))
@@ -1160,6 +1172,19 @@ export default function RestaurantOrders({ fixedBranchId = null } = {}) {
           )}
         </div>
         <div className="space-y-3">
+        {fastFood && readyOrders.length > 0 && (
+          <div className="bg-white border border-emerald-300 rounded-xl">
+            <div className="px-3 py-2 border-b border-emerald-100 text-sm font-bold text-emerald-800">{t('restOrd.readyToHand')}: {readyOrders.length}</div>
+            <div className="divide-y divide-slate-100 max-h-[40vh] overflow-y-auto">
+              {readyOrders.map(o => (
+                <div key={o.id} className="px-3 py-2 flex items-center justify-between gap-2 text-sm">
+                  <span className="font-bold text-slate-900 text-base">#{o.daily_no} <span className="text-xs font-medium text-slate-500">{t(`restOrd.type.${o.order_type}`)}{o.paid ? '' : `, ${t('restOrd.notPaid')}`}</span></span>
+                  <button onClick={() => handOver(o)} className="px-2.5 py-1 rounded-md bg-emerald-600 text-white text-xs font-semibold">{t('restOrd.handed')}</button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
         {calls.length > 0 && (
           <div className="bg-white border border-rose-200 rounded-xl">
             <div className="px-3 py-2 border-b border-rose-100 text-sm font-bold text-rose-800">{t('restOrd.calls')}: {calls.length}</div>
@@ -1182,7 +1207,9 @@ export default function RestaurantOrders({ fixedBranchId = null } = {}) {
             {noTableOrders.length === 0 && <div className="px-3 py-4 text-xs text-slate-400">{t('restOrd.none')}</div>}
             {noTableOrders.map(o => (
               <button key={o.id} onClick={() => setOrderId(o.id)} className="w-full px-3 py-2 flex justify-between text-sm hover:bg-slate-50">
-                <span>#{o.daily_no} · {t(`restOrd.type.${o.order_type}`)}</span><span className="tabular-nums">{money(o.total)}</span>
+                <span>#{o.daily_no} · {t(`restOrd.type.${o.order_type}`)}
+                  {o.source === 'kiosk' && <span className="ml-1.5 text-[11px] font-semibold text-blue-700">{t('restOrd.kiosk')}{o.items?.every(i => i.status === 'draft' || i.status === 'cancelled') ? `, ${t('restOrd.awaitingPay')}` : ''}</span>}
+                </span><span className="tabular-nums">{money(o.total)}</span>
               </button>
             ))}
           </div>

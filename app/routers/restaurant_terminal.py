@@ -55,7 +55,8 @@ def _iso(d):
 
 def _out(db: Session, t: RestaurantTerminal) -> dict:
     b = db.get(Branch, t.branch_id)
-    return {"id": t.id, "name": t.name, "branch_id": t.branch_id, "branch_name": b.name if b else None,
+    return {"id": t.id, "name": t.name, "kind": t.kind or "waiter", "branch_id": t.branch_id,
+            "branch_name": b.name if b else None,
             "created_at": _iso(t.created_at), "last_used_at": _iso(t.last_used_at), "active": t.revoked_at is None}
 
 
@@ -64,6 +65,7 @@ def _out(db: Session, t: RestaurantTerminal) -> dict:
 class TerminalIn(BaseModel):
     branch_id: Optional[int] = None
     name: str
+    kind: str = "waiter"          # waiter | kiosk | board
 
 
 @router.get("")
@@ -86,15 +88,23 @@ def create_terminal(payload: TerminalIn, db: Session = Depends(get_db),
     if db.query(RestaurantTerminal).filter(RestaurantTerminal.company_id == user.company_id,
                                            RestaurantTerminal.revoked_at.is_(None)).count() >= 50:
         raise HTTPException(status_code=400, detail="Faol planshetlar soni 50 tadan oshmasin")
-    from app.services.restaurant_tariff import check_waiter_devices
-    check_waiter_devices(db, user.company_id)                                  # R9.1: tarif limiti
+    if payload.kind not in ("waiter", "kiosk", "board"):
+        raise HTTPException(status_code=400, detail="Qurilma turi: waiter, kiosk yoki board")
+    if payload.kind == "waiter":
+        from app.services.restaurant_tariff import check_waiter_devices
+        check_waiter_devices(db, user.company_id)                              # R9.1: tarif limiti
+    else:
+        from app.services.restaurant_tariff import RESTAURANT_FEATURES, feature_on
+        if not feature_on(db, user.company_id, "kiosk"):
+            raise HTTPException(status_code=403, detail={"code": "TARIFF_FEATURE",
+                                                         "message": f"\"{RESTAURANT_FEATURES['kiosk']}\" tarifingizga kirmaydi"})
     token = secrets.token_urlsafe(32)
     t = RestaurantTerminal(company_id=user.company_id, branch_id=bid, name=name, token_hash=_hash(token),
-                           created_by=user.id, created_at=_now())
+                           kind=payload.kind, created_by=user.id, created_at=_now())
     db.add(t)
     db.flush()
     log_action(db=db, action="REST_TERMINAL_CREATE", entity_type="restaurant_terminal", entity_id=t.id,
-               user_id=user.id, new_values={"name": name, "branch_id": bid})
+               user_id=user.id, new_values={"name": name, "branch_id": bid, "kind": payload.kind})
     db.commit()
     return {**_out(db, t), "token": token}
 
@@ -116,10 +126,11 @@ def revoke_terminal(terminal_id: int, db: Session = Depends(get_db), user: User 
 
 # ───────────────────────── planshet tomoni ─────────────────────────
 
-def _terminal(db: Session, token: Optional[str]) -> RestaurantTerminal:
+def _terminal(db: Session, token: Optional[str], kinds=("waiter",)) -> RestaurantTerminal:
     if not token or len(token) > 200:
         raise HTTPException(status_code=401, detail="Planshet ulanmagan")
     t = db.query(RestaurantTerminal).filter(RestaurantTerminal.token_hash == _hash(token),
+                                            RestaurantTerminal.kind.in_(kinds),
                                             RestaurantTerminal.revoked_at.is_(None)).first()
     if t is None:
         raise HTTPException(status_code=401, detail="Planshet ulanmagan yoki bekor qilingan")

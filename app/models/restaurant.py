@@ -151,6 +151,8 @@ class RestaurantTerminal(Base):
     branch_id = Column(Integer, ForeignKey("branches.id", ondelete="CASCADE"), nullable=False, index=True)
     name = Column(String(100), nullable=False)
     token_hash = Column(String(64), nullable=False, unique=True, index=True)
+    # Fast-food: 'waiter' — ofitsiant plansheti, 'kiosk' — o'zi buyurtma berish, 'board' — buyurtma raqami ekrani
+    kind = Column(String(10), nullable=False, default="waiter", server_default="waiter")
     created_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at = Column(DateTime, default=_now)
     last_used_at = Column(DateTime, nullable=True)

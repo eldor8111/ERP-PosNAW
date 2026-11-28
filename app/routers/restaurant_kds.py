@@ -12,6 +12,7 @@ from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
+from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.branch_context import BranchContext, get_branch_context
@@ -84,8 +85,13 @@ def kds_board(
     cancel_edge = (now - timedelta(minutes=CANCEL_SHOW_MINUTES)).replace(tzinfo=None)
     orders = (db.query(RestaurantOrder).options(selectinload(RestaurantOrder.items))
               .filter(RestaurantOrder.company_id == user.company_id, RestaurantOrder.branch_id == bid,
-                      RestaurantOrder.status.in_(("open", "prechecked")))
+                      # fast-food: to'langan, lekin hali berilmagan cheklar ham oshxonada ko'rinadi
+                      or_(RestaurantOrder.status.in_(("open", "prechecked")),
+                          and_(RestaurantOrder.status == "paid",
+                               RestaurantOrder.opened_at >= (now - timedelta(hours=12)).replace(tzinfo=None))))
               .all())
+    # to'langan chek faqat hali berilmagan taomi bo'lsa (fast-food); to'liq xizmatda to'lov hammasini yopadi
+    orders = [o for o in orders if o.status != "paid" or any(it.status in ("sent", "cooking", "ready") for it in o.items)]
 
     def station_ok(it):
         if station == "none":

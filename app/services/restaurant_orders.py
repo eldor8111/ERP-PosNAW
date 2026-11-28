@@ -443,7 +443,8 @@ def set_item_status(db: Session, user: User, order: RestaurantOrder, settings: d
     flow = {"cooking": ("sent",), "ready": ("sent", "cooking"), "served": ("sent", "cooking", "ready")}
     if status not in flow:
         raise HTTPException(status_code=400, detail="Holat noto'g'ri")
-    if order.status not in ("open", "prechecked"):
+    # fast-food: chek avval to'lanadi, taomlar keyin tayyorlanadi (to'langan chekda berilmagan taom holati o'zgaradi)
+    if order.status not in ("open", "prechecked") and not (order.status == "paid" and item.status in flow[status]):
         raise HTTPException(status_code=409, detail="Chek yopilgan")
     perms = rest_perms(user, settings)
     if status in ("cooking", "ready") and not perms.get("kitchen"):

@@ -19,6 +19,7 @@ export default function RestaurantTerminals() {
   const { branches, currentBranchId, assignedBranchId } = useBranch();
   const [rows, setRows] = useState([]);
   const [name, setName] = useState('');
+  const [kind, setKind] = useState('waiter');      // waiter | kiosk | board
   const [branchId, setBranchId] = useState(null);
   const [created, setCreated] = useState(null);   // {name, link}
   const [busy, setBusy] = useState(false);
@@ -28,6 +29,14 @@ export default function RestaurantTerminals() {
     const b = currentBranchId ?? assignedBranchId ?? branches?.[0]?.id ?? null;
     if (b) setBranchId(b);
   }, [branchId, currentBranchId, assignedBranchId, branches]);
+
+  // fast-food: kiosk va raqam ekrani sozlamalari
+  const [st, setSt] = useState(null);
+  useEffect(() => { api.get('/restaurant/settings', { _silent: true }).then(r => setSt(r.data)).catch(() => {}); }, []);
+  const saveSetting = async patch => {
+    try { const r = await api.put('/restaurant/settings', patch); setSt(r.data); toast.success(t('restTerm.saved')); }
+    catch (err) { const d = err.response?.data?.detail; toast.error((typeof d === 'object' ? d?.message : d) || t('restTerm.failed')); }
+  };
 
   const load = useCallback(() => {
     api.get('/restaurant/terminals').then(r => setRows(r.data))
@@ -39,11 +48,12 @@ export default function RestaurantTerminals() {
     if (!name.trim()) return;
     setBusy(true);
     try {
-      const r = await api.post('/restaurant/terminals', { name: name.trim(), branch_id: branchId });
-      setCreated({ name: r.data.name, link: `${window.location.origin}/waiter?t=${encodeURIComponent(r.data.token)}` });
+      const r = await api.post('/restaurant/terminals', { name: name.trim(), branch_id: branchId, kind });
+      const path = { waiter: '/waiter?t=', kiosk: '/kiosk?t=', board: '/board?t=' }[r.data.kind || 'waiter'];
+      setCreated({ name: r.data.name, kind: r.data.kind, link: `${window.location.origin}${path}${encodeURIComponent(r.data.token)}` });
       setName('');
       load();
-    } catch (err) { toast.error(err.response?.data?.detail || t('restTerm.failed')); }
+    } catch (err) { const d = err.response?.data?.detail; toast.error((typeof d === 'object' ? d?.message : d) || t('restTerm.failed')); }
     finally { setBusy(false); }
   };
   const revoke = async row => {
@@ -68,6 +78,15 @@ export default function RestaurantTerminals() {
 
       <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
         <div className="text-sm font-bold text-slate-800">{t('restTerm.add')}</div>
+        <div className="flex flex-wrap gap-1.5">
+          {['waiter', 'kiosk', 'board'].map(k => (
+            <button key={k} onClick={() => setKind(k)}
+                    className={`px-3 py-1.5 rounded-lg border text-sm font-semibold ${kind === k ? 'border-blue-600 bg-blue-50 text-blue-800' : 'border-slate-200 text-slate-600'}`}>
+              {t(`restTerm.kind_${k}`)}
+            </button>
+          ))}
+        </div>
+        <p className="text-xs text-slate-500">{t(`restTerm.kindHint_${kind}`)}</p>
         <div className="flex flex-wrap gap-2">
           <input className={`${inputCls} flex-1 min-w-[200px]`} value={name} maxLength={100} placeholder={t('restTerm.namePh')}
                  onChange={e => setName(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') create(); }} />
@@ -91,6 +110,24 @@ export default function RestaurantTerminals() {
         <p className="text-xs text-slate-500">{t('restTerm.pinHint')}</p>
       </div>
 
+      {st && (
+        <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-2">
+          <div className="text-sm font-bold text-slate-800">{t('restTerm.kioskSettings')}</div>
+          <div className="flex flex-wrap gap-x-5 gap-y-2 text-sm text-slate-700">
+            <label className="flex items-center gap-2"><input type="checkbox" checked={!!st.order_number_screen} onChange={e => saveSetting({ order_number_screen: e.target.checked })} />{t('restTerm.setBoard')}</label>
+            <label className="flex items-center gap-2"><input type="checkbox" checked={st.kiosk_dine_in !== false} onChange={e => saveSetting({ kiosk_dine_in: e.target.checked })} />{t('restTerm.setDineIn')}</label>
+            <label className="flex items-center gap-2"><input type="checkbox" checked={st.kiosk_takeaway !== false} onChange={e => saveSetting({ kiosk_takeaway: e.target.checked })} />{t('restTerm.setTakeaway')}</label>
+            <label className="flex items-center gap-2">{t('restTerm.setKitchen')}
+              <select className="px-2 py-1 border border-slate-200 rounded-lg text-sm" value={st.kiosk_kitchen_on || 'paid'} onChange={e => saveSetting({ kiosk_kitchen_on: e.target.value })}>
+                <option value="paid">{t('restTerm.kitchenPaid')}</option>
+                <option value="order">{t('restTerm.kitchenOrder')}</option>
+              </select>
+            </label>
+          </div>
+          <p className="text-xs text-slate-500">{t('restTerm.kioskHint')}</p>
+        </div>
+      )}
+
       <div className="bg-white border border-slate-200 rounded-xl">
         <div className="px-4 py-2.5 border-b border-slate-100 text-sm font-bold text-slate-800">{t('restTerm.list')}</div>
         <div className="divide-y divide-slate-100">
@@ -99,6 +136,7 @@ export default function RestaurantTerminals() {
             <div key={row.id} className="px-4 py-2.5 flex items-center gap-3 text-sm">
               <Tablet className="w-4 h-4 text-slate-400" />
               <span className="font-semibold text-slate-800">{row.name}</span>
+              <span className="text-xs px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">{t(`restTerm.kind_${row.kind || 'waiter'}`)}</span>
               <span className="text-slate-500">{row.branch_name}</span>
               <span className="ml-auto text-xs text-slate-400">
                 {row.last_used_at ? `${t('restTerm.lastUsed')}: ${timeFmt(row.last_used_at)}` : t('restTerm.notUsed')}

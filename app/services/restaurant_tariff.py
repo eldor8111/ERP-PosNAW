@@ -17,6 +17,7 @@ RESTAURANT_FEATURES = {
     "delivery": "Yetkazib berish",
     "aggregators": "Agregatorlar",
     "qr_menu": "QR menyu",
+    "kiosk": "Kiosk va raqam ekrani",
 }
 BUSINESS_TYPES = ("retail", "restaurant")
 TYPE_TITLES = {"retail": "do'konlar", "restaurant": "restoranlar"}
@@ -71,6 +72,7 @@ def check_waiter_devices(db: Session, company_id: int) -> None:
     if limit is None:
         return
     used = db.query(RestaurantTerminal.id).filter(RestaurantTerminal.company_id == company_id,
+                                                  RestaurantTerminal.kind == "waiter",
                                                   RestaurantTerminal.revoked_at.is_(None)).count()
     if used >= int(limit):
         raise HTTPException(status_code=403, detail={

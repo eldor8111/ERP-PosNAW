@@ -101,7 +101,7 @@ def test_feature_gating(r, client, db):
     cl = client.login(r.admin)
     # restoran tarifi yo'q (yoki ro'yxat belgilanmagan): hammasi ochiq
     assert cl.get("/api/companies/me/features").json()["restaurant_features"] == ["kds", "reservations", "delivery",
-                                                                                   "aggregators", "qr_menu"]
+                                                                                   "aggregators", "qr_menu", "kiosk"]
     assert cl.get("/api/restaurant/kds", params={"branch_id": r.b.id}).status_code == 200
     t = _tariff(db, name="Kafe", business_type="restaurant", restaurant_features=["kds"])
     _subscribe(db, r.c, t)
@@ -152,7 +152,7 @@ def test_super_admin_restaurants_list(r, client, db, mk):
     assert all(x["id"] != 0 for x in rows) and len([x for x in rows if x["id"] == r.c.id]) == 1
     assert me["format"] == "full_service" and me["branches"] == 1 and me["open_checks"] == 1
     assert me["last_activity"] is not None and me["today_checks"] == 0
-    assert me["features"] == ["kds", "reservations", "delivery", "aggregators", "qr_menu"]
+    assert me["features"] == ["kds", "reservations", "delivery", "aggregators", "qr_menu", "kiosk"]
     assert client.login(r.admin).get("/api/super-admin/restaurants").status_code == 403
 
 

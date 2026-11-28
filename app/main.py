@@ -914,6 +914,9 @@ from app.routers import restaurant_customers as _restaurant_customers_router  # 
 app.include_router(_restaurant_customers_router.router, prefix=API_PREFIX)  # R8.4: mijozlar va sodiqlik
 from app.routers import restaurant_menu_periods as _restaurant_menu_periods_router  # noqa: E402  # R1.6
 app.include_router(_restaurant_menu_periods_router.router, prefix=API_PREFIX)  # R1.6: vaqtga bog'liq menyu va narx
+from app.routers import restaurant_kiosk as _restaurant_kiosk_router  # noqa: E402  # fast-food
+app.include_router(_restaurant_kiosk_router.public, prefix=API_PREFIX)  # fast-food: kiosk va raqam ekrani (qurilma)
+app.include_router(_restaurant_kiosk_router.router, prefix=API_PREFIX)  # fast-food: raqam ekrani (xodim)
 
 # Serve uploaded static files
 import os
