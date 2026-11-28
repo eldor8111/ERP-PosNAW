@@ -203,7 +203,13 @@ def status(db: Session, company_id: int, branch_id: int, settings: dict) -> dict
             n = avail.portions(p.id)
             if n is not None:
                 portions[p.id] = int(n.to_integral_value(rounding=ROUND_DOWN))
+    # R1.6: vaqt davri tashqarisidagi taomlar sotilmaydi; davr narxlari va filial narxlari
+    from app.services.restaurant_pricing import PriceBook
+    ov = PriceBook(db, company_id, branch_id).overrides(sellable)
+    unavailable |= {int(k) for k in ov["time_off"]}
     return {"auto_stop": auto, "stops": stops, "low": low, "unavailable": sorted(unavailable),
+            "time_off": ov["time_off"], "prices": ov["prices"], "price_labels": ov["labels"],
+            "active_periods": ov["active_periods"],
             "remaining": {str(s["product_id"]): s["remaining"] for s in stops if s["remaining"] is not None},
             "portions": {str(k): v for k, v in portions.items()}}
 

@@ -279,6 +279,8 @@ def add_items(db: Session, user: User, order: RestaurantOrder, settings: dict, r
         raise HTTPException(status_code=400, detail="1 dan 100 tagacha qator yuboring")
     from app.services.restaurant_menu import active_card
     from app.services.restaurant_modifiers import resolve as resolve_modifiers
+    from app.services.restaurant_pricing import PriceBook, ensure_available
+    book = PriceBook(db, order.company_id, order.branch_id)     # R1.6: filial narxi va vaqt davrlari
     added = []
     for i, r in enumerate(rows, start=1):
         p = db.query(Product).filter(Product.id == r.get("product_id"), Product.company_id == user.company_id,
@@ -299,10 +301,12 @@ def add_items(db: Session, user: User, order: RestaurantOrder, settings: dict, r
         guest_no = r.get("guest_no")
         if guest_no is not None and not 1 <= int(guest_no) <= 100:
             raise HTTPException(status_code=400, detail=f"{i}-qator: mehmon raqami noto'g'ri")
+        if enforce_stops:
+            ensure_available(book, p, f"{i}-qator: ")
         card = active_card(db, user.company_id, p.id) if p.item_kind == "dish" else None
         mods, mods_total = resolve_modifiers(db, user.company_id, p, r.get("modifiers"), f"{i}-qator: ")
         it = RestaurantOrderItem(company_id=user.company_id, product_id=p.id, bom_id=card.id if card else None,
-                                 name=p.name, quantity=qty, unit_price=_money(p.sale_price),
+                                 name=p.name, quantity=qty, unit_price=book.price(p),
                                  modifiers=mods, modifiers_total=mods_total,
                                  course=course, guest_no=int(guest_no) if guest_no is not None else None,
                                  station_id=_station_of(db, p) if p.item_kind == "dish" else None,

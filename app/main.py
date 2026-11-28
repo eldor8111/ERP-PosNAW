@@ -912,6 +912,8 @@ app.include_router(_restaurant_qr_router.public, prefix=API_PREFIX)  # R8.3: sto
 app.include_router(_restaurant_qr_router.router, prefix=API_PREFIX)  # R8.3: QR kodlar va chaqiruvlar
 from app.routers import restaurant_customers as _restaurant_customers_router  # noqa: E402  # R8.4
 app.include_router(_restaurant_customers_router.router, prefix=API_PREFIX)  # R8.4: mijozlar va sodiqlik
+from app.routers import restaurant_menu_periods as _restaurant_menu_periods_router  # noqa: E402  # R1.6
+app.include_router(_restaurant_menu_periods_router.router, prefix=API_PREFIX)  # R1.6: vaqtga bog'liq menyu va narx
 
 # Serve uploaded static files
 import os

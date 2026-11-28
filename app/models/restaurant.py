@@ -5,7 +5,7 @@ Hamma jadvalda `company_id` bor (korxona izolyatsiyasi va company_purge uchun).
 """
 from datetime import datetime, timezone
 
-from sqlalchemy import JSON, Boolean, Column, DateTime, ForeignKey, Integer, Numeric, String, UniqueConstraint
+from sqlalchemy import JSON, Boolean, Column, DateTime, ForeignKey, Integer, Numeric, String, Time, UniqueConstraint
 from sqlalchemy.orm import relationship
 
 from app.database import Base
@@ -249,3 +249,40 @@ class RestaurantTableCall(Base):
     created_at = Column(DateTime, default=_now, index=True)
     resolved_at = Column(DateTime, nullable=True)
     resolved_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+
+
+class RestaurantMenuPeriod(Base):
+    """R1.6: vaqtga bog'liq menyu davri (Nonushta 08:00-11:00, Biznes-lanch, Happy hour).
+    weekdays — [1..7] (1 = dushanba), bo'sh bo'lsa har kuni; end_time < start_time — yarim tundan o'tadi.
+    branch_id NULL — barcha filiallar. Qoidalar `RestaurantMenuPeriodRule` da."""
+    __tablename__ = "restaurant_menu_periods"
+
+    id = Column(Integer, primary_key=True, index=True)
+    company_id = Column(Integer, ForeignKey("companies.id", ondelete="CASCADE"), nullable=False, index=True)
+    branch_id = Column(Integer, ForeignKey("branches.id", ondelete="CASCADE"), nullable=True, index=True)
+    name = Column(String(100), nullable=False)
+    weekdays = Column(JSON, nullable=True)
+    start_time = Column(Time, nullable=False)
+    end_time = Column(Time, nullable=False)
+    is_active = Column(Boolean, nullable=False, default=True, server_default="true")
+    sort_order = Column(Integer, nullable=False, default=0, server_default="0")
+    created_at = Column(DateTime, default=_now)
+
+    rules = relationship("RestaurantMenuPeriodRule", back_populates="period", cascade="all, delete-orphan",
+                         order_by="RestaurantMenuPeriodRule.id")
+
+
+class RestaurantMenuPeriodRule(Base):
+    """R1.6: davr qoidasi — taom (product_id) yoki kategoriya (category_id) uchun.
+    mode: 'only' — faqat shu davrda sotiladi; 'price' — davrda shu narx; 'pct' — davrda foiz chegirma."""
+    __tablename__ = "restaurant_menu_period_rules"
+
+    id = Column(Integer, primary_key=True, index=True)
+    period_id = Column(Integer, ForeignKey("restaurant_menu_periods.id", ondelete="CASCADE"), nullable=False, index=True)
+    product_id = Column(Integer, ForeignKey("products.id", ondelete="CASCADE"), nullable=True)
+    category_id = Column(Integer, ForeignKey("categories.id", ondelete="CASCADE"), nullable=True)
+    mode = Column(String(10), nullable=False)
+    price = Column(Numeric(16, 2), nullable=True)
+    pct = Column(Numeric(5, 2), nullable=True)
+
+    period = relationship("RestaurantMenuPeriod", back_populates="rules")

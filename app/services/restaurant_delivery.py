@@ -267,7 +267,9 @@ def public_menu(db: Session, company, branch_id: int, settings: dict) -> dict:
     return {
         "branch_id": branch_id,
         "categories": [{"id": c.id, "name": c.name} for c in sorted(cats, key=lambda c: c.name.lower())],
-        "items": [{"id": p.id, "name": p.name, "price": _f(_money(p.sale_price)), "category_id": p.category_id,
+        "items": [{"id": p.id, "name": p.name, "category_id": p.category_id,
+                   "price": st["prices"].get(str(p.id), _f(_money(p.sale_price))),      # R1.6
+                   "period": st["price_labels"].get(str(p.id)),
                    "image_url": getattr(p, "image_url", None), "unit": p.unit, "kind": p.item_kind,
                    "description": (getattr(p, "description", None) or None),
                    "modifier_group_ids": mods.get(p.id, []),

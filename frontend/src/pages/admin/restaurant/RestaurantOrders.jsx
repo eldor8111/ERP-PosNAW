@@ -547,7 +547,8 @@ function OrderPanel({ orderId, menu, categories, tables, onClose, onChanged, t }
     if (!branchOfOrder) return;
     api.get('/restaurant/stop-list', { params: { branch_id: branchOfOrder }, _silent: true })
       .then(r => setStop({ unavailable: new Set(r.data.unavailable), remaining: r.data.remaining || {},
-                           low: new Set(r.data.low.map(x => x.product_id)) }))
+                           low: new Set(r.data.low.map(x => x.product_id)),
+                           prices: r.data.prices || {}, timeOff: r.data.time_off || {}, labels: r.data.price_labels || {} }))
       .catch(() => setStop(null));
   }, [branchOfOrder]);
   useEffect(() => { loadStop(); const p = setInterval(loadStop, 15000); return () => clearInterval(p); }, [loadStop]);
@@ -639,13 +640,18 @@ function OrderPanel({ orderId, menu, categories, tables, onClose, onChanged, t }
             {shownMenu.map(m => {
               const off = stop?.unavailable.has(m.id);
               const left = stop?.remaining[String(m.id)];
+              const timeOff = stop?.timeOff?.[String(m.id)];          // R1.6: davrdan tashqari
+              const nowPrice = stop?.prices?.[String(m.id)];
+              const periodLabel = stop?.labels?.[String(m.id)];
               return (
                 <button key={m.id} disabled={!editable || busy || off} onClick={() => addDish(m)}
                         className={`text-left p-3 rounded-lg border hover:border-blue-500 disabled:opacity-50 ${off ? 'border-rose-200 bg-rose-50' : 'border-slate-200 bg-white'}`}>
                   <div className="text-sm font-semibold text-slate-800 leading-tight">{m.name}</div>
-                  <div className="text-xs text-slate-500 mt-1 tabular-nums flex items-center gap-2">
-                    {money(m.sale_price)}
-                    {off && <span className="text-rose-700 font-semibold">{t('restStop.badgeStop')}</span>}
+                  <div className="text-xs text-slate-500 mt-1 tabular-nums flex flex-wrap items-center gap-x-2">
+                    {nowPrice != null ? <><span className="line-through text-slate-400">{money(m.sale_price)}</span><span className="font-semibold text-emerald-700">{money(nowPrice)}</span></> : money(m.sale_price)}
+                    {periodLabel && !off && <span className="text-emerald-700">{periodLabel}</span>}
+                    {off && timeOff && <span className="text-rose-700 font-semibold" title={timeOff}>{t('restPer.badgeTimeOff')}</span>}
+                    {off && !timeOff && <span className="text-rose-700 font-semibold">{t('restStop.badgeStop')}</span>}
                     {!off && left != null && <span className="text-slate-700">{t('restStop.left')}: {qtyFmt(left)}</span>}
                     {!off && stop?.low.has(m.id) && <span className="text-amber-700">{t('restStop.badgeLow')}</span>}
                   </div>

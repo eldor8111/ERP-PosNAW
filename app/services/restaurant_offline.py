@@ -110,6 +110,7 @@ def bootstrap(db: Session, user: User, branch_id: int, settings: dict) -> dict:
     # "Xizmat haqi" qatori (GET da yaratilmaydi; birinchi to'lovda serverning o'zi yaratadi)
     from app.services.restaurant_payment import find_service_product
     sp = find_service_product(db, cid)
+    stop_list = stops.status(db, cid, branch_id, settings)          # R1.6: narx va vaqt davri shu yerda
     return {
         "server_time": datetime.now(timezone.utc).isoformat(),
         "company": {"id": cid, "name": company.name if company else None,
@@ -128,14 +129,15 @@ def bootstrap(db: Session, user: User, branch_id: int, settings: dict) -> dict:
         "categories": [{"id": c.id, "name": c.name, "station_id": cat_station.get(c.id)}
                        for c in sorted(cats, key=lambda c: c.name.lower()) if c.id in used_cats],
         "menu": [{"id": p.id, "name": p.name, "kind": p.item_kind, "unit": p.unit, "barcode": p.barcode,
-                  "category_id": p.category_id, "price": money(p.sale_price or 0),
+                  "category_id": p.category_id,
+                  "price": stop_list["prices"].get(str(p.id), money(p.sale_price or 0)),
                   "station_id": (p.station_id or cat_station.get(p.category_id)) if p.item_kind == "dish" else None,
                   "modifier_group_ids": mods.get(p.id, []), **fiscal_of(p)} for p in items],
         "service_item": ({"product_id": sp.id, "name": sp.name, "barcode": sp.barcode, **fiscal_of(sp)} if sp else
                          {"product_id": None, "name": "Xizmat haqi", "barcode": "", "mxik_code": "", "package_code": None,
                           "vat_percent": int(default_vat) if default_vat is not None else 12}),
         "modifier_groups": mod_svc.list_groups(db, cid, include_inactive=False),
-        "stop_list": stops.status(db, cid, branch_id, settings),
+        "stop_list": stop_list,
         "open_orders": [_order_out(db, o, settings) for o in open_orders],
     }
 
