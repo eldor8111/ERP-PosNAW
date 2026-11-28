@@ -933,6 +933,7 @@ def bulk_import_products(
     allow_update: bool = Query(False),
     search_by_sku: bool = Query(False),
     warehouse_id: int = Query(None),
+    item_kind: Optional[str] = Query(None, description="Restoran: yangi mahsulotlar turi (ingredient, goods, dish, semi)"),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(*WRITE_ROLES)),
 ):
@@ -948,6 +949,9 @@ def bulk_import_products(
     if pharmacy_on:
         rows = _group_lot_rows(rows)   # P.12: bitta dorining partiya qatorlari — bitta mahsulot
 
+    from app.routers.products import _restaurant_kind
+    from app.services.restaurant_menu import NO_STOCK_KINDS
+    rest_kind = _restaurant_kind(db, current_user.company_id, item_kind)   # restoran bo'lmasa None
     created = 0
     updated = 0
     errors: list = []
@@ -1413,6 +1417,12 @@ def bulk_import_products(
             mxik_final = (extra["mxik"] or (catalog_mxik.get(codes[0]) if codes else None)) if pharmacy_on else None
             if mxik_final:
                 product.mxik_code = mxik_final
+            if rest_kind is not None:                       # restoran: tanlangan tur
+                product.item_kind = rest_kind
+                if rest_kind in NO_STOCK_KINDS:
+                    product.product_type = "service"
+                    initial_stock = Decimal("0")
+                    new_lots = []
             # T3.12: kg/g mahsulotga tarozi PLU kodi avtomatik beriladi
             _assign_plu(db, current_user.company_id, product)
             db.add(product)

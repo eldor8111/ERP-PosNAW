@@ -453,6 +453,30 @@ def list_products_for_pos(
     return result
 
 
+def _restaurant_costs(db: Session, company_id: int, products: list, items: list) -> None:
+    """Restoran: taom va yarim tayyorga tex karta bo'yicha tannarx (unit_cost), taomga food cost foizi."""
+    from app.services.restaurant import is_restaurant
+    if not items or not is_restaurant(db, company_id):
+        return
+    from app.models.bom import BOM
+    from app.services.restaurant_menu import CARD_KINDS, CostCalc, food_cost_pct, money
+    card_ids = [p.id for p in products if p.item_kind in CARD_KINDS]
+    with_card = {r[0] for r in db.query(BOM.product_id).filter(
+        BOM.company_id == company_id, BOM.is_active == True, BOM.product_id.in_(card_ids or [0]))}  # noqa: E712
+    calc = CostCalc(db, company_id)
+    by_id = {p.id: p for p in products}
+    for it in items:
+        p = by_id.get(it.get("id"))
+        if p is None:
+            continue
+        has = p.id in with_card
+        it["has_card"] = has
+        if p.item_kind in CARD_KINDS:
+            uc = calc.unit_cost(p)
+            it["unit_cost"] = money(uc)
+            it["food_cost_pct"] = food_cost_pct(uc, p.sale_price) if p.item_kind == "dish" and has else None
+
+
 @router.get("/paginated")
 def list_products_paginated(
     search: Optional[str] = Query(None, description="Nomi yoki SKU bo'yicha qidiruv"),
@@ -469,6 +493,7 @@ def list_products_paginated(
     is_rx: Optional[bool] = Query(None, description="Dorixona: retseptli/retseptsiz (oddiy korxonada e'tiborsiz)"),
     control_class: Optional[str] = Query(None, description="Dorixona: nazorat toifasi (oddiy korxonada e'tiborsiz)"),
     with_batches: bool = Query(False, description="Dorixona: qoldig'i bor barcha partiyalar (Excel'ga yuklab olish uchun)"),
+    item_kind: Optional[str] = Query(None, description="Restoran: dish, semi, ingredient, goods, modifier (vergul bilan)"),
     skip: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=20000),
     db: Session = Depends(get_db),
@@ -486,6 +511,10 @@ def list_products_paginated(
         joinedload(Product.sell_conversions).joinedload(ProductConversion.sell_product),
         joinedload(Product.category),
     )
+    if item_kind:
+        _kinds = [k.strip() for k in item_kind.split(",") if k.strip()]
+        if _kinds:
+            q = q.filter(Product.item_kind.in_(_kinds))
 
     # D2.4: dorixona konteksti faqat kerak bo'lganda (qidiruv bor yoki natija bo'sh emas), bir marta olinadi
     pharma_ctx = None
@@ -708,6 +737,7 @@ def list_products_paginated(
 
         items.append(item.model_dump())
 
+    _restaurant_costs(db, current_user.company_id, products, items)
     if items and pharma_ctx is None:
         pharma_ctx = pharmacy_context(db, current_user.company_id)
     pharma_on, pharma_settings = pharma_ctx if pharma_ctx is not None else (False, {})

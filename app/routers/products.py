@@ -750,6 +750,19 @@ def _assign_plu(db: Session, company_id, product: Product, requested: Optional[i
     return free
 
 
+def _restaurant_kind(db: Session, company_id: int, kind: Optional[str]) -> Optional[str]:
+    """Restoran korxonasida mahsulot turi (tekshirilgan); restoran bo'lmasa yoki tur berilmasa None."""
+    if not kind:
+        return None
+    from app.services.restaurant import is_restaurant
+    if not is_restaurant(db, company_id):
+        return None
+    from app.services.restaurant_menu import ITEM_KINDS
+    if kind not in ITEM_KINDS:
+        raise HTTPException(status_code=400, detail="Mahsulot turi noto'g'ri")
+    return kind
+
+
 @router.post("/", response_model=ProductOut, status_code=status.HTTP_201_CREATED)
 def create_product(
         data: ProductCreate,
@@ -777,7 +790,20 @@ def create_product(
     product_data = data.model_dump(exclude={
         "initial_stock", "initial_warehouse_id", "conversion", "variants", "pharma",
         "units", "initial_lot_number", "initial_expiry_date", "initial_manufacture_date",   # P.1
+        "item_kind", "station_id",
     })
+    # Restoran: mahsulot turi (taom, yarim tayyor, ingredient, tovar). Taom va qo'shimchaning qoldig'i yo'q;
+    # shtrix-kod berilmasa ichki kod beriladi. Restoran bo'lmagan korxonada bu maydonlar e'tiborsiz.
+    rest_kind = _restaurant_kind(db, current_user.company_id, data.item_kind)
+    if rest_kind is not None:
+        from app.services.restaurant_menu import NO_STOCK_KINDS
+        if rest_kind in NO_STOCK_KINDS:
+            product_data["product_type"] = "service"
+            initial_stock = Decimal("0")
+        if not (data.barcode or "").strip():
+            from app.services.restaurant_menu import _new_code
+            data.barcode = _new_code(db, current_user.company_id, "29", Product.barcode)
+            product_data["barcode"] = data.barcode
 
     # Serialize images list → JSON string for DB storage
     if product_data.get("images") is not None:
@@ -861,6 +887,11 @@ def create_product(
     if product_data.get("tags") is None:
         product_data["tags"] = []
     product = Product(**product_data)
+    if rest_kind is not None:
+        from app.services.restaurant_menu import check_station
+        product.item_kind = rest_kind
+        product.station_id = check_station(db, current_user.company_id, data.station_id) \
+            if rest_kind in ("dish", "goods") and data.station_id else None
     # T3.12: kg/g mahsulotga tarozi PLU kodi (berilgan band bo'lsa 409, berilmasa eng kichik bo'sh)
     _assign_plu(db, current_user.company_id, product, requested_plu)
     db.add(product)
@@ -1033,7 +1064,21 @@ def update_product(
     update_data = data.model_dump(exclude_none=True, exclude={
         "conversion", "initial_stock", "initial_warehouse_id", "variants", "pharma",
         "units", "initial_lot_number", "initial_expiry_date", "initial_manufacture_date",   # P.1
+        "item_kind", "station_id",
     })
+    # Restoran: tur va sex (tex kartasi bor mahsulot faqat taom yoki yarim tayyor bo'la oladi)
+    if ("item_kind" in fields_set or "station_id" in fields_set) and \
+            _restaurant_kind(db, current_user.company_id, data.item_kind or product.item_kind) is not None:
+        from app.services.restaurant_menu import apply_item_fields
+        rest_data = {}
+        if data.item_kind:
+            rest_data["kind"] = _restaurant_kind(db, current_user.company_id, data.item_kind)
+        if "station_id" in fields_set:
+            rest_data["station_id"] = data.station_id
+        apply_item_fields(db, current_user.company_id, product, rest_data, creating=False)
+        if product.item_kind not in ("dish", "goods"):
+            product.station_id = None
+        update_data.pop("product_type", None)              # turdan kelib chiqadi
 
     # D2.1: dorixonada mavjud MXIK kodini o'chirib bo'lmaydi; MXIKsiz qo'shilgan mahsulot (ko'p qo'shish, import)
     # tahrirlanaveradi (oddiy korxonada o'zgarishsiz)

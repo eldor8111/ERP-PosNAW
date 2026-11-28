@@ -140,6 +140,9 @@ class ProductCreate(BaseModel):
     
     # Universal ERP Fields
     product_type: str = "simple"  # simple, variant, service, bundle
+    # Restoran: taom (dish), yarim tayyor (semi), ingredient, tovar (goods), qo'shimcha (modifier); sex (station)
+    item_kind: Optional[str] = None
+    station_id: Optional[int] = None
     attributes: Optional[list] = None
     tags: Optional[list] = None
     variants: Optional[List[ProductVariantCreate]] = None
@@ -200,6 +203,8 @@ class ProductUpdate(BaseModel):
     
     # Universal ERP Fields
     product_type: Optional[str] = None
+    item_kind: Optional[str] = None      # restoran
+    station_id: Optional[int] = None     # restoran
     attributes: Optional[list] = None
     tags: Optional[list] = None
     variants: Optional[List[ProductVariantCreate]] = None
@@ -249,6 +254,8 @@ class ProductOut(BaseModel):
     brand: Optional[str] = None
     status: ProductStatus
     product_type: str = "stock"
+    item_kind: Optional[str] = "goods"   # restoran turi
+    station_id: Optional[int] = None
     attributes: Optional[list] = None
     tags: Optional[list] = None
     variants: List[ProductVariantOut] = []
@@ -322,6 +329,8 @@ class ProductListOut(BaseModel):
     brand: Optional[str] = None
     status: ProductStatus
     product_type: str = "stock"
+    item_kind: Optional[str] = "goods"   # restoran turi
+    station_id: Optional[int] = None
     attributes: Optional[list] = None
     tags: Optional[list] = None
     variants: List[ProductVariantOut] = []
