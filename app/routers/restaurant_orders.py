@@ -191,8 +191,20 @@ def _order_out(db: Session, o: RestaurantOrder, settings: dict) -> dict:
         "client_uuid": o.client_uuid, "offline_no": o.offline_no,     # R5.0: desktop oflayn chek
         **_delivery_out(db, o),                                          # R8.2: onlayn buyurtma
         "deposit": _deposit_of(db, o),
+        "customer": _customer_of(db, o, settings),                      # R8.4: mijoz va sodiqlik
         "items": [_item_out(it) for it in o.items],
     }
+
+
+def _customer_of(db: Session, o: RestaurantOrder, settings: dict) -> Optional[dict]:
+    if not o.customer_id:
+        return None
+    from app.models.customer import Customer
+    from app.services.restaurant_loyalty import customer_card
+    c = db.get(Customer, o.customer_id)
+    if c is None:
+        return None
+    return customer_card(db, c, settings, exclude_order_id=o.id if o.status in ("open", "prechecked") else None)
 
 
 def _delivery_out(db: Session, o: RestaurantOrder) -> dict:

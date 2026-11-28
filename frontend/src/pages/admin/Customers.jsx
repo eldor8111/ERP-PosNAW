@@ -18,7 +18,7 @@ import CustomerPricesSection from '../../components/customer/CustomerPricesSecti
 import { emptyProfile, profileFromCustomer, profilePayload, uploadPendingFiles, canAssignBranch, tBranch } from '../../components/customer/customerProfile';
 import CustomerBarcodePrintModal from '../../components/CustomerBarcodeTemplates';
 
-const getEmptyForm = () => ({ name: '', phone: '', debt_limit: '', loyalty_points: 0, card_number: '', cashback_percent: 0, price_type: 'sale', customer_type: 'retail', territory: '', branch_id: '', debts: [{ amount: '', currency: 'UZS' }], ...emptyProfile() });
+const getEmptyForm = () => ({ name: '', phone: '', debt_limit: '', loyalty_points: 0, card_number: '', cashback_percent: 0, price_type: 'sale', customer_type: 'retail', territory: '', branch_id: '', birth_date: '', debts: [{ amount: '', currency: 'UZS' }], ...emptyProfile() });
 const emptyForm = getEmptyForm();
 
 const TIERS = {
@@ -534,6 +534,7 @@ export function SotuvMijozlar({ stats, reloadStats, customerType }) {
       customer_type: c.customer_type || 'retail',
       territory: c.territory || '',
       branch_id: c.branch_id ? String(c.branch_id) : '',
+      birth_date: c.birth_date || '',
       debts,
       ...profileFromCustomer(c),
     });
@@ -586,6 +587,7 @@ export function SotuvMijozlar({ stats, reloadStats, customerType }) {
         card_number: form.card_number || null,
         customer_type: form.customer_type || 'retail',
         territory: form.customer_type === 'distributor' ? (form.territory || null) : null,
+        birth_date: form.birth_date || null,
         ...profilePayload(form),
       };
       // T1.15: filial faqat vakolatli rollardan yuboriladi (boshqa rolda server mavjud filialni saqlaydi)
@@ -1377,6 +1379,16 @@ export function SotuvMijozlar({ stats, reloadStats, customerType }) {
                     value={form.cashback_percent}
                     onChange={e => setForm({ ...form, cashback_percent: e.target.value })}
                     placeholder={t('customer.cashbackPlaceholderExample')}
+                    className="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1.5">{t('customer.birthDate')}</label>
+                  <input
+                    type="date"
+                    max={new Date().toISOString().slice(0, 10)}
+                    value={form.birth_date || ''}
+                    onChange={e => setForm({ ...form, birth_date: e.target.value })}
                     className="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
                   />
                 </div>

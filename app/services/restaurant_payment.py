@@ -234,7 +234,7 @@ def on_cancelled(db: Session, user: User, order: RestaurantOrder, item: Restaura
 
 # ── to'lov ────────────────────────────────────────────────────────
 
-def _payments(raw: list, total: Decimal) -> tuple:
+def _payments(raw: list, total: Decimal, allow_cashback: bool = False) -> tuple:
     """Tekshiradi va (sotuv to'lovlari, qaytim, jami olingan) qaytaradi. Qaytim faqat naqd puldan."""
     if not raw:
         raise HTTPException(status_code=400, detail="To'lov kiritilmagan")
@@ -243,7 +243,9 @@ def _payments(raw: list, total: Decimal) -> tuple:
     rows = []
     for p in raw:
         t = p.get("type")
-        if t not in PAY_TYPES:
+        if t == "cashback" and not allow_cashback:                 # R8.4: bonus faqat mijozli chekda
+            raise HTTPException(status_code=400, detail="Bonus bilan to'lash uchun chekka mijozni biriktiring")
+        if t not in PAY_TYPES and t != "cashback":
             raise HTTPException(status_code=400, detail="To'lov turi noto'g'ri")
         amt = _money(p.get("amount"))
         if amt <= 0:
@@ -295,7 +297,7 @@ def pay_order(db: Session, user: User, order: RestaurantOrder, settings: dict, p
     from app.services import restaurant_reservations as rsv
     rest = total - min(rsv.order_deposit(db, order), total)
     if rest > 0:
-        rows, change, received = _payments(payments, rest)          # avval tekshiruv, keyin depozit qo'llanadi
+        rows, change, received = _payments(payments, rest, allow_cashback=bool(order.customer_id))  # avval tekshiruv
     else:
         if any(_money(p.get("amount")) > 0 for p in (payments or [])):
             raise HTTPException(status_code=400, detail="Chek depozit bilan to'liq to'langan: boshqa to'lov kerak emas")

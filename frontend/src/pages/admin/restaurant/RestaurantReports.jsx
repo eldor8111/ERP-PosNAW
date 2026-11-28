@@ -4,6 +4,7 @@ import api from '../../../api/axios';
 import { useLang } from '../../../context/LangContext';
 import { useBranch } from '../../../context/BranchContext';
 import useCompanyFeatures from '../../../hooks/useCompanyFeatures';
+import RestaurantCustomersReport from './RestaurantCustomersReport';
 
 // Restoran hisobotlari (TZ 12-bo'lim: 1, 2, 4, 8). Backend: app/routers/restaurant_reports.py.
 // KPI qatori (stat tile) + jadvallar; grafik yo'q — raqamlar matn rangida, holat ranglari faqat yozuv bilan.
@@ -60,7 +61,7 @@ function Table({ title, cols, rows, empty, t }) {
 }
 
 // ── Tahliliy hisobotlar (3, 5, 6, 7, 9): GET /restaurant/reports/analytics ──
-const TABS = ['summary', 'menu', 'load', 'tables', 'kitchen', 'stock'];
+const TABS = ['summary', 'menu', 'load', 'tables', 'kitchen', 'stock', 'customers'];
 const CLASSES = ['star', 'plowhorse', 'puzzle', 'dog'];
 // ketma-ket (sequential) ko'k shkala, och -> to'q; 0 = fon
 const HEAT = ['#cce3fd', '#9dc8f7', '#6aabf1', '#338ced', '#1b64be', '#0e3d7e'];
@@ -265,6 +266,7 @@ export default function RestaurantReports() {
   const [tab, setTab] = useState('summary');
   const [an, setAn] = useState(null);
   const [anLoading, setAnLoading] = useState(false);
+  const [cust, setCust] = useState(null);   // R8.4: mijozlar hisoboti
 
   const load = useCallback(() => {
     setLoading(true);
@@ -286,7 +288,17 @@ export default function RestaurantReports() {
       .catch(err => toast.error(err.response?.data?.detail || t('restRep.loadFailed')))
       .finally(() => setAnLoading(false));
   }, [from, to, branchId, t]);
-  useEffect(() => { if (tab !== 'summary') loadAnalytics(); }, [tab, loadAnalytics]);
+  useEffect(() => { if (tab !== 'summary' && tab !== 'customers') loadAnalytics(); }, [tab, loadAnalytics]);
+  useEffect(() => {
+    if (tab !== 'customers') return;
+    setAnLoading(true);
+    const params = { date_from: from, date_to: to };
+    if (branchId) params.branch_id = branchId;
+    api.get('/restaurant/reports/customers', { params })
+      .then(r => setCust(r.data))
+      .catch(err => toast.error(err.response?.data?.detail || t('restRep.loadFailed')))
+      .finally(() => setAnLoading(false));
+  }, [tab, from, to, branchId, t]);
 
   const quick = days => {
     const d = new Date();
@@ -348,7 +360,8 @@ export default function RestaurantReports() {
         ))}
       </div>
 
-      {tab !== 'summary' && an && <AnalyticsView tab={tab} data={an} t={t} />}
+      {tab !== 'summary' && tab !== 'customers' && an && <AnalyticsView tab={tab} data={an} t={t} />}
+      {tab === 'customers' && <RestaurantCustomersReport data={cust} t={t} />}
 
       {tab === 'summary' && k && (
         <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-6 gap-3">

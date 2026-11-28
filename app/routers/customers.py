@@ -2,7 +2,7 @@
 Customers API: CRM module for managing customers, debt and loyalty.
 """
 import logging
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Optional, List, Dict, Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Response  # type: ignore
 from sqlalchemy import func, or_, text  # type: ignore
@@ -153,6 +153,14 @@ class CustomerIn(BaseModel):
     # T1.15: mijozning "uy filiali" (Telegram buyurtmalari shu filialga yo'naltiriladi)
     branch_id: Optional[int] = None
     receipt_format: Optional[str] = "text"
+    birth_date: Optional[date] = None      # R8.4
+
+    @field_validator("birth_date")
+    @classmethod
+    def birth_date_valid(cls, v):
+        if v is not None and not (date(1900, 1, 1) <= v <= date.today()):
+            raise ValueError("Tug'ilgan sana noto'g'ri")
+        return v
 
     @field_validator("region", "district", "address")
     @classmethod
@@ -324,6 +332,7 @@ class CustomerOut(BaseModel):
     tg_connected: bool = False
     branch_id: Optional[int] = None
     receipt_format: Optional[str] = "text"
+    birth_date: Optional[date] = None      # R8.4
 
     class Config:
         from_attributes = True
@@ -392,6 +401,7 @@ class CustomerOut(BaseModel):
                 "tg_connected": bool(getattr(data, "tg_chat_id", None)),
                 "branch_id": getattr(data, "branch_id", None),
                 "is_active": getattr(data, "is_active", True) is not False,
+                "birth_date": getattr(data, "birth_date", None),
             }
             return data_dict
 

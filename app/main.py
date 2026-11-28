@@ -910,6 +910,8 @@ app.include_router(_restaurant_delivery_router.router, prefix=API_PREFIX)  # R8.
 from app.routers import restaurant_qr as _restaurant_qr_router  # noqa: E402  # R8.3
 app.include_router(_restaurant_qr_router.public, prefix=API_PREFIX)  # R8.3: stol QR menyusi (ochiq)
 app.include_router(_restaurant_qr_router.router, prefix=API_PREFIX)  # R8.3: QR kodlar va chaqiruvlar
+from app.routers import restaurant_customers as _restaurant_customers_router  # noqa: E402  # R8.4
+app.include_router(_restaurant_customers_router.router, prefix=API_PREFIX)  # R8.4: mijozlar va sodiqlik
 
 # Serve uploaded static files
 import os

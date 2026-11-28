@@ -48,6 +48,126 @@ async function sendFiscal(fiscal, t) {
   }
 }
 
+// -- R8.4: mijoz (sodiqlik) --
+function CustomerBlock({ order, editable, busy, onOpen, onRemove, onBirthday, t }) {
+  const c = order.customer;
+  const open = order.status === 'open' || order.status === 'prechecked';
+  if (!c) {
+    if (!editable || !open) return null;
+    return (
+      <button className="w-full text-left px-3 py-2 rounded-lg border border-dashed border-slate-300 text-sm text-slate-500 hover:bg-slate-50" onClick={onOpen}>
+        + {t('restCust.attach')}
+      </button>
+    );
+  }
+  const bd = c.birthday;
+  return (
+    <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm space-y-1">
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <div className="font-semibold text-slate-800 truncate">{c.name}{c.tier && c.tier !== 'Standard' ? <span className="ml-1.5 text-[11px] font-semibold text-amber-700">{c.tier}</span> : null}</div>
+          <div className="text-xs text-slate-500">{c.phone || '-'}</div>
+        </div>
+        {editable && open && (
+          <div className="flex gap-1 shrink-0">
+            <button className="text-xs px-2 py-1 rounded border border-slate-200 bg-white" onClick={onOpen}>{t('restCust.change')}</button>
+            <button className="text-xs px-2 py-1 rounded border border-slate-200 bg-white text-rose-600" disabled={busy} onClick={onRemove}>{t('restCust.remove')}</button>
+          </div>
+        )}
+      </div>
+      <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-slate-600">
+        <span>{t('restCust.bonus')}: <b className="text-slate-800">{money(c.bonus_balance)}</b></span>
+        {c.loyalty_points > 0 && <span>{t('restCust.points')}: {money(c.loyalty_points)}</span>}
+        <span>{t('restCust.visits')}: {c.visits}</span>
+        {c.visits > 0 && <span>{t('restCust.avgCheck')}: {money(c.avg_check)}</span>}
+        {c.cashback_percent > 0 && <span>{t('restCust.cashback')} {c.cashback_percent}%</span>}
+      </div>
+      {bd?.in_window && (
+        <div className="flex items-center justify-between gap-2 pt-0.5">
+          <span className="text-xs font-semibold text-violet-700">
+            {bd.today ? t('restCust.birthdayToday') : bd.days > 0 ? t('restCust.birthdayIn', { n: bd.days }) : t('restCust.birthdayAgo', { n: -bd.days })}
+            {bd.used ? `, ${t('restCust.birthdayUsed')}` : ''}
+          </span>
+          {bd.available && editable && open && order.discount_reason !== "Tug'ilgan kun" && (
+            <button className="text-xs px-2 py-1 rounded bg-violet-600 text-white font-semibold" disabled={busy} onClick={onBirthday}>
+              {t('restCust.birthdayApply', { p: bd.discount_pct })}
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function CustomerModal({ onClose, onPick, t }) {
+  const [q, setQ] = useState('');
+  const [list, setList] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [form, setForm] = useState(null);   // {name, phone, birth_date}
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    if (q.trim().length < 2) { setList([]); return undefined; }
+    setLoading(true);
+    const h = setTimeout(() => {
+      api.get('/restaurant/customers/lookup', { params: { q: q.trim() }, _silent: true })
+        .then(r => setList(r.data)).catch(() => setList([])).finally(() => setLoading(false));
+    }, 250);
+    return () => clearTimeout(h);
+  }, [q]);
+  const create = async () => {
+    setSaving(true);
+    try {
+      const { data } = await api.post('/restaurant/customers', { name: form.name, phone: form.phone || null, birth_date: form.birth_date || null });
+      await onPick(data);
+    } catch (err) {
+      const d = err.response?.data?.detail;
+      toast.error((typeof d === 'object' ? d?.message : d) || t('restOrd.failed'));
+    }
+    setSaving(false);
+  };
+  return (
+    <Modal title={t('restCust.attach')} onClose={onClose}>
+      {!form ? (
+        <div className="space-y-2">
+          <input autoFocus className={inputCls} value={q} onChange={e => setQ(e.target.value)} placeholder={t('restCust.searchPh')} />
+          <div className="max-h-72 overflow-y-auto divide-y divide-slate-100 border border-slate-100 rounded-lg">
+            {loading && <div className="px-3 py-3 text-xs text-slate-400">...</div>}
+            {!loading && q.trim().length >= 2 && list.length === 0 && <div className="px-3 py-3 text-xs text-slate-400">{t('restCust.notFound')}</div>}
+            {list.map(c => (
+              <button key={c.id} className="w-full text-left px-3 py-2 hover:bg-slate-50" onClick={() => onPick(c)}>
+                <div className="flex justify-between gap-2 text-sm">
+                  <span className="font-semibold text-slate-800 truncate">{c.name}</span>
+                  <span className="text-xs text-slate-500">{c.phone}</span>
+                </div>
+                <div className="text-[11px] text-slate-500">
+                  {t('restCust.bonus')}: {money(c.bonus_balance)}, {t('restCust.visits')}: {c.visits}
+                  {c.birthday?.in_window ? `, ${t('restCust.birthdaySoon')}` : ''}
+                </div>
+              </button>
+            ))}
+          </div>
+          <button className={btnGhost} onClick={() => setForm({ name: /\d/.test(q) ? '' : q, phone: /\d/.test(q) ? q : '', birth_date: '' })}>
+            <Plus className="w-4 h-4" />{t('restCust.new')}
+          </button>
+        </div>
+      ) : (
+        <div className="space-y-2">
+          <label className="block"><span className="block text-xs font-semibold text-slate-600 mb-1">{t('restCust.name')}</span>
+            <input autoFocus className={inputCls} value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} /></label>
+          <label className="block"><span className="block text-xs font-semibold text-slate-600 mb-1">{t('restCust.phone')}</span>
+            <input className={inputCls} inputMode="tel" value={form.phone} onChange={e => setForm({ ...form, phone: e.target.value })} placeholder="90 123 45 67" /></label>
+          <label className="block"><span className="block text-xs font-semibold text-slate-600 mb-1">{t('restCust.birthDate')}</span>
+            <input type="date" className={inputCls} value={form.birth_date} onChange={e => setForm({ ...form, birth_date: e.target.value })} /></label>
+          <div className="flex justify-end gap-2 pt-1">
+            <button className={btnGhost} onClick={() => setForm(null)}>{t('restOrd.back')}</button>
+            <button className={btnPrimary} disabled={saving || !form.name.trim()} onClick={create}>{t('restCust.createAttach')}</button>
+          </div>
+        </div>
+      )}
+    </Modal>
+  );
+}
+
 // -- to'lov oynasi --
 function PayModal({ order, onClose, onPay, busy, t }) {
   // R8.1: bron depoziti chek summasidan ayiriladi (server o'zi qo'llaydi), qolgani to'lanadi
@@ -55,11 +175,15 @@ function PayModal({ order, onClose, onPay, busy, t }) {
   const due = Math.max(0, Math.round((Number(order.total) || 0) - deposit));
   const [rows, setRows] = useState(due > 0 ? [{ type: 'cash', amount: String(due) }] : []);
   const [tips, setTips] = useState('');
+  // R8.4: mijozning bonus (keshbek) hisobidan to'lov
+  const bonus = Number(order.customer?.bonus_balance) || 0;
+  const types = bonus > 0 ? [...PAY_TYPES, 'cashback'] : PAY_TYPES;
+  const bonusUsed = rows.filter(r => r.type === 'cashback').reduce((s, r) => s + num(r.amount), 0);
   const received = rows.reduce((s, r) => s + num(r.amount), 0);
   const cash = rows.filter(r => r.type === 'cash').reduce((s, r) => s + num(r.amount), 0);
   const noncash = received - cash;
   const change = received - due + Math.max(0, (Number(order.deposit) || 0) - (Number(order.total) || 0));
-  const err = noncash > due ? t('restOrd.noncashTooMuch') : received < due ? t('restOrd.notEnough') : '';
+  const err = bonusUsed > bonus ? t('restCust.bonusTooMuch') : noncash > due ? t('restOrd.noncashTooMuch') : received < due ? t('restOrd.notEnough') : '';
   const setRow = (i, k, v) => setRows(rs => rs.map((r, j) => (j === i ? { ...r, [k]: v } : r)));
   const fill = type => setRows(due > 0 ? [{ type, amount: String(due) }] : []);
   return (
@@ -74,11 +198,17 @@ function PayModal({ order, onClose, onPay, busy, t }) {
         {['cash', 'card', 'click', 'payme'].map(tp => (
           <button key={tp} className="px-2.5 py-1 rounded-lg bg-slate-100 text-xs font-semibold text-slate-700" onClick={() => fill(tp)}>{t(`restOrd.pay.${tp}`)}</button>
         ))}
+        {bonus > 0 && due > 0 && (
+          <button className="px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-xs font-semibold text-emerald-800"
+                  onClick={() => { const b = Math.min(bonus, due); setRows(b >= due ? [{ type: 'cashback', amount: String(Math.floor(b)) }] : [{ type: 'cashback', amount: String(Math.floor(b)) }, { type: 'cash', amount: String(Math.ceil(due - Math.floor(b))) }]); }}>
+            {t('restCust.useBonus')}: {money(bonus)}
+          </button>
+        )}
       </div>
       {rows.map((r, i) => (
         <div key={i} className="flex gap-2">
           <select className={`${inputCls} w-36`} value={r.type} onChange={e => setRow(i, 'type', e.target.value)}>
-            {PAY_TYPES.map(tp => <option key={tp} value={tp}>{t(`restOrd.pay.${tp}`)}</option>)}
+            {types.map(tp => <option key={tp} value={tp}>{t(`restOrd.pay.${tp}`)}</option>)}
           </select>
           <input className={inputCls} inputMode="decimal" value={r.amount} onChange={e => setRow(i, 'amount', e.target.value)} />
           {rows.length > 1 && <button className="p-2 text-slate-400 hover:text-rose-600" onClick={() => setRows(rs => rs.filter((_, j) => j !== i))}><Trash2 className="w-4 h-4" /></button>}
@@ -402,6 +532,7 @@ function OrderPanel({ orderId, menu, categories, tables, onClose, onChanged, t }
   const [picker, setPicker] = useState(null);   // {dish, item?}
   const [stop, setStop] = useState(null);       // R1.5: {unavailable, remaining, low}
   const [splitOpen, setSplitOpen] = useState(false);
+  const [custOpen, setCustOpen] = useState(false);   // R8.4: mijoz biriktirish
   useEffect(() => { api.get('/restaurant/me/perms', { _silent: true }).then(r => setPerms(r.data)).catch(() => setPerms({})); }, []);
   useEffect(() => {
     api.get('/restaurant/modifier-groups', { params: { include_inactive: false }, _silent: true })
@@ -587,6 +718,10 @@ function OrderPanel({ orderId, menu, categories, tables, onClose, onChanged, t }
           </div>
 
           <div className="border-t border-slate-200 p-3 space-y-2">
+            <CustomerBlock order={order} editable={editable} busy={busy} t={t}
+                           onOpen={() => setCustOpen(true)}
+                           onRemove={() => call('put', '/customer', { customer_id: null })}
+                           onBirthday={() => call('post', '/birthday-discount')} />
             <div className="text-sm space-y-0.5">
               <div className="flex justify-between text-slate-600"><span>{t('restOrd.subtotal')}</span><span className="tabular-nums">{money(order.subtotal)}</span></div>
               {order.discount_amount > 0 && <div className="flex justify-between text-slate-600"><span>{t('restOrd.discount')}{order.discount_pct ? ` ${order.discount_pct}%` : ''}</span><span className="tabular-nums">-{money(order.discount_amount)}</span></div>}
@@ -713,6 +848,10 @@ function OrderPanel({ orderId, menu, categories, tables, onClose, onChanged, t }
       )}
       {showPrecheck && <PrecheckView order={order} t={t} onClose={() => setShowPrecheck(false)} />}
       {splitOpen && <SplitModal order={order} busy={busy} t={t} onClose={() => setSplitOpen(false)} onSplit={doSplit} />}
+      {custOpen && (
+        <CustomerModal t={t} onClose={() => setCustOpen(false)}
+                       onPick={async c => { const o = await call('put', '/customer', { customer_id: c.id }); if (o) setCustOpen(false); }} />
+      )}
       {picker?.dish && (
         <ModifierPicker dish={picker.dish} groups={groupsOf(picker.dish)} t={t}
                         initial={picker.item ? picker.item.modifiers.map(m => m.id) : null}

@@ -43,6 +43,9 @@ DEFAULT_SETTINGS = {
     "qr_order_enabled": False,           # R8.3: mehmon QR orqali o'zi buyurtma beradi
     "qr_call_enabled": True,             # R8.3: ofitsiant / hisobni chaqirish
     "qr_auto_send_kitchen": False,       # R8.3: QR buyurtma ofitsiant tasdig'isiz oshxonaga
+    "birthday_discount_pct": 0,          # R8.4: tug'ilgan kun chegirmasi, % (0 = o'chiq)
+    "birthday_window_days": 3,           # R8.4: tug'ilgan kundan oldin va keyin necha kun amal qiladi
+    "customer_discount_auto": True,      # R8.4: mijozning shaxsiy chegirmasi chekka biriktirilganda qo'llanadi
     "order_number_screen": False,
     "reservation_duration_min": 120,     # R8.1: bron davomiyligi (sukut)
     "reservation_hold_min": 60,          # stol bron vaqtidan shuncha daqiqa oldin zalda "bron" ko'rinadi
@@ -62,7 +65,7 @@ _BOOL_KEYS = ("table_service", "service_after_discount", "semi_auto_expand", "pr
               "waiter_can_take_payment", "waiter_sees_all_tables", "auto_stop_on_no_stock",
               "delivery_auto_send_kitchen", "order_number_screen", "reservation_sms_reminder",
               "delivery_enabled", "takeaway_enabled", "qr_menu_enabled", "qr_order_enabled", "qr_call_enabled",
-              "qr_auto_send_kitchen")
+              "qr_auto_send_kitchen", "customer_discount_auto")
 
 
 def normalize_business_type(value: Optional[str]) -> str:
@@ -94,7 +97,8 @@ def normalize_restaurant_settings(raw) -> dict:
     if raw.get("format") is not None:
         out["format"] = normalize_format(raw["format"])
     for key, lo, hi in (("service_pct", 0, 50), ("food_cost_alert_pct", 0, 100), ("reservation_duration_min", 15, 720),
-                        ("reservation_hold_min", 0, 240), ("reservation_remind_hours", 0, 48)):
+                        ("reservation_hold_min", 0, 240), ("reservation_remind_hours", 0, 48),
+                        ("birthday_discount_pct", 0, 50), ("birthday_window_days", 0, 14)):
         if raw.get(key) is not None:
             try:
                 v = float(raw[key])

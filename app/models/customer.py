@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import Column, Integer, BigInteger, String, Numeric, ForeignKey, UniqueConstraint, CheckConstraint, Index, JSON, DateTime, Boolean, true  # type: ignore
+from sqlalchemy import Column, Integer, BigInteger, String, Numeric, ForeignKey, UniqueConstraint, CheckConstraint, Index, JSON, Date, DateTime, Boolean, true  # type: ignore
 from sqlalchemy.orm import relationship
 
 from app.database import Base  # type: ignore
@@ -34,6 +34,7 @@ class Customer(Base):
     cashback_percent = Column(Numeric(5, 2), default=0)
     bonus_balance = Column(Numeric(14, 2), default=0)
     total_spent = Column(Numeric(14, 2), default=0)
+    birth_date = Column(Date, nullable=True)   # R8.4: tug'ilgan kun (restoran tug'ilgan kun chegirmasi)
     receipt_format = Column(String(20), nullable=True, default=None)
 
     debt_edited = Column(JSON, nullable=False, server_default='[]', default=list)
