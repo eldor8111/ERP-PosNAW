@@ -86,3 +86,52 @@ def test_slashless_alias_routes_cover_all_methods():
     bad = [(p, sorted(m - methods[p])) for p in methods if not p.endswith("/") and p + "/" in methods
            for m in [methods[p + "/"]] if m - methods[p]]
     assert not bad, bad
+
+
+def test_paginated_stats_per_currency_and_only_own_company(client, db, mk):
+    """Qiymatlar bitta so'rovda valyuta bo'yicha yig'iladi; qoldiq subquery faqat o'z korxonasi mahsulotlari."""
+    from decimal import Decimal
+    from app.models.inventory import StockLevel
+    from app.models.product import Product
+    c, b, w, u = mk.tenant()
+    oc, ob, ow, _ = mk.tenant()
+
+    def prod(company, **kw):
+        nm = kw.pop("name")
+        p = Product(name=nm, sku=f"PL-{company.id}-{nm}", barcode=f"PLB-{company.id}-{nm}", company_id=company.id, **kw)
+        db.add(p)
+        db.flush()
+        return p
+
+    a = prod(c, name="A", sale_price=Decimal("10"), wholesale_price=Decimal("8"), cost_price=Decimal("5"),
+             sale_currency="USD", wholesale_currency="UZS", cost_currency="UZS")
+    bb = prod(c, name="B", sale_price=Decimal("1000"), wholesale_price=Decimal("900"), cost_price=Decimal("700"),
+              sale_currency="UZS", wholesale_currency="UZS", cost_currency="USD")
+    zero = prod(c, name="C", sale_price=Decimal("5"), sale_currency="UZS")          # qoldiqsiz: qiymatga kirmaydi
+    other = prod(oc, name="Boshqa", sale_price=Decimal("99"), sale_currency="UZS")
+    for p, wh, q in ((a, w, 3), (bb, w, 2), (zero, w, 0), (other, ow, 50)):
+        db.add(StockLevel(product_id=p.id, warehouse_id=wh.id, quantity=Decimal(q)))
+    db.flush()
+    body = client.login(u).get("/api/products/paginated").json()
+    assert body["total"] == 3
+    assert body["sale_values"] == {"USD": 30.0, "UZS": 2000.0}
+    assert body["wholesale_values"] == {"USD": 24.0, "UZS": 1800.0}       # ulgurji UZS -> chakana valyutasi
+    assert body["cost_values"] == {"UZS": 15.0, "USD": 1400.0}
+    assert body["sale_value"] == 2030.0
+
+
+def test_auto_migration_skips_done_ddl():
+    """Bajarilgan ADD COLUMN / DROP NOT NULL / CREATE INDEX|TABLE qayta yuborilmaydi (ular jadvalni qulflaydi)."""
+    from app.main import _auto_migration_done
+    cat = {"cols": {("products", "extra_barcodes"): True, ("transactions", "branch_id"): True,
+                    ("sales", "debt_amounts"): False},
+           "rels": {"ix_products_product_code", "payme_transactions"}}
+    done = lambda s: _auto_migration_done(s, cat)
+    assert done("ALTER TABLE products ADD COLUMN IF NOT EXISTS extra_barcodes TEXT;")
+    assert not done("ALTER TABLE products ADD COLUMN IF NOT EXISTS yangi_ustun TEXT;")
+    assert done("ALTER TABLE transactions ALTER COLUMN branch_id DROP NOT NULL;")
+    assert not done("ALTER TABLE sales ALTER COLUMN debt_amounts DROP NOT NULL;")
+    assert done("CREATE INDEX IF NOT EXISTS ix_products_product_code ON products (product_code);")
+    assert not done("CREATE UNIQUE INDEX IF NOT EXISTS ix_yangi ON products (x);")
+    assert done("""CREATE TABLE IF NOT EXISTS payme_transactions (id SERIAL)""")
+    assert not done("UPDATE customers SET receipt_format = NULL WHERE receipt_format = 'text';")

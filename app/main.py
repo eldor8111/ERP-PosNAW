@@ -3,6 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware  # type: ignore
 from fastapi.middleware.gzip import GZipMiddleware  # type: ignore
 from fastapi.staticfiles import StaticFiles  # type: ignore
 import asyncio
+import re
 import os
 from dotenv import load_dotenv  # type: ignore
 load_dotenv()
@@ -468,13 +469,62 @@ def _run_auto_migrations(engine):
         "UPDATE customers SET receipt_format = NULL WHERE receipt_format = 'text';",
     ]
     _sa_text = __import__('sqlalchemy').text
+    pg = engine.dialect.name == "postgresql"
+    done = _auto_migration_catalog(engine) if pg else None
+    skipped = 0
     for sql in migrations:
+        # "ADD COLUMN IF NOT EXISTS" ustun bor bo'lsa ham jadvalga ACCESS EXCLUSIVE qulf so'raydi: uzoq tranzaksiya
+        # ortida navbatda turib, shu jadvalga keladigan BARCHA so'rovlarni to'xtatadi (har worker qayta tug'ilganda
+        # 2-5 s muzlash). Shuning uchun bajarilganlari katalog bo'yicha o'tkazib yuboriladi.
+        if done is not None and _auto_migration_done(sql, done):
+            skipped += 1
+            continue
         try:
             with engine.connect() as conn:
+                if pg:  # kerakli DDL ham qulfni uzoq kutmasin: kutolmasa keyingi ishga tushishda qayta urinadi
+                    conn.execute(_sa_text("SET lock_timeout = '2s'"))
                 conn.execute(_sa_text(sql))
                 conn.commit()
         except Exception as e:
             print(f"[AUTO-MIGRATION] skip: {e}")
+    if done is not None:
+        print(f"[AUTO-MIGRATION] {len(migrations) - skipped} ta bajarildi, {skipped} ta allaqachon bor (o'tkazildi)")
+
+
+_AM_ADD_COL = re.compile(r"^\s*ALTER TABLE\s+(\w+)\s+ADD COLUMN IF NOT EXISTS\s+(\w+)", re.I)
+_AM_DROP_NN = re.compile(r"^\s*ALTER TABLE\s+(\w+)\s+ALTER COLUMN\s+(\w+)\s+DROP NOT NULL", re.I)
+_AM_INDEX = re.compile(r"^\s*CREATE (?:UNIQUE )?INDEX IF NOT EXISTS\s+(\w+)", re.I)
+_AM_TABLE = re.compile(r"^\s*CREATE TABLE IF NOT EXISTS\s+(\w+)", re.I)
+
+
+def _auto_migration_catalog(engine):
+    """Joriy sxemadagi ustunlar (nullable bilan), jadvallar va indekslar; o'qilmasa None (hammasi bajariladi)."""
+    from sqlalchemy import text as _t
+    try:
+        with engine.connect() as conn:
+            cols = {(t, c): n == "YES" for t, c, n in conn.execute(_t(
+                "SELECT table_name, column_name, is_nullable FROM information_schema.columns "
+                "WHERE table_schema = current_schema()"))}
+            rels = {r for (r,) in conn.execute(_t(
+                "SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+                "WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p', 'i')"))}
+        return {"cols": cols, "rels": rels}
+    except Exception as e:
+        print(f"[AUTO-MIGRATION] katalog o'qilmadi: {e}")
+        return None
+
+
+def _auto_migration_done(sql, cat):
+    m = _AM_ADD_COL.match(sql)
+    if m:
+        return (m.group(1).lower(), m.group(2).lower()) in cat["cols"]
+    m = _AM_DROP_NN.match(sql)
+    if m:
+        return cat["cols"].get((m.group(1).lower(), m.group(2).lower())) is True
+    m = _AM_INDEX.match(sql) or _AM_TABLE.match(sql)
+    if m:
+        return m.group(1).lower() in cat["rels"]
+    return False
 
 
 def _create_missing_tables(engine):

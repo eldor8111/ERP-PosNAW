@@ -11,7 +11,7 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy import and_, case, exists, func, or_, select, true
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from app.core.branch_context import BranchContext, get_branch_context, warehouse_ids_for_ctx
 from app.core.dependencies import get_current_user
@@ -501,7 +501,7 @@ def list_products_paginated(
     ctx: BranchContext = Depends(get_branch_context),
 ):
     from app.models.warehouse import Warehouse
-    from sqlalchemy import case, func as f2, text
+    from sqlalchemy import case, func as f2
     from sqlalchemy.orm import joinedload
 
     q = db.query(Product).filter(Product.is_deleted == False)
@@ -559,10 +559,14 @@ def list_products_paginated(
     else:
         branch_wh_set = set(wh_scope) if wh_scope is not None else None
 
+    # Faqat shu korxona mahsulotlari: aks holda Postgres guruhlangan subquery'ga JOIN shartini tushirolmay,
+    # har sahifa ochilishida BARCHA korxonalarning stock_levels qatorlarini yig'ardi (4 marta)
+    _sp = aliased(Product)
     stock_subq = db.query(
         StockLevel.product_id,
         f2.coalesce(f2.sum(StockLevel.quantity), 0).label("total_stock")
-    ).outerjoin(Warehouse, Warehouse.id == StockLevel.warehouse_id).filter(
+    ).join(_sp, _sp.id == StockLevel.product_id).filter(_sp.company_id == current_user.company_id) \
+     .outerjoin(Warehouse, Warehouse.id == StockLevel.warehouse_id).filter(
         # T1.12: arxivlangan (nofaol) ombor qoldig'i jamga qo'shilmaydi
         StockLevel.warehouse_id.is_(None) | Warehouse.is_active.isnot(False)
     )
@@ -604,27 +608,23 @@ def list_products_paginated(
     out_of_stock = int(counts_row.low or 0) if counts_row else 0
 
     # Currency grouped values (Prices sum only as requested)
-    sale_values_res = stats_q.with_entities(
-        Product.sale_currency,
-        f2.sum(f2.coalesce(stock_subq.c.total_stock, 0) * f2.coalesce(Product.sale_price, 0)).label("val")
-    ).filter(f2.coalesce(stock_subq.c.total_stock, 0) > 0).group_by(Product.sale_currency).all()
+    # Chakana, ulgurji va tannarx qiymatlari bitta so'rovda (valyutalar uchligi bo'yicha guruhlab), Python'da yig'iladi
+    _qty = f2.coalesce(stock_subq.c.total_stock, 0)
+    _wcur = case((Product.wholesale_currency == 'UZS', Product.sale_currency), else_=Product.wholesale_currency)
+    value_rows = stats_q.with_entities(
+        Product.sale_currency, _wcur, Product.cost_currency,
+        f2.sum(_qty * f2.coalesce(Product.sale_price, 0)),
+        f2.sum(_qty * f2.coalesce(Product.wholesale_price, 0)),
+        f2.sum(_qty * f2.coalesce(Product.cost_price, 0)),
+    ).filter(_qty > 0).group_by(Product.sale_currency, _wcur, Product.cost_currency).all()
 
-    wholesale_values_res = stats_q.with_entities(
-        case(
-          (Product.wholesale_currency == 'UZS', Product.sale_currency),
-          else_=Product.wholesale_currency
-        ).label("cur"),
-        f2.sum(f2.coalesce(stock_subq.c.total_stock, 0) * f2.coalesce(Product.wholesale_price, 0)).label("val")
-    ).filter(f2.coalesce(stock_subq.c.total_stock, 0) > 0).group_by(text("cur")).all()
-
-    cost_values_res = stats_q.with_entities(
-        Product.cost_currency,
-        f2.sum(f2.coalesce(stock_subq.c.total_stock, 0) * f2.coalesce(Product.cost_price, 0)).label("val")
-    ).filter(f2.coalesce(stock_subq.c.total_stock, 0) > 0).group_by(Product.cost_currency).all()
-
-    sale_values_dict = {r[0] or "UZS": float(r[1] or 0) for r in sale_values_res}
-    wholesale_values_dict = {r[0] or "UZS": float(r[1] or 0) for r in wholesale_values_res}
-    cost_values_dict = {r[0] or "UZS": float(r[1] or 0) for r in cost_values_res}
+    sale_values_dict: dict = {}
+    wholesale_values_dict: dict = {}
+    cost_values_dict: dict = {}
+    for s_cur, w_cur, c_cur, s_val, w_val, c_val in value_rows:
+        for d, cur, val in ((sale_values_dict, s_cur, s_val), (wholesale_values_dict, w_cur, w_val),
+                            (cost_values_dict, c_cur, c_val)):
+            d[cur or "UZS"] = d.get(cur or "UZS", 0.0) + float(val or 0)
 
     # Backward compatibility sums (raw values)
     sale_value = sum(sale_values_dict.values())
