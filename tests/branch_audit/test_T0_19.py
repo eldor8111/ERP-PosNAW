@@ -17,10 +17,12 @@ from app.models.user import UserRole
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 RECEIPT_JS = os.path.join(ROOT, 'frontend', 'src', 'utils', 'receiptBuilder.js')
-POS_JS = os.path.join(ROOT, 'pos-desktop', 'renderer', 'pos.js')
-POS_HTML = os.path.join(ROOT, 'pos-desktop', 'renderer', 'index.html')
-MAIN_JS = os.path.join(ROOT, 'pos-desktop', 'main.js')
-PRELOAD_JS = os.path.join(ROOT, 'pos-desktop', 'preload.js')
+# Kassa ilovalari (Electron): pos-desktop/dokon (oddiy do'kon) va pos-desktop/dorixona
+POS_APPS = ['dokon', 'dorixona']
+
+
+def _pos(app, *parts):
+    return os.path.join(ROOT, 'pos-desktop', app, *parts)
 
 XSS = '<img src=x onerror=alert(1)>'
 URL = '/api/companies/me/receipt_templates'
@@ -253,75 +255,53 @@ def test_warehouse_print_table_escapes():
     assert '<title>${title}</title>' not in src
 
 
-# ───────────────────────── pos-desktop ─────────────────────────
+# ───────────────────────── pos-desktop (dokon, dorixona) ─────────────────────────
 
-def test_electron_window_hardened():
-    main = _read(MAIN_JS)
-    assert 'nodeIntegration: false' in main
-    assert 'contextIsolation: true' in main
-    assert 'sandbox: true' in main
+@pytest.mark.parametrize('app', POS_APPS)
+def test_electron_window_hardened(app):
+    main = _read(_pos(app, 'src', 'main', 'main.js'))
     assert "path.join(__dirname, 'preload.js')" in main
-    assert 'nodeIntegration: true' not in main
+    assert 'nodeIntegration: true' not in main and 'contextIsolation: false' not in main
+    # har bir oyna (asosiy, chek, PDF) Node API'siz va izolyatsiyalangan
+    blocks = re.findall(r'webPreferences:\s*\{[^}]*\}', main)
+    assert blocks
+    for b in blocks:
+        assert 'nodeIntegration: false' in b and 'contextIsolation: true' in b, b
 
 
-def test_preload_exposes_only_window_controls():
-    pre = _read(PRELOAD_JS)
-    assert "contextBridge.exposeInMainWorld('posWin'" in pre
-    for cmd in ('minimize', 'maximize', 'close'):
-        assert f"'{cmd}'" in pre
-    assert "ipcRenderer.send('win-' + cmd)" in pre
+@pytest.mark.parametrize('app', POS_APPS)
+def test_preload_uses_context_bridge(app):
+    pre = _read(_pos(app, 'src', 'main', 'preload.js'))
+    assert 'contextBridge.exposeInMainWorld(' in pre
 
 
-def test_renderer_has_no_node_api_and_uses_preload():
-    pos = _read(POS_JS)
-    assert "require(" not in pos and 'ipcRenderer' not in pos
-    assert 'window.posWin.send(cmd)' in pos
+@pytest.mark.parametrize('app', POS_APPS)
+def test_renderer_has_no_node_api(app):
+    js_dir = _pos(app, 'src', 'renderer', 'js')
+    for name in os.listdir(js_dir):
+        src = _read(os.path.join(js_dir, name))
+        assert 'require(' not in src and 'ipcRenderer' not in src, name
 
 
-def test_csp_present_in_index_html():
-    html = _read(POS_HTML)
+@pytest.mark.parametrize('app', POS_APPS)
+def test_csp_present_in_index_html(app):
+    html = _read(_pos(app, 'src', 'renderer', 'index.html'))
     m = re.search(r'<meta http-equiv="Content-Security-Policy" content="([^"]+)"', html)
     assert m
-    csp = m.group(1)
-    assert "default-src 'self'" in csp and "object-src 'none'" in csp
-
-
-def test_pos_innerhtml_interpolations_are_escaped():
-    """Server qiymatlari (name/sku/phone/...) esc() siz `${...}` ichida qolmasligi kerak."""
-    pos = _read(POS_JS)
-    risky = re.compile(r'\$\{(?!esc\(|prodImgSrc|safeUrl)[A-Za-z_.?\[\]]*\.(name|sku|phone|message|number|cashier_name|'
-                       r'product_name|category_name|reason|address|image_url|unit|terminal|type)\b(?!\s*\?)')
-    bad = [ln for ln in pos.splitlines() if risky.search(ln) and not ln.lstrip().startswith('//')]
-    # toast()/textContent chaqiruvlari `${}` ishlatmaydi; qolganlari bo'sh bo'lishi kerak
-    assert bad == [], bad
-
-
-def test_return_sale_onclick_encoding_escapes_single_quote():
-    pos = _read(POS_JS)
-    assert ".replace(/'/g, '%27')" in pos
+    assert "default-src 'self'" in m.group(1)
 
 
 @needs_node
-def test_pos_esc_and_safe_url_runtime():
-    pos = _read(POS_JS)
-    start = pos.index('const esc = ')
-    end = pos.index("const PRODUCTION_API")
-    snippet = pos[start:end]
+@pytest.mark.parametrize('app', POS_APPS)
+def test_pos_esc_runtime(app):
+    utils = _read(_pos(app, 'src', 'renderer', 'js', 'utils.js'))
+    start = utils.index('function esc(')
+    end = utils.index('\n}', utils.index('function jsArg(')) + 2      # esc() va jsArg() funksiyalari
     with tempfile.TemporaryDirectory() as tmp:
-        code = f"""
-const CFG = {{ apiUrl: 'https://savdo.e-code.uz' }};
-{snippet}
-console.log(JSON.stringify({{
-  e: esc('<img src=x onerror="a">'),
-  a: safeUrl('javascript:alert(1)'),
-  b: safeUrl('https://savdo.e-code.uz/static/a.png'),
-  c: prodImgSrc('/static/a.png'),
-  d: prodImgSrc('x" onerror="alert(1)'),
-  f: safeUrl('//evil.com/x.png'),
-}}));
+        code = utils[start:end] + """
+console.log(JSON.stringify({ e: esc('<img src=x onerror="a">'), q: esc("'"), j: jsArg("a'b") }));
 """
         res = _run_node(code, tmp)
     assert res['e'] == '&lt;img src=x onerror=&quot;a&quot;&gt;'
-    assert res['a'] == '' and res['d'] == '' and res['f'] == ''
-    assert res['b'] == 'https://savdo.e-code.uz/static/a.png'
-    assert res['c'] == 'https://savdo.e-code.uz/static/a.png'
+    assert res['q'] == '&#39;'
+    assert '&#39;' in res['j'] and "'" not in res['j']

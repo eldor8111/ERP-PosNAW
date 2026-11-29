@@ -1,0 +1,4461 @@
+// ── POS Module ─────────────────────────────────────────────────────────────
+const POS = (() => {
+  let allProducts     = [];
+  let categories      = [];
+  let customers       = [];
+  let cart            = [];
+  let payType         = 'cash';
+  let selectedCustomer = null;
+  let currentCat      = '';
+  let searchTimer     = null;
+  let currentQuery    = '';
+  let printEnabled    = false;
+  let priceMode       = 'retail'; // 'retail' | 'wholesale'
+  // Dorixona build: Chakana/Ulgurji tugmasi yo'q — narx har doim chakana
+  const PRICE_MODE_TOGGLE = false;
+  let parkedCarts     = []; // Kutayotgan savatlar (bir vaqtda bir nechta mijoz)
+
+  const PAY_TYPES = ['cash', 'card', 'uzcard', 'humo', 'click', 'payme', 'uzum', 'cashback'];
+
+  // Sozlamada 'qoldiqdan ortiq sotish' o'chirilgan bo'lsa, qoldiqdan oshib ketishni to'sadi.
+  // Dorixonada sotuv cheklanmaydi (qoldiqdan ortiq ham sotiladi)
+  function _stockBlocked(p, want) {
+    if (_pharmacy() || DB.get('allowSellZeroStock', true)) return false;
+    if (p.product_type === 'sell' || p._sourceProductId) return false;
+    const st = Number(p.stock);
+    return !isNaN(st) && want > st;
+  }
+
+  function _getPrice(p) {
+    if (priceMode === 'wholesale') return p.wholesale_price || p.sale_price || 0;
+    return p.sale_price || 0;
+  }
+
+  // Server Decimal qiymatni satr qilib beradi ("53.000", "6000.00"): qoldiq va narxlar son bo'lishi kerak,
+  // aks holda qoldiq "53.000" bo'lib ko'rinadi, qaytarishda esa p.stock += ... satrga yopishib ketadi
+  function _numify(p) {
+    for (const k of ['stock', 'sale_price', 'wholesale_price', 'cost_price']) {
+      const v = p[k];
+      if (typeof v === 'string' && v.trim() !== '' && !isNaN(v)) p[k] = Number(v);
+    }
+    return p;
+  }
+
+  // Serverdan (qidiruv / shtrix-kod) kelgan tovar: maydon nomlari kassadagidek, son maydonlari son
+  function _srvProduct(p) {
+    if (p.stock == null) p.stock = p.stock_quantity ?? p.quantity ?? p.remaining_quantity ?? 0;
+    if (p.sale_price == null) p.sale_price = p.retail_price ?? p.price ?? 0;
+    if (p.wholesale_price == null) p.wholesale_price = p.opt_price ?? p.bulk_price ?? p.wholesale ?? 0;
+    if (!p._searchStr) p._searchStr = `${p.name||''} ${p.sku||''} ${p.barcode||''}`.toLowerCase();
+    return _numify(p);
+  }
+
+  // ── DORIXONA: quti/blister birliklari va yaroqlilik muddati — faqat korxonada dorixona yoqilganda ─────
+  // Mahsulotni id bo'yicha tez topish (har safar butun ro'yxatni aylanmasdan). Ro'yxat almashsa yoki
+  // unga yangi tovar qo'shilsa indeks qayta quriladi
+  let _pIdx = null, _pIdxSrc = null, _pIdxLen = -1;
+  function _prodById(id) {
+    if (_pIdxSrc !== allProducts || _pIdxLen !== allProducts.length) {
+      _pIdx = new Map(allProducts.map(x => [String(x.id), x]));
+      _pIdxSrc = allProducts;
+      _pIdxLen = allProducts.length;
+    }
+    return _pIdx.get(String(id));
+  }
+  // Korxona modullari: bitta amal (task) davomida bir marta o'qiladi — savat chizishda har qator uchun
+  // localStorage + JSON o'qilmasin. Keyingi amalda yangidan o'qiladi (sinxronlashdan keyin o'zgargan bo'lsa ham)
+  let _featCache = null;
+  function _features() {
+    if (!_featCache) {
+      _featCache = DB.get('features', {}) || {};
+      setTimeout(() => { _featCache = null; }, 0);
+    }
+    return _featCache;
+  }
+  function _pharmacy() { return !!_features().pharmacy; }
+  // Dorixonada mijoz tanlash ixtiyoriy (qarz, keshbek va ball uchungina kerak)
+  function _custRequired() { return !_pharmacy(); }
+  function _phSettings() { return _features().pharmacy_settings || {}; }
+
+  // Nisbati 1 dan katta birliklar (quti, blister), kattadan kichikka
+  function _packUnits(p) {
+    if (!p || !Array.isArray(p.units) || !_pharmacy()) return [];
+    return p.units.filter(u => (Number(u.ratio) || 1) > 1).sort((a, b) => Number(b.ratio) - Number(a.ratio));
+  }
+
+  // Tanlash oynasi faqat quti VA blister bor dorida; donalab yoki blistersiz dori — avvalgidek savatga
+  function _needsUnitPick(p) { return _packUnits(p).length >= 2; }
+
+  function _packRatio(p) {
+    if (Number(p && p.pack_ratio) > 0) return Number(p.pack_ratio);   // pos-list (server hisoblagan)
+    const pq = Number(p && p.pharma && p.pharma.pack_qty);
+    if (pq > 0) return pq;
+    const rs = (p.units || []).map(u => Number(u.ratio) || 0).filter(r => r > 0);
+    return rs.length ? Math.max(...rs) : null;
+  }
+
+  // Birlik narxi serverdagi qoida bilan bir xil: birlik narxi; bo'lmasa quti narxidan nisbat bo'yicha
+  // (price_round qadamiga yuqoriga yaxlitlab); u ham bo'lmasa asosiy narx × nisbat. Ulgurji rejimda — ulgurji × nisbat
+  function _unitPrice(p, u) {
+    const ratio = Number(u.ratio) || 1;
+    const base = Number(_getPrice(p)) || 0;
+    if (base !== (Number(p.sale_price) || 0)) return base * ratio;
+    if (u.price != null) return Number(u.price);   // pos-list: server ro'yxat narxi (filial narxi bilan)
+    if (u.sale_price != null) return Number(u.sale_price);
+    const pack = _packRatio(p);
+    if (pack && ratio < pack) {
+      const box = (p.units || []).find(x => Number(x.ratio) === pack && x.sale_price != null);
+      if (box) {
+        const step = Number(_phSettings().price_round) || 0;
+        const raw = Number(box.sale_price) * ratio / pack;
+        return step > 0 ? Math.ceil(raw / step - 1e-9) * step : raw;
+      }
+    }
+    return (Number(p.sale_price) || 0) * ratio;
+  }
+
+  // Savatdagi shu tovar miqdori asosiy birlikda (quti qatori = miqdor × nisbat); skipIdx — hisobga olinmaydigan qator
+  function _cartBase(productId, skipIdx) {
+    return cart.reduce((s, i, k) => (k !== skipIdx && String(i.product_id) === String(productId))
+      ? s + i.quantity * (i._ratio || 1) : s, 0);
+  }
+
+  // Yaroqlilik muddati: yashil — vaqt ko'p, sariq — yaqinlashmoqda, qizil — kam qoldi (sozlamadagi expiry_warn_days);
+  // omborda muddati o'tgan partiya bo'lsa — qizil miltillaydi. Chegaralar veb kassa bilan bir xil
+  function _expiryDays(iso) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || ''));
+    if (!m) return null;
+    const t0 = new Date();
+    t0.setHours(0, 0, 0, 0);
+    return Math.round((new Date(+m[1], +m[2] - 1, +m[3]) - t0) / 86400000);
+  }
+  function _expiryLevel(days) {
+    if (days == null) return null;
+    const red = Math.max(1, Number(_phSettings().expiry_warn_days) || 30);
+    if (days < 0) return 'expired';
+    if (days <= red) return 'red';
+    if (days <= red * 3) return 'yellow';
+    return 'green';
+  }
+  function _fmtExpiry(iso) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || ''));
+    return m ? `${m[3]}.${m[2]}.${m[1]}` : '';
+  }
+  function _expiryBadges(p) {
+    if (!p || !_pharmacy()) return '';
+    const days = _expiryDays(p.nearest_expiry);
+    const lvl = _expiryLevel(days);
+    const expiredQty = Number(p.expired_qty) || 0;
+    let html = '';
+    if (lvl) {
+      html += `<span class="ph-exp ph-exp-${lvl}" title="${days} kun qoldi">${lvl === 'red' || lvl === 'expired' ? '⚠ ' : ''}${_fmtExpiry(p.nearest_expiry)}</span>`;
+    }
+    if (expiredQty > 0) {
+      html += `<span class="ph-exp ph-exp-expired" title="Omborda muddati o'tgan partiya bor">Muddati o'tgan: ${fmtNum(expiredQty)}</span>`;
+    }
+    return html;
+  }
+   // ── INIT ─────────────────────────────────────────────────────────────────
+  async function init() {
+    // Hidden barcode capture input — most reliable scanner approach
+    if (!document.getElementById('scan-cap')) {
+      const cap = document.createElement('input');
+      cap.id = 'scan-cap';
+      cap.type = 'text';
+      cap.autocomplete = 'off';
+      cap.style.cssText = 'position:fixed;top:-999px;left:-999px;width:1px;height:1px;opacity:0;border:none;outline:none;';
+      cap.addEventListener('keydown', e => {
+        if (e.key !== 'Enter') return;
+        e.preventDefault();
+        const code = cap.value.trim();
+        cap.value = '';
+        if (code.length >= 3) handleScan(code);
+      });
+      document.body.appendChild(cap);
+    }
+
+    // Any click on POS page (not inside an input) refocuses the scan capture
+    const posPage = document.getElementById('page-pos');
+    if (posPage && !posPage._scanBound) {
+      posPage._scanBound = true;
+      posPage.addEventListener('mousedown', e => {
+        const tag = e.target.tagName;
+        if (tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT' && tag !== 'BUTTON') {
+          setTimeout(() => document.getElementById('scan-cap')?.focus(), 80);
+        }
+      });
+      // Global keydown to catch scanner even if focus is lost (barcode starts with number usually)
+      document.addEventListener('keydown', e => {
+        const tag = document.activeElement?.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return; // User is typing in a real input
+        
+        // If a modal is open, let it handle its own inputs
+        if (!document.getElementById('modal-overlay')?.classList.contains('hidden')) return;
+
+        // Ensure scan-cap exists and gets focus if typing starts
+        const cap = document.getElementById('scan-cap');
+        // Probel (Space) ni skip qilamiz — app.js dagi cycleWarehouse handler boshqaradi
+        if (cap && e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey && e.code !== 'Space') {
+          cap.focus();
+        }
+      });
+    }
+
+    // Savat jadvali (scc-table-wrap) ustida click bo'lganda ham scan-cap focus olsin
+    const cartWrap = document.querySelector('.scc-table-wrap');
+    if (cartWrap && !cartWrap._scanBound) {
+      cartWrap._scanBound = true;
+      cartWrap.addEventListener('mousedown', e => {
+        const tag = e.target.tagName;
+        if (tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT' && tag !== 'BUTTON') {
+          setTimeout(() => document.getElementById('scan-cap')?.focus(), 80);
+        }
+      });
+    }
+
+    // Reset any stale edit/return state from previous session
+    _editingSaleId = null;
+    _returnMode = false;
+    const _banner = document.getElementById('pos-edit-banner');
+    if (_banner) _banner.style.display = 'none';
+    _restoreNormalSellBtn();
+
+    await loadFromDB();
+    setPayType('cash');
+
+    // Sync print toggle from DB
+    printEnabled = DB.get('autoPrint', false);
+    const tog = document.getElementById('print-toggle');
+    if (tog) tog.classList.toggle('on', printEnabled);
+
+    // Restore price mode
+    priceMode = PRICE_MODE_TOGGLE ? DB.get('priceMode', 'retail') : 'retail';
+    _applyPriceModeUI();
+    applyPriceModeVisibility();
+
+    // Park slots
+    parkedCarts = DB.get('parkedCarts', []);
+    _renderParkSlots();
+
+    if (allProducts.length === 0 && navigator.onLine) {
+      setTimeout(() => Sync.downloadData(false), 800);
+    }
+  }
+
+  function focusScan() { document.getElementById('scan-cap')?.focus(); }
+
+  // ── DATA LOADING (OFFLINE FROM INDEXEDDB) ─────────────────────────────────
+  async function loadFromDB() {
+    try {
+      // _searchStr yo'q bo'lsa ham har doim qayta hisoblaymiz
+      allProducts = (await DB.idbGetAll('products') || []).map(p => {
+        if (!p._searchStr) p._searchStr = `${p.name} ${p.sku||''} ${p.barcode||''}`.toLowerCase();
+        return _numify(p);   // eski versiya sinxronlagan tovarlarda qoldiq/narx satr bo'lishi mumkin
+      });
+      categories  = await DB.idbGetAll('categories') || [];
+      customers   = await DB.idbGetAll('customers') || [];
+
+      // Tarkibiy mahsulotlar uchun manba qoldiqlarini bog'lash
+      // Masalan: Dumba → Butun qo'y (conversion.source_product_id)
+      allProducts.forEach(p => {
+        if (p.product_type === 'sell') {
+          // conversion maydonini turli nomlar ostida qidiramiz
+          const conv = p.conversion || p.conversion_data || p.recipe || null;
+          if (conv) {
+            const srcId = conv.source_product_id || conv.sourceProductId || conv.ingredient_id;
+            const ratio = parseFloat(conv.ratio || conv.conversion_ratio || 1);
+            if (srcId) {
+              p._sourceProductId = srcId;
+              p._conversionRatio  = ratio;
+              // Manba mahsulotning hozirgi qoldig'ini topib bog'laymiz
+              const src = allProducts.find(x => String(x.id) === String(srcId));
+              p._sourceStock = src ? (src.stock ?? 0) : null;
+            }
+          }
+        }
+      });
+
+      // Kategoriyalarni UI ga joylash
+      const catSel = document.getElementById('pos-cat-filter');
+      if (catSel) {
+        while (catSel.options.length > 1) catSel.remove(1);
+        categories.forEach(c => {
+          const o = document.createElement('option');
+          o.value = c.name; o.textContent = c.name;
+          catSel.appendChild(o);
+        });
+      }
+
+      // Omborlar dropdown ni yangilash
+      const warehouses = DB.get('warehouses', []);
+      const activeWid  = DB.get('warehouseId');
+      const whSel = document.getElementById('pos-warehouse-select');
+      if (whSel && warehouses.length > 0) {
+        whSel.innerHTML = warehouses.map(w =>
+          `<option value="${w.id}" ${String(w.id) === String(activeWid) ? 'selected' : ''}>${esc(w.name)}</option>`
+        ).join('');
+      }
+
+      // 1. Avval foydalanuvchi oxirgi tanlagan (active) mijozni tiklash
+      const activeCustId = DB.get('activeCustId');
+      if (activeCustId && !selectedCustomer) {
+        let activeC = customers.find(c => String(c.id) === String(activeCustId));
+        if (!activeC) {
+          // IndexedDB da yo'q bo'lsa — localStorage dan tiklash
+          const savedAct = DB.get('defaultCustomer');
+          if (savedAct && savedAct.name && String(savedAct.id) === String(activeCustId)) {
+            activeC = { id: activeCustId, name: savedAct.name, phone: savedAct.phone || '' };
+            customers.push(activeC);
+          }
+        }
+        if (activeC) custSelect(activeC.id);
+      }
+
+      // 2. Agar hech kim tanlanmagan bo'lsa — doimiy (default) mijozni tanlash
+      const defCustId = DB.get('defaultCustomerId');
+      if (defCustId && !selectedCustomer) {
+        let defC = customers.find(c => String(c.id) === String(defCustId));
+        if (!defC) {
+          const savedDefC = DB.get('defaultCustomer');
+          if (savedDefC && savedDefC.name) {
+            defC = { id: defCustId, name: savedDefC.name, phone: savedDefC.phone || '' };
+            customers.push(defC);
+          }
+        }
+        if (defC) custSelect(defC.id);
+      }
+
+      // Re-sync print toggle (settings may have changed while on another page)
+      printEnabled = DB.get('autoPrint', false);
+      const tog = document.getElementById('print-toggle');
+      if (tog) tog.classList.toggle('on', printEnabled);
+
+      renderContent();
+      // Navigatsiya yoki sync dan keyin mijoz UI ni qayta tiklash
+      _restoreCustomerUI();
+    } catch (e) {
+      console.error('Bazada xato:', e);
+    }
+  } // end loadFromDB
+
+  // ── WAREHOUSE SELECTION ───────────────────────────────────────────────────
+  function changeWarehouse(id) {
+    if (!id) return;
+    DB.set('warehouseId', id);
+    const warehouses = DB.get('warehouses', []);
+    const wh = warehouses.find(w => String(w.id) === String(id));
+    const whName = wh ? wh.name : 'Ombor';
+    // Dropdown ni sinxronlash
+    const whSel = document.getElementById('pos-warehouse-select');
+    if (whSel) whSel.value = id;
+    Toast.info(`🏢 ${whName} tanlandi, tovarlar yangilanmoqda...`);
+    Sync.downloadData();
+  }
+
+  function cycleWarehouse() {
+    const warehouses = DB.get('warehouses', []);
+    if (!warehouses || warehouses.length <= 1) { Toast.info('Faqat bitta ombor mavjud'); return; }
+    const activeWid = DB.get('warehouseId');
+    const idx = warehouses.findIndex(w => String(w.id) === String(activeWid));
+    const nextIdx = (idx === -1 ? 0 : idx + 1) % warehouses.length;
+    changeWarehouse(warehouses[nextIdx].id);
+  }
+
+  function renderContent() {
+    renderFavBar();
+    const q = currentQuery.trim().toLowerCase();
+    const content = document.getElementById('pos-content');
+    
+    // Agar eski pos-content yo'q bo'lsa (Soft POS layout), davom etmaymiz
+    if (!content) return;
+
+    const results = allProducts.filter(p => {
+      const inName    = p.name.toLowerCase().includes(q);
+      const inSku     = (p.sku || '').toLowerCase().includes(q);
+      const inBarcode = (p.barcode || '').includes(q);
+      const inSubs    = !!p._subsStr && p._subsStr.includes(q);   // dorixona: ta'sir etuvchi modda
+      const inCat     = currentCat === '' || p.category_name === currentCat;
+      return (!q || inName || inSku || inBarcode || inSubs) && inCat;
+    });
+
+    if (!results.length) {
+      content.innerHTML = `
+        <div class="pos-empty">
+          <span class="icon">🔍</span>
+          <p style="font-weight:700">Tovarlar topilmadi</p>
+        </div>`;
+      return;
+    }
+
+    content.innerHTML = `
+      <div class="pos-grid">${results.map(p => productCardHtml(p)).join('')}</div>`;
+  }
+
+  function renderFavBar() {
+    const favs = DB.get('favorites_full', []);
+    const bar = document.getElementById('pos-fav-bar');
+    if (!bar) return;
+    
+    // We get the parent `.soft-section` to hide it if empty
+    const parentSection = bar.closest('.soft-section');
+    
+    if (!favs.length) {
+      if (parentSection) parentSection.style.display = 'none';
+      return;
+    }
+    
+    if (parentSection) parentSection.style.display = 'block';
+
+    // To'rtburchak kartochka: rasm o'rnida dori shakli stikeri, nomi (2 qator) va narxi; 3 qatorgacha ko'rinadi
+    bar.innerHTML = favs.map(f => {
+      const p = _prodById(f.id) || f;
+      const kind = _drugKind(p);
+      const box = _packUnits(p)[0];   // dorixona: eng katta birlik narxi (quti)
+      const price = box ? `${fmtNum(_unitPrice(p, box))} so'm<span class="sfc-unit"> / ${esc(box.name)}</span>` : `${fmtNum(_getPrice(p))} so'm`;
+      return `
+      <div class="soft-fav-card" onclick="POS.addToCart(${p.id})" title="${esc(p.name)}">
+        <span class="sfc-img sfc-${kind}"><svg viewBox="0 0 24 24">${DRUG_ICONS[kind]}</svg></span>
+        <span class="sfc-body">
+          <span class="sfc-name">${esc(p.name)}</span>
+          <span class="sfc-price">${price}</span>
+        </span>
+      </div>`;
+    }).join('');
+  }
+
+  // Sevimlilar: rasm o'rnida dori shakli belgisi. Shakl kiritilgan bo'lsa (pharma.dosage_form) shundan, aks holda nomidan
+  const DRUG_ICONS = {
+    tab:  '<circle cx="9" cy="9" r="5.5"/><path d="M5.1 12.9l7.8-7.8"/><circle cx="17" cy="17" r="3.5"/><path d="M14.5 19.5l5-5"/>',
+    cap:  '<path d="M10.5 3.5a5 5 0 0 1 7 7l-7 7a5 5 0 0 1-7-7z"/><path d="M7 7l7 7"/>',
+    liq:  '<path d="M9.5 3h5M10 3v3.5L7 10v9a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2v-9l-3-3.5V3"/><path d="M7 14h10"/>',
+    inj:  '<path d="M17 3l4 4M19 5l-3.5 3.5M15 7l2 2M15.5 8.5L8 16l-3-3 7.5-7.5M5 13l-1.5 1.5v3h3L8 16M3.5 20.5l2-2M9.5 11.5l1.5 1.5"/>',
+    tube: '<path d="M9 3h6v3H9z"/><path d="M9 6h6l2.5 12.5A2 2 0 0 1 15.5 21h-7a2 2 0 0 1-2-2.5z"/><path d="M8 17h8"/>',
+    box:  '<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V4.5h8V7M12 10.5v6M9 13.5h6"/>',
+  };
+  const FORM_KIND = { tablet: 'tab', capsule: 'cap', suppository: 'cap', syrup: 'liq', drops: 'liq', solution: 'liq',
+    injection: 'inj', ointment: 'tube', powder: 'box' };
+  function _drugKind(p) {
+    const f = p && p.pharma && p.pharma.dosage_form;
+    if (FORM_KIND[f]) return FORM_KIND[f];
+    const s = String((p && p.name) || '').toLowerCase();
+    if (/ампул|инъек|in['ʼ]?ek|укол|шприц|д\/и/.test(s)) return 'inj';
+    if (/капсул|kapsul/.test(s)) return 'cap';
+    if (/мазь|крем|гель|линимент|malham|krem|\bgel\b/.test(s)) return 'tube';
+    if (/сироп|sirop|раствор|eritma|суспенз|suspenz|капли|tomchi|микроклизм|mikrokliz|спрей|sprey|флакон|flakon|\d\s*(мл|ml)\b/.test(s)) return 'liq';
+    if (/таб|tab|драже|draje/.test(s)) return 'tab';
+    return 'box';
+  }
+
+  function productCardHtml(p) {
+    const favs       = DB.get('favorites_full', []);
+    const isFav      = favs.some(f => f.id === p.id);
+    const isTarkibiy = p.product_type === 'sell';
+    const isKgUnit   = p.unit === 'kg' || p.unit === 'litr' || p.unit === 'gr';
+    const outOfStock = !isTarkibiy && !isKgUnit && p.stock <= 0;
+    const lowStock   = !isTarkibiy && !isKgUnit && p.stock > 0 && p.stock <= 10;
+
+    // Tarkibiy mahsulot uchun qoldiq hisoblash (manba mahsulot qoldig'idan)
+    let tarkibiyLabel = '⭐ Tarkibiy';
+    if (isTarkibiy) {
+      if (p._conversionRatio && p._sourceStock != null) {
+        const available = p._sourceStock / p._conversionRatio;
+        if (available <= 0) {
+          tarkibiyLabel = '❌ Xom-ashyo tugagan';
+        } else {
+          const disp = Number.isInteger(available) ? available : available.toFixed(1);
+          tarkibiyLabel = `🔄 ~${disp} ${p.unit || 'ta'}`;
+        }
+      }
+    }
+
+    // Sozlamaga qarab: sotuv ruxsat etilganda out-of-stock klass QOLLANMAYDI
+    const allowSellZero = DB.get('allowSellZeroStock', true);
+    // outOfStock CSS klass faqat taqiqlanganda — cursor:not-allowed ni oldini olish uchun
+    const outOfStockCss = outOfStock && !allowSellZero;
+    const expHtml = _expiryBadges(p);   // dorixona: yaroqlilik muddati (boshqa korxonada bo'sh)
+    // Dorixona: ta'sir etuvchi modda, retsept/nazorat belgisi, qoldiq "2 quti 5 dona" ko'rinishida, analoglar
+    const ph = _pharmacy();
+    const subs = ph && Array.isArray(p.substances) ? p.substances.map(s => s.name_uz || s.name_lat || s.name_ru).filter(Boolean).join(', ') : '';
+    const rxHtml = ph ? _rxBadges(p) : '';
+    const stockTxt = (ph && p.stock_display) ? esc(p.stock_display) : `${fmtNum(p.stock)} ${p.unit||'ta'}`;
+
+    return `
+      <div class="product-card ${outOfStockCss ? 'out-of-stock' : ''}"
+           onclick="${isKgUnit ? `POS.openKgDialog(${p.id})` : `POS.addToCart(${p.id})`}"
+           title="${esc(p.name)}">
+        <button class="fav-star ${isFav ? 'active' : ''}"
+          onclick="event.stopPropagation();POS.toggleFav(${p.id})"
+          title="${isFav ? 'Sevimlilardan olib tashlash' : 'Sevimlilarga qo\'shish'}">⭐</button>
+        ${p.category_name ? `<span class="pc-cat">${esc(p.category_name)}</span>` : ''}
+        <div class="pc-name">${esc(p.name)}</div>
+        ${subs ? `<div class="pc-subs" title="Ta'sir etuvchi modda">${esc(subs)}</div>` : ''}
+        ${rxHtml ? `<div class="pc-exp">${rxHtml}</div>` : ''}
+        <div class="pc-price">${fmtNum(_getPrice(p))} so'm</div>
+        <div class="pc-stock ${lowStock ? 'low' : ''}">
+          ${isTarkibiy ? tarkibiyLabel
+            : outOfStock
+              ? (allowSellZero ? '⚠️ Tugagan (sotiladi)' : '❌ Tugagan')
+              : lowStock ? `⚠️ ${stockTxt}` : `✓ ${stockTxt}`}
+        </div>
+        ${expHtml || ph ? `<div class="pc-exp">${expHtml}${ph ? `<button class="ph-analog-btn" onclick="event.stopPropagation();POS.openAnalogs(${p.id})" title="Analoglar" tabindex="-1">Analog</button>` : ''}</div>` : ''}
+      </div>`;
+  }
+
+  // ── SEARCH ────────────────────────────────────────────────────────────────
+  function onSearchInput(val) {
+    currentQuery = val;
+    const clearBtn = document.getElementById('search-clear-btn');
+    if (clearBtn) clearBtn.style.display = val ? 'block' : 'none';
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => renderContent(), 150);
+  }
+
+  function clearSearch() {
+    const input = document.getElementById('pos-search');
+    if (input) input.value = '';
+    currentQuery = '';
+    const clearBtn = document.getElementById('search-clear-btn');
+    if (clearBtn) clearBtn.style.display = 'none';
+    renderContent();
+    input && input.focus();
+  }
+
+  function searchKey(e) {
+    if (e.key === 'Enter') {
+      const val = e.target.value.trim();
+      if (parseMarkings(val)) { handleScan(val); clearSearch(); return; }
+      if (/^\d{8,}$/.test(val)) {
+        const found = allProducts.find(p => p.barcode === val);
+        if (found) {
+          addToCart(found.id); clearSearch();
+        } else {
+          const activeWid = DB.get('warehouseId') || null;
+          API.products.barcode(val, activeWid)
+            .then(p => { 
+              if (p) { 
+                if (!_prodById(p.id)) allProducts.push(p);
+                addToCart(p.id); 
+                clearSearch(); 
+              } 
+            })
+            .catch(() => Toast.error('Barkod topilmadi: ' + val));
+        }
+        e.target.value = '';
+      }
+    }
+    if (e.key === 'Escape') clearSearch();
+  }
+
+  function filterCat(cat) {
+    currentCat = cat;
+    renderContent();
+  }
+
+  // ── FAVORITES ─────────────────────────────────────────────────────────────
+  function toggleFav(id) {
+    const p = _prodById(id);
+    if (!p) return;
+    
+    let favs = DB.get('favorites_full', []);
+    const exists = favs.find(f => f.id === id);
+    
+    if (exists) {
+      favs = favs.filter(f => f.id !== id);
+      Toast.info('Sevimlilardan olib tashlandi');
+    } else {
+      favs.push(p);
+      Toast.success('Sevimlilarga qo\'shildi ⭐');
+    }
+    DB.set('favorites_full', favs);
+    renderContent();
+  }
+
+  // ── CART ──────────────────────────────────────────────────────────────────
+  // Mijozni DBdan sinxron tiklash (race condition & IndexedDB miss uchun)
+  function _tryAutoSelectCustomer() {
+    if (selectedCustomer) return true;
+
+    // 1. activeCustId dan tiklash
+    const activeCustId = DB.get('activeCustId');
+    if (activeCustId) {
+      let c = customers.find(x => String(x.id) === String(activeCustId));
+      if (!c) {
+        // IndexedDB da yo'q — localStorage backupdan olamiz
+        const saved = DB.get('defaultCustomer');
+        if (saved && saved.name) {
+          c = { id: activeCustId, name: saved.name, phone: saved.phone || '' };
+          if (!customers.find(x => String(x.id) === String(c.id))) customers.push(c);
+        }
+      }
+      if (c) { custSelect(c.id); return !!selectedCustomer; }
+    }
+
+    // 2. defaultCustomerId dan tiklash
+    const defCustId = DB.get('defaultCustomerId');
+    if (defCustId) {
+      let defC = customers.find(x => String(x.id) === String(defCustId));
+      if (!defC) {
+        const savedDefC = DB.get('defaultCustomer');
+        if (savedDefC && savedDefC.name) {
+          defC = { id: defCustId, name: savedDefC.name, phone: savedDefC.phone || '' };
+          if (!customers.find(x => String(x.id) === String(defC.id))) customers.push(defC);
+        }
+      }
+      if (defC) { custSelect(defC.id); return !!selectedCustomer; }
+    }
+
+    return false;
+  }
+
+  // unit: undefined — dorixonada quti/blister tanlash oynasi chiqishi mumkin; null — asosiy birlik (dona);
+  // birlik obyekti — shu qadoq birligida (faqat dorixona). qty — qo'shiladigan miqdor (standart 1)
+  function addToCart(productId, unit, qty) {
+    // Mijoz yo'q bo'lsa DBdan tiklash (silent, bloklamaymiz)
+    if (!selectedCustomer) _tryAutoSelectCustomer();
+
+    let p = _prodById(productId);
+    if (!p) {
+      const favs = DB.get('favorites_full', []);
+      p = favs.find(x => x.id === productId);
+    }
+    if (!p) { Toast.error('Bu tovar mavjud emas'); return; }
+
+    // kg/litr mahsulotlar uchun vazn kiritish darchasini ochamiz
+    const isKgUnit = p.unit === 'kg' || p.unit === 'litr' || p.unit === 'gr';
+    if (isKgUnit) { openKgDialog(productId); return; }
+
+    const _q = Number(qty) > 0 ? Number(qty) : 1;
+    // Dorixona: quti va blister bor dori — qanday sotilishini (quti / blister / dona) so'raymiz
+    if (unit === undefined && _needsUnitPick(p)) { _openUnitPick(p, _q); return; }
+    if (unit && _pharmacy() && (Number(unit.ratio) || 1) > 1) { _addUnitToCart(p, unit, _q); return; }
+
+    {
+      const _inCart = cart.filter(i => String(i.product_id) === String(p.id)).reduce((s, i) => s + i.quantity * (i._ratio || 1), 0);
+      if (_stockBlocked(p, _inCart + _q)) { Toast.error(`${p.name}: omborda yetarli emas (qoldiq ${p.stock})`); _autoAnalogs(p); return; }
+    }
+    // Qoldiq tekshiruvi — sozlamada ruxsat berilgan bo'lsa faqat ogohlantirish
+    if (p.stock != null && p.stock <= 0) {
+      Toast.warning(`⚠️ ${p.name}: qoldig'i tugagan, baribir qo'shildi.`);
+      _autoAnalogs(p);   // dorixona: analoglar taklif qilinadi
+    }
+
+    // Faol ombor ma'lumotlarini olamiz
+    const activeWid = DB.get('warehouseId') || null;
+    const warehouses = DB.get('warehouses', []);
+    const activeWhName = warehouses.find(w => String(w.id) === String(activeWid))?.name || '';
+
+    // Faqat ayni tovar VA ayni ombor mos kelsagina miqdorni oshiramiz (dorixonaning quti/blister qatori alohida)
+    const existingIdx = cart.findIndex(i => String(i.product_id) === String(p.id) && String(i.warehouse_id) === String(activeWid) && !i.pack_unit_id);
+    if (existingIdx !== -1) {
+      // Mavjud tovarni boshga ko'chirib miqdorini oshiramiz
+      const existing = cart.splice(existingIdx, 1)[0];
+      existing.quantity += _q;
+      cart.unshift(existing);
+    } else {
+      cart.unshift({
+        product_id:     p.id,
+        name:           p.name,
+        sku:            p.sku            || '',
+        unit_price:     _getPrice(p),
+        quantity:       _q,
+        unit:           p.unit           || '',
+        warehouse_id:   activeWid,
+        warehouse_name: activeWhName,
+        // ── Fiskal maydonlar (Hippo Communicator uchun) ──
+        barcode:        p.barcode        || '',
+        spic:           p.mxik_code      || p.spic        || '',  // MXIK/IKPU kodi
+        package_code:   String(p.parent_code || p.unit_id || p.package_code || ''), // O'lchov birlik kodi
+        vat_percent:    p.vat_percent    ?? null,                   // null = DB default ishlatiladi
+        labels:         p.labels         || [],                     // Markirifka
+      });
+    }
+    renderCart();
+    calcTotals();
+    setTimeout(() => focusScan(), 50);
+  }
+
+  // Dorixona: qadoq birligi (quti/blister) qatori — miqdor shu birlikda, serverga unit_id bilan yuboriladi
+  function _cartUnitLine(p, u, qty, labels) {
+    const activeWid    = DB.get('warehouseId') || null;
+    const activeWhName = DB.get('warehouses', []).find(w => String(w.id) === String(activeWid))?.name || '';
+    return {
+      product_id:     p.id,
+      name:           p.name           || '—',
+      sku:            p.sku            || '',
+      unit_price:     _unitPrice(p, u),
+      quantity:       qty,
+      unit:           u.name,
+      warehouse_id:   activeWid,
+      warehouse_name: activeWhName,
+      pack_unit_id:   u.id,
+      _ratio:         Number(u.ratio) || 1,
+      base_unit:      p.unit           || 'dona',
+      // ── Fiskal maydonlar ──
+      barcode:        u.barcode        || p.barcode || '',
+      spic:           p.mxik_code      || p.spic    || '',
+      package_code:   String(p.parent_code || p.unit_id || p.package_code || ''),
+      vat_percent:    p.vat_percent    ?? null,
+      labels:         labels           || [],
+    };
+  }
+
+  // Asosiy birlik (dona) qatori — addToCart dagi bilan bir xil maydonlar
+  function _cartBaseLine(p, qty, labels) {
+    const activeWid    = DB.get('warehouseId') || null;
+    const activeWhName = DB.get('warehouses', []).find(w => String(w.id) === String(activeWid))?.name || '';
+    return {
+      product_id:     p.id,
+      name:           p.name           || '—',
+      sku:            p.sku            || '',
+      unit_price:     _getPrice(p),
+      quantity:       qty,
+      unit:           p.unit           || '',
+      warehouse_id:   activeWid,
+      warehouse_name: activeWhName,
+      barcode:        p.barcode        || '',
+      spic:           p.mxik_code      || p.spic    || '',
+      package_code:   String(p.parent_code || p.unit_id || p.package_code || ''),
+      vat_percent:    p.vat_percent    ?? null,
+      labels:         labels           || [],
+    };
+  }
+
+  // Omborda butun quti yo'q, faqat ochilgan quti bor (pos-list full_boxes / loose_units). Cheklov emas: skanerda quti
+  // o'rniga kichik birlik taklif qilinadi, savatda quti tanlash mumkin. Qoldiq umuman yo'q bo'lsa — quti
+  function _openedBoxOnly(p) {
+    return !!p && p.full_boxes != null && Number(p.full_boxes) < 1 && Number(p.loose_units) > 0;
+  }
+
+  // Skanerda birlik o'zi tanlanadi: quti -> blister -> dona (null); savatda birlikni almashtirish mumkin
+  function _scanUnit(p, skipId) {
+    const pack = Number(_packRatio(p)) || 0;
+    for (const u of _packUnits(p)) {
+      if (skipId != null && String(u.id) === String(skipId)) continue;
+      if (_openedBoxOnly(p) && pack && (Number(u.ratio) || 1) >= pack) continue;
+      return u;
+    }
+    return null;
+  }
+
+  function _addUnitToCart(p, u, qty) {
+    const ratio = Number(u.ratio) || 1;
+    if (_stockBlocked(p, _cartBase(p.id) + qty * ratio)) { Toast.error(`${p.name}: omborda yetarli emas (qoldiq ${p.stock})`); _autoAnalogs(p); return; }
+    if (p.stock != null && p.stock <= 0) { Toast.warning(`⚠️ ${p.name}: qoldig'i tugagan, baribir qo'shildi.`); _autoAnalogs(p); }
+    const activeWid = DB.get('warehouseId') || null;
+    const idx = cart.findIndex(i => String(i.product_id) === String(p.id) && String(i.warehouse_id) === String(activeWid)
+      && String(i.pack_unit_id || '') === String(u.id));
+    if (idx !== -1) {
+      const existing = cart.splice(idx, 1)[0];
+      existing.quantity += qty;
+      cart.unshift(existing);
+    } else {
+      cart.unshift(_cartUnitLine(p, u, qty));
+    }
+    renderCart();
+    calcTotals();
+    Toast.success(`✅ ${p.name}: ${qty} ${u.name} savatga qo'shildi`);
+    setTimeout(() => focusScan(), 50);
+  }
+
+  // Dorixona: quti / blister / dona tanlash oynasi (↑ ↓ — tanlash, Enter — savatga, Esc — bekor).
+  // Oyna ochiq paytda skaner kodi kelsa: joriy tanlov savatga qo'shiladi va yangi kod odatdagidek qayta ishlanadi
+  let _unitPickClose = null;
+  function _openUnitPick(p, qty) {
+    if (_unitPickClose) _unitPickClose();
+    const baseName = p.unit || 'dona';
+    const opts = [
+      ..._packUnits(p).map(u => ({ unit: u, name: u.name, ratio: Number(u.ratio) || 1, price: _unitPrice(p, u) })),
+      { unit: null, name: baseName, ratio: 1, price: _getPrice(p) },
+    ];
+    let sel = 0;
+    const expHtml = _expiryBadges(p);
+    const overlay = document.createElement('div');
+    overlay.id = 'unit-pick-overlay';
+    overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:9000;display:flex;align-items:center;justify-content:center;';
+    const draw = () => {
+      overlay.innerHTML = `
+      <div style="background:#fff;border-radius:16px;padding:24px 28px;width:380px;box-shadow:0 24px 60px rgba(0,0,0,.25);">
+        <div style="font-size:11px;font-weight:800;color:#94a3b8;text-transform:uppercase;letter-spacing:.5px;">Qanday sotiladi?</div>
+        <div style="font-size:18px;font-weight:800;color:#0f172a;margin:2px 0 6px;">${esc(p.name)}</div>
+        <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:14px;font-size:12px;font-weight:600;color:#64748b;">
+          ${expHtml}<span>Qoldiq: ${fmtNum(p.stock)} ${esc(baseName)}</span>
+        </div>
+        ${opts.map((o, i) => `
+          <button type="button" class="up-opt" data-i="${i}" tabindex="-1"
+            style="width:100%;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 16px;margin-bottom:8px;border-radius:12px;border:2px solid ${i === sel ? '#0560ff' : '#e2e8f0'};background:${i === sel ? '#eef4ff' : '#fff'};cursor:pointer;text-align:left;">
+            <span>
+              <span style="display:block;font-size:16px;font-weight:800;color:#0f172a;">${esc(o.name)}</span>
+              ${o.ratio > 1 ? `<span style="display:block;font-size:12px;font-weight:600;color:#64748b;">${fmtNum(o.ratio)} ${esc(baseName)}</span>` : ''}
+            </span>
+            <span style="font-size:16px;font-weight:900;color:#0560ff;white-space:nowrap;">${fmtNum(o.price)} so'm</span>
+          </button>`).join('')}
+        <div style="font-size:12px;color:#94a3b8;text-align:center;margin-top:6px;">↑ ↓ tanlash · Enter savatga · Esc bekor</div>
+      </div>`;
+    };
+    let buf = '', last = 0;
+    const close = () => {
+      window.removeEventListener('keydown', onKey, true);
+      overlay.remove();
+      _unitPickClose = null;
+      setTimeout(() => focusScan(), 50);
+    };
+    const confirm = (i) => {
+      const o = opts[i != null ? i : sel];
+      close();
+      if (!o) return;
+      if (o.unit) _addUnitToCart(p, o.unit, qty);
+      else addToCart(p.id, null, qty);
+    };
+    const onKey = (e) => {
+      const now = Date.now();
+      const fast = now - last < 60;
+      last = now;
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); return; }
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault(); e.stopPropagation();
+        sel = (sel + (e.key === 'ArrowDown' ? 1 : -1) + opts.length) % opts.length;
+        draw();
+        return;
+      }
+      if (e.key === 'Enter') {
+        e.preventDefault(); e.stopPropagation();
+        const code = buf;
+        buf = '';
+        confirm();
+        if (code.length >= 3) setTimeout(() => handleScan(code), 0);
+        return;
+      }
+      if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault(); e.stopPropagation();
+        buf = fast ? buf + e.key : e.key;
+      }
+    };
+    overlay.addEventListener('click', e => {
+      if (e.target === overlay) { close(); return; }
+      const b = e.target.closest('.up-opt');
+      if (b) confirm(Number(b.dataset.i));
+    });
+    draw();
+    document.body.appendChild(overlay);
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    window.addEventListener('keydown', onKey, true);
+    _unitPickClose = close;
+  }
+
+  // Dorixona: savat qatorida birlikni almashtirish (quti <-> blister <-> dona). Narx qayta hisoblanadi,
+  // miqdor butun songa to'g'ri kelsa saqlanadi, aks holda 1
+  // keepAmount: dori miqdori saqlanadi (butun quti yo'q: 1 quti -> 30 dona). Aks holda savatdagi tanlagich:
+  // soni o'zgarmaydi, narx tanlangan birlikniki bo'ladi (1 quti -> 1 blister -> 1 dona)
+  function switchUnit(idx, unitIdRaw, keepAmount) {
+    const it = cart[idx];
+    const p = it && _prodById(it.product_id);
+    if (!it || !p) return;
+    const unit = unitIdRaw ? _packUnits(p).find(u => String(u.id) === String(unitIdRaw)) || null : null;
+    if (String(it.pack_unit_id || '') === String(unit ? unit.id : '')) return;
+    const newRatio = unit ? Number(unit.ratio) || 1 : 1;
+    const q = keepAmount ? (it.quantity * (it._ratio || 1)) / newRatio : it.quantity;
+    let qty = Number.isInteger(q) && q >= 1 ? q : 1;
+    const line = unit ? _cartUnitLine(p, unit, qty, it.labels) : _cartBaseLine(p, qty, it.labels);
+    line.warehouse_id = it.warehouse_id;
+    line.warehouse_name = it.warehouse_name;
+    if (_stockBlocked(p, _cartBase(p.id, idx) + qty * newRatio)) {
+      Toast.error(`${p.name}: omborda yetarli emas (qoldiq ${p.stock})`); renderCart(); return;
+    }
+    // Qutidan bo'lib sotishda markirovka kodi ko'pi bilan 1 ta (ochilgan quti kodi)
+    const pack = _packRatio(p);
+    if (!(unit && pack && newRatio >= pack)) line.labels = (line.labels || []).slice(0, 1);
+    _trimMarks(line);
+    // Shu birlikdagi qator allaqachon bo'lsa — birlashtiramiz
+    const dup = cart.findIndex((x, k) => k !== idx && String(x.product_id) === String(p.id)
+      && String(x.warehouse_id) === String(line.warehouse_id) && String(x.pack_unit_id || '') === String(line.pack_unit_id || ''));
+    if (dup !== -1) {
+      cart[dup].quantity += line.quantity;
+      cart[dup].labels = [...(cart[dup].labels || []), ...(line.labels || [])];
+      cart.splice(idx, 1);
+    } else {
+      cart[idx] = line;
+    }
+    renderCart();
+    calcTotals();
+    setTimeout(() => focusScan(), 50);
+  }
+
+  // ── Dorixona: analoglar (GET /products/{id}/analogs). Qoldiq yo'q bo'lsa o'zi taklif qilinadi ─────────
+  let _analogSeq = 0;
+  function _autoAnalogs(p) {
+    if (!p || !_pharmacy() || !navigator.onLine) return;
+    if ((p.product_type || 'stock') !== 'stock' || Number(p.stock) > 0) return;
+    if (document.getElementById('analog-overlay')) return;
+    openAnalogs(p.id, true);
+  }
+  function openAnalogs(productId, auto) {
+    if (!_pharmacy()) return;
+    if (!navigator.onLine) { if (!auto) Toast.warning('Analoglar uchun internet kerak'); return; }
+    const p = _prodById(productId) || { id: productId, name: '' };
+    const seq = ++_analogSeq;
+    API.products.analogs(productId).then(list => {
+      if (seq !== _analogSeq) return;
+      const items = Array.isArray(list) ? list : [];
+      if (!items.length) { if (!auto) Toast.info('Analog topilmadi'); return; }
+      _showAnalogs(p, items, auto);
+    }).catch(e => { if (!auto) Toast.error('Analoglar: ' + e.message); });
+  }
+  function _showAnalogs(p, items, auto) {
+    document.getElementById('analog-overlay')?.remove();
+    const overlay = document.createElement('div');
+    overlay.id = 'analog-overlay';
+    overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:9000;display:flex;align-items:center;justify-content:center;';
+    const rows = items.map((a, i) => {
+      const qty = a.valid_quantity ?? a.stock_quantity ?? 0;
+      const meta = [a.dosage_form, a.strength, a.manufacturer].filter(Boolean).map(esc).join(' · ');
+      return `
+        <button type="button" class="an-row" data-i="${i}" tabindex="-1"
+          style="width:100%;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;margin-bottom:6px;border-radius:10px;border:1.5px solid #e2e8f0;background:${Number(qty) > 0 ? '#fff' : '#f8fafc'};cursor:pointer;text-align:left;">
+          <span style="min-width:0;">
+            <span style="display:block;font-size:15px;font-weight:800;color:#0f172a;">${esc(a.name)} ${_rxBadges(a)}</span>
+            ${meta ? `<span style="display:block;font-size:12px;color:#64748b;">${meta}</span>` : ''}
+            <span style="display:flex;flex-wrap:wrap;gap:4px;margin-top:3px;font-size:12px;font-weight:700;color:${Number(qty) > 0 ? '#047857' : '#b91c1c'};">
+              ${Number(qty) > 0 ? `Qoldiq: ${fmtNum(qty)} ${esc(a.unit || 'dona')}` : "Qoldiq yo'q"} ${_expiryBadges(a)}
+            </span>
+          </span>
+          <span style="font-size:15px;font-weight:900;color:#0560ff;white-space:nowrap;">${fmtNum(a.sale_price)} so'm</span>
+        </button>`;
+    }).join('');
+    overlay.innerHTML = `
+      <div style="background:#fff;border-radius:16px;padding:22px 24px;width:520px;max-height:80vh;display:flex;flex-direction:column;box-shadow:0 24px 60px rgba(0,0,0,.25);">
+        <div style="font-size:18px;font-weight:900;color:#0f172a;">Analoglar</div>
+        <div style="font-size:13px;color:#64748b;margin:2px 0 12px;">${auto ? `Qoldiq yo'q. ${esc(p.name)} o'rniga:` : esc(p.name)}</div>
+        <div style="overflow-y:auto;flex:1;">${rows}</div>
+        <button type="button" class="an-close" style="margin-top:10px;padding:10px;border-radius:8px;border:1.5px solid #e2e8f0;background:#fff;font-weight:700;color:#475569;cursor:pointer;">Yopish (Esc)</button>
+      </div>`;
+    const close = () => { window.removeEventListener('keydown', onKey, true); overlay.remove(); setTimeout(() => focusScan(), 50); };
+    const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } };
+    overlay.addEventListener('click', e => {
+      if (e.target === overlay || e.target.closest('.an-close')) { close(); return; }
+      const b = e.target.closest('.an-row');
+      if (!b) return;
+      const a = items[Number(b.dataset.i)];
+      close();
+      if (!a) return;
+      if (!_prodById(a.id)) {
+        allProducts.push({
+          id: a.id, name: a.name, barcode: a.barcode || '', unit: a.unit || 'dona', sale_price: a.sale_price || 0,
+          wholesale_price: a.sale_price || 0, stock: a.valid_quantity ?? a.stock_quantity ?? 0, labels: [],
+          nearest_expiry: a.nearest_expiry, expiry_warn: a.expiry_warn, is_rx: a.is_rx, control_class: a.control_class,
+          _searchStr: `${a.name || ''} ${a.barcode || ''}`.toLowerCase(),
+        });
+      }
+      addToCart(a.id);
+    });
+    document.body.appendChild(overlay);
+    window.addEventListener('keydown', onKey, true);
+  }
+
+  // ── Dorixona: retsept va nazorat belgilari ─────────────────────────────────────
+  const CONTROL_LABELS = { potent: "Kuchli ta'sirli", psychotropic: 'Psixotrop', narcotic: 'Narkotik', precursor: 'Prekursor' };
+  function _isControlled(p) { return !!(p && p.control_class && p.control_class !== 'none'); }
+  function _rxBadges(p) {
+    if (!p || !_pharmacy()) return '';
+    let html = '';
+    if (p.is_rx) html += '<span class="ph-badge ph-rx" title="Retsept bilan sotiladi">Retsept</span>';
+    if (_isControlled(p)) html += `<span class="ph-badge ph-ctrl" title="Nazoratdagi dori">${esc(CONTROL_LABELS[p.control_class] || p.control_class)}</span>`;
+    return html;
+  }
+
+  // ── Dorixona: retsept oynasi (to'lovdan oldin). rx_mode "warn" — retseptsiz sotish sabab bilan, "block" — taqiq ──
+  const RX_BLANKS = [['simple', 'Oddiy blank'], ['form_107', '107-shakl'], ['form_148', '148-shakl'], ['special', 'Maxsus blank']];
+  let _rxData = {};      // { product_id: { mode: 'rx'|'norx', number, issued_at, doctor, clinic, patient, blank_type } }
+  let _rxReason = '';
+  function _rxMode() { return 'warn'; }   // dorixonada sotuv cheklanmaydi: retsept ixtiyoriy
+  function _todayIso() {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+  // Savatdagi retseptli yoki nazoratdagi dorilar (har dori bir marta)
+  function _rxItems() {
+    if (!_pharmacy()) return [];
+    const seen = new Set();
+    const out = [];
+    cart.forEach(i => {
+      const p = _prodById(i.product_id);
+      if (p && (p.is_rx || _isControlled(p)) && !seen.has(p.id)) { seen.add(p.id); out.push(p); }
+    });
+    return out;
+  }
+  function _rxItemMode(p) { return _isControlled(p) || _rxMode() === 'block' ? 'rx' : ((_rxData[p.id] || {}).mode || 'rx'); }
+  // So'rovga qo'shiladigan maydonlar: { prescriptions, rx_override_reason }. Retsept ixtiyoriy: faqat kassir kiritgan
+  // (hech bo'lmasa bitta maydoni to'ldirilgan) retseptlar yuboriladi
+  function _rxPayload(items) {
+    const prescriptions = [];
+    let needReason = false;
+    for (const p of items) {
+      const d = _rxData[p.id] || {};
+      if (_rxItemMode(p) === 'norx') { needReason = true; continue; }
+      if (![d.number, d.doctor, d.clinic, d.issued_at].some(v => String(v || '').trim())) continue;
+      prescriptions.push({
+        product_id: p.id,
+        number: String(d.number || '').trim(),
+        issued_at: d.issued_at,
+        doctor: String(d.doctor || '').trim(),
+        clinic: String(d.clinic || '').trim(),
+        patient: String(d.patient || '').trim() || undefined,
+        blank_type: _isControlled(p) ? (d.blank_type || 'form_107') : (d.blank_type || 'simple'),
+      });
+    }
+    const out = {};
+    if (prescriptions.length) out.prescriptions = prescriptions;
+    if (needReason && String(_rxReason || '').trim()) out.rx_override_reason = String(_rxReason).trim();
+    return out;
+  }
+  function _openRxModal(message, onOk) {
+    const items = _rxItems();
+    if (!items.length) { onOk && onOk(); return; }
+    document.getElementById('rx-overlay')?.remove();
+    const overlay = document.createElement('div');
+    overlay.id = 'rx-overlay';
+    overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:9000;display:flex;align-items:center;justify-content:center;';
+    const mode = _rxMode();
+    const inp = 'width:100%;padding:8px 10px;border:1.5px solid #e2e8f0;border-radius:8px;font-size:14px;outline:none;';
+    const lbl = 'display:block;font-size:11px;font-weight:800;color:#94a3b8;text-transform:uppercase;letter-spacing:.4px;margin-bottom:3px;';
+    const blocks = items.map(p => {
+      const d = _rxData[p.id] || {};
+      const ctrl = _isControlled(p);
+      const canNoRx = !ctrl && mode === 'warn';
+      const m = _rxItemMode(p);
+      const blanks = RX_BLANKS.filter(([v]) => !(ctrl && v === 'simple'))
+        .map(([v, t]) => `<option value="${v}" ${(d.blank_type || (ctrl ? 'form_107' : 'simple')) === v ? 'selected' : ''}>${t}</option>`).join('');
+      return `
+        <div class="rx-item" data-pid="${p.id}" style="border:1.5px solid #e2e8f0;border-radius:12px;padding:12px 14px;margin-bottom:10px;">
+          <div style="font-size:15px;font-weight:800;color:#0f172a;margin-bottom:6px;">${esc(p.name)} ${_rxBadges(p)}</div>
+          ${canNoRx ? `
+          <div style="display:flex;gap:16px;margin-bottom:8px;font-size:13px;font-weight:700;color:#334155;">
+            <label style="cursor:pointer;"><input type="radio" name="rx-mode-${p.id}" value="rx" ${m === 'rx' ? 'checked' : ''}/> Retsept bilan</label>
+            <label style="cursor:pointer;"><input type="radio" name="rx-mode-${p.id}" value="norx" ${m === 'norx' ? 'checked' : ''}/> Retseptsiz (sabab bilan)</label>
+          </div>` : ''}
+          <div class="rx-fields" style="display:${m === 'norx' ? 'none' : 'grid'};grid-template-columns:1fr 1fr;gap:8px;">
+            <div><label style="${lbl}">Retsept raqami *</label><input data-f="number" style="${inp}" value="${esc(d.number || '')}"/></div>
+            <div><label style="${lbl}">Sana *</label><input data-f="issued_at" type="date" max="${_todayIso()}" style="${inp}" value="${esc(d.issued_at || '')}"/></div>
+            <div><label style="${lbl}">Shifokor *</label><input data-f="doctor" style="${inp}" value="${esc(d.doctor || '')}"/></div>
+            <div><label style="${lbl}">Muassasa *</label><input data-f="clinic" style="${inp}" value="${esc(d.clinic || '')}"/></div>
+            <div><label style="${lbl}">Bemor</label><input data-f="patient" style="${inp}" value="${esc(d.patient || '')}" placeholder="ixtiyoriy"/></div>
+            <div><label style="${lbl}">Blank turi</label><select data-f="blank_type" style="${inp}">${blanks}</select></div>
+          </div>
+        </div>`;
+    }).join('');
+    const anyNoRx = mode === 'warn' && items.some(p => !_isControlled(p));
+    overlay.innerHTML = `
+      <div style="background:#fff;border-radius:16px;padding:22px 24px;width:600px;max-height:88vh;display:flex;flex-direction:column;box-shadow:0 24px 60px rgba(0,0,0,.25);">
+        <div style="font-size:18px;font-weight:900;color:#0f172a;">Retsept</div>
+        <div style="font-size:13px;color:#64748b;margin:2px 0 10px;">${mode === 'block' ? "Retseptli dori faqat retsept bilan sotiladi" : "Retseptli dori uchun retsept ma'lumotini kiriting yoki retseptsiz sotish sababini yozing"}</div>
+        ${message ? `<div style="background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;border-radius:8px;padding:8px 10px;font-size:13px;font-weight:700;margin-bottom:10px;">${esc(message)}</div>` : ''}
+        <div style="overflow-y:auto;flex:1;">${blocks}
+          ${anyNoRx ? `<div id="rx-reason-wrap"><label style="${lbl}">Retseptsiz sotish sababi</label>
+            <textarea id="rx-reason" rows="2" style="${inp}resize:vertical;">${esc(_rxReason || '')}</textarea></div>` : ''}
+        </div>
+        <div id="rx-error" style="color:#b91c1c;font-size:13px;font-weight:700;min-height:18px;margin-top:8px;"></div>
+        <div style="display:flex;gap:10px;margin-top:6px;">
+          <button type="button" class="rx-cancel" style="flex:1;padding:12px;border-radius:8px;border:1.5px solid #e2e8f0;background:#fff;font-size:14px;font-weight:700;color:#475569;cursor:pointer;">Bekor</button>
+          <button type="button" class="rx-ok" style="flex:2;padding:12px;border-radius:8px;border:none;background:#0560ff;color:#fff;font-size:14px;font-weight:800;cursor:pointer;">Davom etish</button>
+        </div>
+      </div>`;
+    const read = () => {
+      overlay.querySelectorAll('.rx-item').forEach(box => {
+        const pid = Number(box.dataset.pid);
+        const d = { ...(_rxData[pid] || {}) };
+        const r = box.querySelector(`input[name="rx-mode-${pid}"]:checked`);
+        if (r) d.mode = r.value;
+        box.querySelectorAll('[data-f]').forEach(el => { d[el.dataset.f] = el.value; });
+        _rxData[pid] = d;
+      });
+      const reasonEl = overlay.querySelector('#rx-reason');
+      if (reasonEl) _rxReason = reasonEl.value;
+    };
+    const close = () => { overlay.remove(); setTimeout(() => focusScan(), 50); };
+    overlay.addEventListener('change', e => {
+      if (e.target.name && e.target.name.startsWith('rx-mode-')) {
+        const box = e.target.closest('.rx-item');
+        const f = box && box.querySelector('.rx-fields');
+        if (f) f.style.display = e.target.value === 'norx' ? 'none' : 'grid';
+      }
+    });
+    overlay.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } });
+    overlay.addEventListener('click', e => {
+      if (e.target.closest('.rx-cancel')) { close(); return; }
+      if (!e.target.closest('.rx-ok')) return;
+      read();
+      close();
+      onOk && onOk();
+    });
+    document.body.appendChild(overlay);
+    setTimeout(() => overlay.querySelector('input:not([type=radio]), textarea')?.focus(), 50);
+  }
+
+  // Markirovkali dori: butun quti (yoki qadoqsiz dori) qatorida kodlar soni quti soniga teng bo'lishi shart;
+  // qutidan bo'lib sotishda (blister/dona) kod ixtiyoriy
+
+  // Server rad etgan sotuv (dorixona): retsept — oyna; butun quti yetmasa — "dona qilib sotish"; boshqasi — to'liq matn.
+  // Savat saqlanadi
+  function _pharmacyReject(e, retry) {
+    const d = e && e.detail;
+    if (d && typeof d === 'object' && (d.code === 'rx_required' || d.code === 'rx_blank_invalid')) {
+      const prods = Array.isArray(d.products) ? d.products : [];
+      // Kassa keshida belgilanmagan bo'lsa ham server aytgan dorilar retseptli/nazoratdagi deb olinadi
+      prods.forEach(x => {
+        const p = x && allProducts.find(y => y.id === x.product_id);
+        if (!p) return;
+        p.is_rx = true;
+        if (x.control_class && x.control_class !== 'none') p.control_class = x.control_class;
+      });
+      const names = prods.map(x => x && x.name).filter(Boolean).join(', ');
+      const text = `${d.message || 'Retsept kerak'}${names ? ` (${names})` : ''}`;
+      if (_rxItems().length) { _openRxModal(text, retry); return; }
+      e = new Error(text);   // savatda mos dori topilmadi — qayta yubormasdan xabar ko'rsatamiz
+    }
+    const msg = (typeof d === 'string' ? d : (e && e.message)) || 'Server xatosi';
+    const box = /^(.*?):\s*butun quti\s+([\d.,]+)\s*ta,\s*ochilgan qutida\s+([\d.,]+)\s*dona/i.exec(msg);
+    const btns = [];
+    if (box) {
+      const name = box[1].replace(/^['"]|['"]$/g, '').trim();
+      const idx = cart.findIndex(i => i.pack_unit_id && i.name === name);
+      if (idx >= 0) btns.push({ label: 'Dona qilib sotish', cls: 'btn-teal', fn: () => { Modal.close(); switchUnit(idx, '', true); } });
+    }
+    btns.push({ label: 'Yopish', cls: 'btn-secondary', fn: () => { Modal.close(); focusScan(); } });
+    Modal.show('Sotuv rad etildi',
+      `<div style="font-size:15px;line-height:1.5;color:#b91c1c;font-weight:700;">${esc(msg)}</div>
+       <div style="margin-top:8px;font-size:12px;color:#64748b;">Savat saqlandi. Tuzatib, qayta yuboring.</div>`, btns);
+  }
+
+  // Kg/litr mahsulotlar uchun vazn kiritish muloqot oynasi
+  function openKgDialog(productId) {
+    // Race condition: loadFromDB async bo'lsa ham — DBdan qayta tiklash
+    if (!selectedCustomer) _tryAutoSelectCustomer();
+    if (!selectedCustomer && _custRequired()) { Toast.error('Avval mijozni tanlang!'); return; }
+    let p = _prodById(productId);
+    if (!p) {
+      const favs = DB.get('favorites_full', []);
+      p = favs.find(x => x.id === productId);
+    }
+    if (!p) { Toast.error('Bu tovar mavjud emas'); return; }
+
+    // Mavjud overlay bo'lsa olib tashlaymiz
+    const old = document.getElementById('kg-dialog-overlay');
+    if (old) old.remove();
+
+    const unitLabel = p.unit || 'kg';
+    const overlay = document.createElement('div');
+    overlay.id = 'kg-dialog-overlay';
+    overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:9000;display:flex;align-items:center;justify-content:center;';
+    overlay.innerHTML = `
+      <div style="background:#fff;border-radius:16px;padding:28px 32px;width:340px;box-shadow:0 24px 60px rgba(0,0,0,.25);">
+        <div style="font-size:18px;font-weight:800;color:#0f172a;margin-bottom:4px;">⚖️ ${esc(p.name)}</div>
+        <div style="font-size:13px;color:#64748b;margin-bottom:20px;">${p.sale_price ? (p.sale_price.toLocaleString() + " so'm / " + unitLabel) : ''}</div>
+        <label style="font-size:11px;font-weight:800;color:#94a3b8;text-transform:uppercase;letter-spacing:.5px;">Miqdor (${unitLabel})</label>
+        <input id="kg-dialog-input" type="number" step="0.001" min="0.001" placeholder="0.000"
+          style="width:100%;padding:14px;font-size:24px;font-weight:900;text-align:center;border:2px solid #e2e8f0;border-radius:10px;margin:8px 0 20px;outline:none;"
+          oninput="this.style.borderColor='#0560ff'"
+        />
+        <div style="display:flex;gap:10px;">
+          <button onclick="document.getElementById('kg-dialog-overlay').remove();"
+            style="flex:1;padding:12px;border-radius:8px;border:1.5px solid #e2e8f0;background:#fff;font-size:14px;font-weight:700;color:#475569;cursor:pointer;">Bekor</button>
+          <button id="kg-dialog-ok"
+            style="flex:2;padding:12px;border-radius:8px;border:none;background:#0560ff;color:#fff;font-size:14px;font-weight:800;cursor:pointer;box-shadow:0 4px 12px rgba(5,96,255,.3);">✅ Savatga</button>
+        </div>
+      </div>`;
+
+    document.body.appendChild(overlay);
+
+    const inp = document.getElementById('kg-dialog-input');
+    const okBtn = document.getElementById('kg-dialog-ok');
+
+    // Tashqariga bosgan vaqtda yopish
+    overlay.addEventListener('click', e => { if (e.target === overlay) overlay.remove(); });
+
+    function _doAdd() {
+      const val = (inp.value || '').replace(',', '.');
+      const qty = parseFloat(val);
+      if (!qty || qty <= 0) { inp.style.borderColor = '#ef4444'; inp.focus(); return; }
+
+      const activeWid = DB.get('warehouseId') || null;
+      const warehouses = DB.get('warehouses', []);
+      const activeWhName = warehouses.find(w => String(w.id) === String(activeWid))?.name || '';
+
+      const existingIdx = cart.findIndex(i => String(i.product_id) === String(p.id) && String(i.warehouse_id) === String(activeWid));
+      if (existingIdx !== -1) {
+        const existing = cart.splice(existingIdx, 1)[0];
+        existing.quantity = parseFloat((existing.quantity + qty).toFixed(3));
+        cart.unshift(existing);
+      } else {
+        cart.unshift({
+          product_id:     p.id,
+          name:           p.name,
+          sku:            p.sku            || '',
+          unit_price:     _getPrice(p),
+          quantity:       qty,
+          unit:           unitLabel,
+          warehouse_id:   activeWid,
+          warehouse_name: activeWhName,
+          // ── Fiskal maydonlar ──
+          barcode:        p.barcode        || '',
+          spic:           p.mxik_code      || p.spic        || '',
+          package_code:   String(p.unit_id || p.package_code || ''),
+          vat_percent:    p.vat_percent    ?? null,
+          labels:         p.labels         || [],
+        });
+      }
+      overlay.remove();
+      renderCart();
+      calcTotals();
+      Toast.success(`✅ ${p.name}: ${qty} ${unitLabel} savatga qo'shildi`);
+      setTimeout(() => focusScan(), 50);
+    }
+
+    okBtn.addEventListener('click', _doAdd);
+    inp.addEventListener('keydown', e => { if (e.key === 'Enter') _doAdd(); if (e.key === 'Escape') overlay.remove(); });
+
+    setTimeout(() => inp.focus(), 50);
+  }
+
+  function changeQty(idx, delta) {
+    const item = cart[idx];
+    if (!item) return;
+    const newQty = item.quantity + delta;
+    if (_markLocked(item, newQty)) { Toast.info('Markirovkali tovar: keyingi donani skanerlang'); return; }
+    if (delta > 0) {
+      const _p = _prodById(item.product_id);
+      // Dorixona: savatdagi barcha qatorlar (quti + dona) asosiy birlikda hisoblanadi
+      const _want = _pharmacy() ? _cartBase(item.product_id, idx) + newQty * (item._ratio || 1) : newQty;
+      if (_p && _stockBlocked(_p, _want)) { Toast.error(`${item.name}: omborda yetarli emas (qoldiq ${_p.stock})`); return; }
+    }
+    item.quantity = newQty;
+    _trimMarks(item);
+    if (item.quantity <= 0) cart.splice(idx, 1);
+    renderCart();
+    calcTotals();
+    setTimeout(() => focusScan(), 50);
+  }
+
+  function removeItem(idx) {
+    cart.splice(idx, 1);
+    renderCart();
+    calcTotals();
+  }
+
+  // Savatdagi tovar narxini tahrirlash (inline edit)
+  function editItemPrice(idx) {
+    const item = cart[idx];
+    if (!item) return;
+    const displayEl = document.getElementById(`price-display-${idx}`);
+    if (!displayEl) return;
+    const td = displayEl.parentElement;
+    td.innerHTML = `<input id="price-inp-${idx}" type="number" value="${item.unit_price}"
+      style="width:90px;padding:4px 6px;border:2px solid var(--soft-dark);border-radius:6px;font-size:14px;font-weight:700;text-align:right;outline:none;"
+      onblur="POS.setItemPrice(${idx},this.value)"
+      onkeydown="if(event.key==='Enter'){POS.setItemPrice(${idx},this.value)}else if(event.key==='Escape'){POS.renderCart();POS.calcTotals();}" />`;
+    setTimeout(() => { const inp = document.getElementById(`price-inp-${idx}`); if (inp) { inp.focus(); inp.select(); } }, 30);
+  }
+
+  // Savat qatorida yozish paytida (oninput): qator jami va "To'lovga" darhol yangilanadi.
+  // Qiymat savatga va tekshiruvlar (qoldiq, butun quti, markirovka) maydondan chiqqanda — setItemQty / setItemPrice
+  let _draft = null;   // { idx, quantity } yoki { idx, unit_price }
+  function previewLine(idx, field, raw) {
+    const it = cart[idx];
+    if (!it) return;
+    const v = parseFloat(String(raw).replace(',', '.'));
+    _draft = isNaN(v) || v < 0 ? null : { idx, [field]: v };
+    const row = document.querySelectorAll('#cart-items tr.ci-row')[idx];
+    const tot = row && row.querySelector('.ci-total');
+    const sum = Math.round(_lineQty(it, idx) * _linePrice(it, idx));
+    if (tot && tot.tagName !== 'INPUT') tot.textContent = fmtNum(sum);
+    else if (tot && document.activeElement !== tot) tot.value = sum;
+    calcTotals();
+  }
+  function _lineQty(it, k) { return _draft && _draft.idx === k && _draft.quantity != null ? _draft.quantity : it.quantity; }
+  function _linePrice(it, k) { return _draft && _draft.idx === k && _draft.unit_price != null ? _draft.unit_price : it.unit_price; }
+  // To'lov / saqlashdan oldin: maydondan chiqilmagan qiymat savatga yoziladi (tekshiruvlar bilan).
+  // Tekshiruv qiymatni o'zgartirsa yoki rad etsa — false: to'lov to'xtaydi, kassir tuzatilgan qatorni ko'radi
+  function _commitDraft() {
+    if (!_draft) return true;
+    const d = _draft;
+    const it = cart[d.idx];
+    if (d.quantity != null) setItemQty(d.idx, d.quantity); else setItemPrice(d.idx, d.unit_price);
+    if (!it || cart[d.idx] !== it) return false;
+    return d.quantity != null ? it.quantity === parseFloat(d.quantity.toFixed(3)) : it.unit_price === d.unit_price;
+  }
+
+  function setItemPrice(idx, newPrice) {
+    _draft = null;
+    const price = parseFloat(newPrice);
+    if (isNaN(price) || price < 0) { renderCart(); return; }
+    if (cart[idx]) { cart[idx].unit_price = price; renderCart(); calcTotals(); }
+  }
+
+  // Savatdagi tovar miqdorini inline tahrirlash (soniga bosish orqali)
+  function editItemQty(idx) {
+    const item = cart[idx];
+    if (!item) return;
+    const displayEl = document.getElementById(`qty-display-${idx}`);
+    if (!displayEl) return;
+    const currentVal = Number(item.quantity).toFixed(3).replace(/\.?0+$/, '');
+    displayEl.outerHTML = `<input id="qty-inp-${idx}" type="number" step="0.001" min="0.001" value="${currentVal}"
+      style="width:60px;padding:4px 6px;border:2px solid var(--soft-dark);border-radius:6px;font-size:14px;font-weight:700;text-align:center;outline:none;"
+      onblur="POS.setItemQty(${idx},this.value)"
+      onkeydown="if(event.key==='Enter'){POS.setItemQty(${idx},this.value)}else if(event.key==='Escape'){POS.renderCart();POS.calcTotals();}" />`;
+    setTimeout(() => { const inp = document.getElementById(`qty-inp-${idx}`); if (inp) { inp.focus(); inp.select(); } }, 30);
+  }
+
+  function setItemQty(idx, newQty) {
+    _draft = null;
+    let qty = parseFloat(String(newQty).replace(',', '.'));
+    if (!qty || qty <= 0) { renderCart(); return; }
+    if (cart[idx] && cart[idx].pack_unit_id) qty = Math.max(1, Math.round(qty));   // quti/blister — butun son
+    {
+      const _p = cart[idx] && _prodById(cart[idx].product_id);
+      const _want = _pharmacy() && cart[idx] ? _cartBase(cart[idx].product_id, idx) + qty * (cart[idx]._ratio || 1) : qty;
+      if (_p && _stockBlocked(_p, _want)) { Toast.error(`${cart[idx].name}: omborda yetarli emas (qoldiq ${_p.stock})`); renderCart(); return; }
+    }
+    if (_markLocked(cart[idx], qty)) { Toast.info('Markirovkali tovar: keyingi donani skanerlang'); renderCart(); return; }
+    if (cart[idx]) {
+      cart[idx].quantity = parseFloat(qty.toFixed(3));
+      _trimMarks(cart[idx]);
+      renderCart();
+      calcTotals();
+    }
+  }
+
+  // Jami summani kiritib miqdorni hisoblash (dona dan boshqa o'lchov birligi uchun)
+  function editItemTotal(idx) {
+    const item = cart[idx];
+    if (!item) return;
+    if (!item.unit || item.unit === 'dona' || item.unit === 'ta') return; // faqat kg/litr/metr uchun
+    const totalCell = document.getElementById(`total-cell-${idx}`);
+    if (!totalCell) return;
+    const currentTotal = Math.round(item.unit_price * item.quantity);
+    totalCell.innerHTML = `<input id="total-inp-${idx}" type="number" min="0" value="${currentTotal}"
+      style="width:100px;padding:4px 6px;border:2px solid #0560ff;border-radius:6px;font-size:14px;font-weight:700;text-align:right;outline:none;"
+      onblur="POS.setItemTotal(${idx},this.value)"
+      onkeydown="if(event.key==='Enter'){POS.setItemTotal(${idx},this.value)}else if(event.key==='Escape'){POS.renderCart();POS.calcTotals();}" />`;
+    setTimeout(() => { const inp = document.getElementById(`total-inp-${idx}`); if (inp) { inp.focus(); inp.select(); } }, 30);
+  }
+
+  function setItemTotal(idx, newTotal) {
+    const totalSum = parseFloat(newTotal);
+    if (isNaN(totalSum) || totalSum < 0) { renderCart(); return; }
+    const item = cart[idx];
+    if (!item || !item.unit_price) { renderCart(); return; }
+    // Jami summadan miqdorni hisoblaymiz
+    const newQty = totalSum / item.unit_price;
+    if (newQty <= 0) { renderCart(); return; }
+    item.quantity = parseFloat(newQty.toFixed(3));
+    renderCart();
+    calcTotals();
+    // Qoldig'ini hisoblash va ko'rsatish
+    const p = _prodById(item.product_id);
+    if (p && p.stock != null) {
+      const remaining = p.stock - item.quantity;
+      Toast.info(`📦 ${item.name}: ${Number(item.quantity).toFixed(3).replace(/\.?0+$/,'')} ${item.unit}, qoldiq: ${remaining >= 0 ? remaining.toFixed(3).replace(/\.?0+$/,'') : '⚠️ yetmaydi'} ${item.unit}`);
+    }
+  }
+
+  function clearCart() {
+    cart = [];
+    selectedCustomer = null;
+    _rxData = {};      // dorixona: retsept ma'lumoti keyingi xaridorga o'tmasin
+    _rxReason = '';
+    _retLots = null;
+    const custInput = document.getElementById('pos-cust-input');
+    const custClearBtn = document.getElementById('pos-cust-clear');
+    if (custInput) custInput.value = '';
+    if (custClearBtn) custClearBtn.style.display = 'none';
+    const debtEl = document.getElementById('customer-debt-info');
+    if (debtEl) debtEl.textContent = '';
+    // To'lov panelida mijoz blokini yashirish
+    const spcInfo = document.getElementById('spc-customer-info');
+    if (spcInfo) spcInfo.style.display = 'none';
+    const discEl = document.getElementById('discount-val');
+    if (discEl) discEl.value = '';
+    // Clear all mix inputs
+    PAY_TYPES.forEach(t => {
+      const el = document.getElementById(`mix-${t}`);
+      if (el) el.value = '';
+    });
+    renderCart();
+    calcTotals();
+    setPayType('cash');
+
+    // Default mijozni qayta tanlash — har safar savatdan so'ng
+    const defCustId = DB.get('defaultCustomerId');
+    if (defCustId) {
+      let defC = customers.find(c => String(c.id) === String(defCustId));
+      if (!defC) {
+        const savedDefC = DB.get('defaultCustomer');
+        if (savedDefC && savedDefC.name) {
+          defC = { id: defCustId, name: savedDefC.name, phone: savedDefC.phone || '' };
+          customers.push(defC);
+        }
+      }
+      if (defC) {
+        // Sync: to'g'ridan-to'g'ri selectedCustomer ni o'rnatamiz (loop yo'q)
+        setTimeout(() => {
+          // Faqat agar boshqa mijoz tanlanmagan bo'lsa
+          if (!selectedCustomer) custSelect(defC.id);
+        }, 100);
+      }
+    }
+  }
+
+  function renderCart() {
+    _draft = null;
+    const el = document.getElementById('cart-items');
+    
+    // Also update count badge if there's any
+    const totalItems = cart.reduce((s, i) => s + i.quantity, 0);
+    const countBadge = document.getElementById('cart-count');
+    if (countBadge) {
+      if (totalItems > 0) { countBadge.textContent = totalItems; countBadge.style.display = 'inline-flex'; }
+      else countBadge.style.display = 'none';
+    }
+
+    if (!cart.length) {
+      el.innerHTML = `<tr><td colspan="5" class="cart-empty-soft" style="text-align:center;padding:40px;color:#888;">Savat bo'sh. Tovar qidiring yoki tanlang.</td></tr>`;
+      document.getElementById('pos-sell-btn').disabled = true;
+      return;
+    }
+
+    // Ombor nomi faqat bir nechta ombor bo'lsa ko'rsatiladi
+    const _multiWh = DB.get('warehouses', []).length > 1;
+    el.innerHTML = cart.map((item, i) => {
+      // Soft POS Cart Item Row
+      const whBadge = item.warehouse_name && _multiWh
+        ? `<span class="ci-wh">${esc(item.warehouse_name)}</span>`
+        : '';
+      // Dorixonaning quti/blister qatori butun sonda sotiladi — jami summadan miqdor hisoblanmaydi
+      const isNonDona = !item.pack_unit_id && item.unit && item.unit !== 'dona' && item.unit !== 'ta' && item.unit !== '';
+      const qtyDisplay = Number(item.quantity).toFixed(3).replace(/\.?0+$/, '');
+      const packHint = item.pack_unit_id
+        ? ` <span class="ci-pack">(${fmtNum(item._ratio)} ${esc(item.base_unit || 'dona')})</span>` : '';
+      // Dorixona: muddat, retsept belgisi, birlik tanlagich (quti / blister / dona) va analoglar
+      const _pp = _pharmacy() ? _prodById(item.product_id) : null;
+      const expHtml = _pp ? _expiryBadges(_pp) + _rxBadges(_pp) : '';
+      const _units = _pp ? _packUnits(_pp) : [];
+      const unitSel = _units.length ? `<select class="ph-unit-sel" data-dd-fluid onchange="POS.switchUnit(${i}, this.value)" tabindex="-1" title="Birlik">
+          ${_units.map(u => `<option value="${u.id}" ${String(item.pack_unit_id || '') === String(u.id) ? 'selected' : ''}>${esc(u.name)} (${fmtNum(u.ratio)} ${esc(_pp.unit || 'dona')})</option>`).join('')}
+          <option value="" ${!item.pack_unit_id ? 'selected' : ''}>${esc(_pp.unit || 'dona')}</option>
+        </select>` : '';
+      const analogBtn = _pp ? `<button class="ph-analog-btn" onclick="POS.openAnalogs(${item.product_id})" tabindex="-1" title="Analoglar">Analog</button>` : '';
+      const rxBtn = _pp && (_pp.is_rx || _isControlled(_pp))
+        ? `<button class="ph-analog-btn" onclick="POS.openRx()" tabindex="-1" title="Retsept ma'lumoti (ixtiyoriy)">Retsept</button>` : '';
+      const totalSum = Math.round(item.unit_price * item.quantity);
+      const mkN = (item.labels || []).length;
+      const mkBadge = mkN
+        ? `<button class="mk-badge${mkN < item.quantity ? ' warn' : ''}" onclick="POS.showMarks(${i})" tabindex="-1" title="Markirovkani ko'rish">${QR_SVG}<span>${mkN < item.quantity ? mkN + '/' + qtyDisplay : mkN}</span></button>`
+        : '';
+      return `
+      <tr class="ci-row">
+        <td class="ci-del-cell">
+          <button class="ci-del" onclick="POS.removeItem(${i})" tabindex="-1" title="O'chirish"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+        </td>
+        <td class="ci-main">
+          <div class="ci-name">${esc(item.name)}${mkBadge}</div>
+          <div class="ci-meta"><span class="ci-price">${fmtNum(item.unit_price)} / ${esc(item.unit || 'ta')}${packHint}</span>${whBadge}${unitSel}${expHtml}${analogBtn}${rxBtn}</div>
+        </td>
+        <td class="ci-qty-cell">
+          <div class="scc-qty-controls">
+            <button class="scc-btn" onclick="POS.changeQty(${i},-1)" tabindex="-1">-</button>
+            <input type="number" step="any" class="cart-inline-input ci-qty" value="${qtyDisplay}"
+              oninput="POS.previewLine(${i},'quantity',this.value)" onchange="POS.setItemQty(${i},this.value)" onclick="this.select()" title="Miqdorni o'zgartirish" />
+            <button class="scc-btn plus" onclick="POS.changeQty(${i},1)" tabindex="-1">+</button>
+          </div>
+        </td>
+        <td class="ci-num-cell">
+          <input type="number" step="any" class="cart-inline-input ci-unit-price" value="${Number(item.unit_price) || 0}"
+            oninput="POS.previewLine(${i},'unit_price',this.value)" onchange="POS.setItemPrice(${i},this.value)" onclick="this.select()" title="Narxni o'zgartirish" />
+        </td>
+        <td class="ci-num-cell">
+          ${isNonDona
+            ? `<input type="number" step="any" class="cart-inline-input ci-total" value="${totalSum}"
+            onchange="POS.setItemTotal(${i},this.value)" onclick="this.select()" title="Jami summani kiriting" />`
+            : `<span class="ci-total">${fmtNum(totalSum)}</span>`}
+        </td>
+      </tr>
+      `;
+    }).join('');
+
+    document.getElementById('pos-sell-btn').disabled = false;
+  }
+
+  // ── TOTALS ────────────────────────────────────────────────────────────────
+  function calcTotals() {
+    const subtotal  = cart.reduce((s, i, k) => s + Math.round(_linePrice(i, k) * _lineQty(i, k)), 0);
+    const discRaw   = parseFloat(document.getElementById('discount-val').value) || 0;
+    const discType  = document.getElementById('discount-type').value;
+    const discount  = discType === 'percent' ? subtotal * discRaw / 100 : discRaw;
+    const total     = Math.max(0, subtotal - discount);
+
+    const subEl = document.getElementById('cart-subtotal');
+    const totEl = document.getElementById('cart-total');
+    if (subEl) subEl.textContent = fmtNum(subtotal) + " so'm";
+    if (totEl) totEl.textContent = fmtNum(total) + " so'm";
+
+    // Sum all mix inputs for paid
+    let paid = 0;
+    if (payType === 'debt') {
+      paid = 0;
+    } else {
+      PAY_TYPES.forEach(t => {
+        paid += parseFloat(document.getElementById(`mix-${t}`)?.value) || 0;
+      });
+    }
+
+    const change = Math.max(0, paid - total);
+    const changeEl = document.getElementById('cart-change');
+    if (changeEl) changeEl.textContent = fmtNum(change) + " so'm";
+    const changeInput = document.getElementById('cart-change-input');
+    if (changeInput) changeInput.value = change > 0 ? `Qaytim: ${fmtNum(change)} so'm` : 'Qaytim: 0';
+
+    const sellBtn = document.getElementById('pos-sell-btn');
+    if (sellBtn && !sellBtn.dataset.confirming) {
+      if (cart.length) {
+        sellBtn.disabled = false;
+        if (_returnMode) {
+          sellBtn.innerHTML = `<span class="icon">🔄</span> <span class="spc-label">Qaytarishni amalga oshirish</span> <span class="spc-sum">${fmtNum(total)} so'm</span>`;
+        } else if (_editingSaleId) {
+          sellBtn.innerHTML = `<span class="icon">✅</span> <span class="spc-label">Tasdiqlash</span> <span class="spc-sum">${fmtNum(total)} so'm</span>`;
+        } else {
+          sellBtn.innerHTML = `<span class="icon">🛒</span> <span class="spc-label">Buyurtmani yakunlash</span> <span class="spc-sum">${fmtNum(total)} so'm</span>`;
+        }
+      } else {
+        sellBtn.disabled = true;
+        if (_returnMode) {
+          sellBtn.innerHTML = `<span class="icon">🔄</span> <span class="spc-label">Qaytarishni amalga oshirish</span>`;
+        } else if (!_editingSaleId) {
+          sellBtn.innerHTML = `<span class="icon">🛒</span> <span class="spc-label">Buyurtmani yakunlash</span>`;
+        }
+      }
+    }
+
+    return { subtotal, discount, total, paid };
+  }
+
+  // ── PAYMENT TYPE ──────────────────────────────────────────────────────────
+  function setPayType(type) {
+    payType = type;
+
+    // Highlight ALL matching pay-btn buttons (both hidden grid and pm-check)
+    document.querySelectorAll('.pay-btn, .spc-btn').forEach(b => b.classList.remove('selected', 'active'));
+    document.querySelectorAll(`.pay-btn[data-type="${type}"], .spc-btn[data-type="${type}"]`).forEach(b => {
+      b.classList.add('selected');
+      if(b.classList.contains('spc-btn')) b.classList.add('active');
+    });
+
+    if (type === 'debt') {
+      // Clear all mix inputs for debt
+      PAY_TYPES.forEach(t => {
+        const el = document.getElementById(`mix-${t}`);
+        if (el) el.value = '';
+      });
+    } else {
+      // Auto-fill this type's input with total, clear others
+      const total = calcTotals().total;
+      PAY_TYPES.forEach(t => {
+        const el = document.getElementById(`mix-${t}`);
+        if (!el) return;
+        if (t === type) {
+          el.value = total || '';
+        } else {
+          el.value = '';
+        }
+      });
+    }
+    calcTotals();
+  }
+
+  async function fillRemaining(type) {
+    const total = calcTotals().total;
+    let otherPaid = 0;
+    PAY_TYPES.forEach(t => {
+      if (t !== type) {
+        otherPaid += parseFloat(document.getElementById(`mix-${t}`)?.value) || 0;
+      }
+    });
+    let remaining = Math.max(0, total - otherPaid);
+
+    if (type === 'cashback') {
+      if (!selectedCustomer) { Toast.error('Avval mijozni tanlang'); return; }
+      // Serverdan real vaqt balansini olamiz
+      let bonus = selectedCustomer.cashback_balance || selectedCustomer.bonus_balance || 0;
+      try {
+        const cb = await API.customers.cashback(selectedCustomer.id);
+        bonus = cb.bonus_balance ?? cb.cashback_balance ?? bonus;
+        // Mahalliy cache ni yangilaymiz
+        selectedCustomer.bonus_balance    = bonus;
+        selectedCustomer.cashback_balance = bonus;
+        // UI da ham ko'rsatamiz
+        const meta = document.getElementById('spc-cust-meta');
+        if (meta && bonus > 0) {
+          const txt = meta.innerHTML;
+          if (!txt.includes('Ball:')) {
+            meta.innerHTML = txt + ` &nbsp;|&nbsp; 🟣 Ball: ${fmtNum(bonus)}`;
+          }
+        }
+      } catch {}
+      if (bonus <= 0) { Toast.error('Keshbek balansi yetarli emas (0)'); return; }
+      if (remaining > bonus) remaining = bonus;
+    }
+
+    const input = document.getElementById(`mix-${type}`);
+    if (input) input.value = remaining;
+    calcTotals();
+  }
+
+  function toggleMorePay(btn) {
+    const moreRows = document.getElementById('more-pay-rows');
+    if (!moreRows) return;
+    const isHidden = moreRows.style.display === 'none';
+    moreRows.style.display = isHidden ? 'block' : 'none';
+    btn.querySelector('span').textContent = isHidden ? '∧' : '∨';
+  }
+
+  function togglePrint(el) {
+    printEnabled = !printEnabled;
+    DB.set('autoPrint', printEnabled);
+    el.classList.toggle('on', printEnabled);
+  }
+
+  // ── PRICE MODE (Chakana / Ulgurji) ────────────────────────────────────────
+  function _applyPriceModeUI() {
+    const r = document.getElementById('pm-retail-btn');
+    const w = document.getElementById('pm-wholesale-btn');
+    if (!r || !w) return;
+    const isW = priceMode === 'wholesale';
+    r.style.background = isW ? 'transparent' : '#0560ff';
+    r.style.color      = isW ? '#6b7280'     : '#fff';
+    w.style.background = isW ? '#0f1f3a'     : 'transparent';
+    w.style.color      = isW ? '#fff'        : '#6b7280';
+  }
+
+  // Sozlamalardan: Chakana/Ulgurji tugmasini ko'rsatish yoki yashirish (yashirilsa faqat chakana narx)
+  function applyPriceModeVisibility() {
+    const show = PRICE_MODE_TOGGLE && DB.get('showPriceMode', true);
+    const wrap = document.getElementById('pm-toggle-wrap');
+    if (wrap) wrap.style.display = show ? 'flex' : 'none';
+    if (!show && priceMode !== 'retail') setPriceMode('retail');
+  }
+
+  function setPriceMode(mode) {
+    priceMode = mode;
+    DB.set('priceMode', mode);
+    _applyPriceModeUI();
+
+    // Update existing cart item prices based on product's new mode price
+    cart.forEach(item => {
+      const p = allProducts.find(x => x.id == item.product_id)
+             || DB.get('favorites_full', []).find(x => x.id == item.product_id);
+      if (p) item.unit_price = _getPrice(p);
+    });
+
+    renderCart();
+    calcTotals();
+    renderContent();
+    Toast.info(mode === 'wholesale' ? '🏭 Ulgurji narxlarga o\'tildi' : '🛒 Chakana narxlarga o\'tildi');
+  }
+
+  // ── CUSTOMER SEARCH ───────────────────────────────────────────────────────
+  let custBlurTimer = null;
+
+  let custSearchTimer = null;
+
+  function custOnInput(val) {
+    const drop = document.getElementById('pos-cust-drop');
+    const clearBtn = document.getElementById('pos-cust-clear');
+    if (clearBtn) clearBtn.style.display = val ? 'inline' : 'none';
+    const q = val.trim().toLowerCase();
+    _renderCustDrop(q);
+    drop.style.display = 'block';
+
+    clearTimeout(custSearchTimer);
+    if (q.length >= 2 && navigator.onLine) {
+      custSearchTimer = setTimeout(async () => {
+        try {
+          let resp = await API.customers.list({ search: q, limit: 15 });
+          if (resp && resp.items) resp = resp.items;
+          else if (resp && resp.results) resp = resp.results;
+          else if (!Array.isArray(resp)) resp = [];
+          
+          if (Array.isArray(resp) && resp.length > 0) {
+            let changed = false;
+            resp.forEach(apiC => {
+              const exists = customers.find(c => String(c.id) === String(apiC.id));
+              if (!exists) {
+                customers.push(apiC);
+                changed = true;
+              }
+            });
+            if (changed) {
+              _renderCustDrop(q);
+              if (typeof DB !== 'undefined') DB.idbPutMany('customers', customers).catch(()=>{});
+            }
+          }
+        } catch {}
+      }, 400);
+    }
+  }
+
+  function custOnFocus() {
+    clearTimeout(custBlurTimer);
+    const input = document.getElementById('pos-cust-input');
+    // Select all text so user can immediately type new name without clearing manually
+    if (input) input.select();
+    // Show ALL customers on focus (don't filter by current default name)
+    _renderCustDrop('');
+    document.getElementById('pos-cust-drop').style.display = 'block';
+  }
+
+  function custKeyDown(e) {
+    const val = (e.target.value || '').trim();
+    if (e.key === 'Enter') {
+      // Barcode/loyalty card scan detected (all digits, 8+ chars)
+      if (/^\d{6,}$/.test(val)) {
+        e.preventDefault();
+        e.target.value = '';
+        handleScan(val);
+        return;
+      }
+      // Select first item in dropdown
+      const first = document.querySelector('#pos-cust-drop div[onmousedown]');
+      if (first) { e.preventDefault(); first.dispatchEvent(new MouseEvent('mousedown', {bubbles:true})); }
+    }
+    if (e.key === 'Escape') {
+      custHideDrop();
+      e.target.blur();
+    }
+  }
+
+  function custHideDrop() {
+    custBlurTimer = setTimeout(() => {
+      document.getElementById('pos-cust-drop').style.display = 'none';
+    }, 200);
+  }
+
+  function _renderCustDrop(q) {
+    const drop = document.getElementById('pos-cust-drop');
+    if (!drop) return;
+
+    const list = q
+      ? customers.filter(c => {
+          if (c.name && c.name.toLowerCase().includes(q)) return true;
+          const qDigits = q.replace(/\D/g, '');
+          if (qDigits && c.phone && c.phone.replace(/\D/g, '').includes(qDigits)) return true;
+          if (c.loyalty_card && c.loyalty_card.includes(q)) return true;
+          return false;
+        })
+      : customers;
+
+    const rows = list.slice(0, 30).map(c => {
+      const initial = esc((c.name || '?').trim().charAt(0).toUpperCase() || '?');
+      const debtN  = Number(c.debt_balance) || 0;
+      const bonusN = Number(c.cashback_balance || c.bonus_balance) || 0;
+      const chips = (debtN  > 0 ? `<span class="cd-chip cd-debt">Qarz ${fmtNum(debtN)}</span>` : '') +
+                    (bonusN > 0 ? `<span class="cd-chip cd-bonus">Ball ${fmtNum(bonusN)}</span>` : '');
+      return `
+        <div class="cd-item" onmousedown="event.preventDefault();POS.custSelect(${c.id})">
+          <span class="cd-avatar">${initial}</span>
+          <span class="cd-main">
+            <span class="cd-name">${esc(c.name)}</span>
+            <span class="cd-phone">${c.phone ? esc(c.phone) : "Telefon kiritilmagan"}</span>
+          </span>
+          <span class="cd-chips">${chips}</span>
+        </div>`;
+    }).join('');
+
+    drop.innerHTML = rows || `<div class="cd-empty">Mijoz topilmadi</div>`;
+  }
+
+  function custSelect(id) {
+    // Use == (loose) to handle string/number ID mismatch from server
+    const c = customers.find(x => x.id == id);
+    if (!c) return;
+    selectedCustomer = c;
+    DB.set('activeCustId', String(c.id)); // Tanlangan mijozni doimiy saqlaymiz
+
+    const input = document.getElementById('pos-cust-input');
+    const clearBtn = document.getElementById('pos-cust-clear');
+    if (input) input.value = c.name;
+    if (clearBtn) clearBtn.style.display = 'inline';
+    document.getElementById('pos-cust-drop').style.display = 'none';
+
+    // Qarz/bonus ma'lumotini ko'rsatish (top bar)
+    const info = document.getElementById('customer-debt-info');
+    if (info) {
+      let html = '';
+      if (c.debt_balance > 0) html += `<span style="color:#ef4444;margin-right:8px">Qarz: ${fmtNum(c.debt_balance)} so'm</span>`;
+      const bonus = c.cashback_balance || c.bonus_balance || 0;
+      if (bonus > 0) html += `<span style="color:#8b5cf6">Ball: ${fmtNum(bonus)}</span>`;
+      info.innerHTML = html;
+    }
+
+    // To'lov panelida mijoz blokini yangilash
+    const spcInfo = document.getElementById('spc-customer-info');
+    const spcName = document.getElementById('spc-cust-name');
+    const spcMeta = document.getElementById('spc-cust-meta');
+    if (spcInfo && spcName) {
+      spcName.textContent = c.name;
+      const _renderMeta = (bonus, debt) => {
+        let metaParts = [];
+        if (c.phone) metaParts.push(c.phone);
+        if (debt > 0)  metaParts.push(`🔴 Qarz: ${fmtNum(debt)} so'm`);
+        if (bonus > 0) metaParts.push(`🟣 Ball: ${fmtNum(bonus)}`);
+        if (spcMeta) spcMeta.innerHTML = metaParts.join(' &nbsp;|&nbsp; ') || '&nbsp;';
+      };
+      _renderMeta(c.cashback_balance || c.bonus_balance || 0, c.debt_balance || 0);
+      spcInfo.style.display = 'block';
+
+      // Orqa fonda serverdan real balansni yangilaymiz
+      API.customers.cashback(c.id).then(cb => {
+        const bonus = cb.bonus_balance ?? cb.cashback_balance ?? 0;
+        const debt  = cb.debt_balance ?? c.debt_balance ?? 0;
+        selectedCustomer.bonus_balance    = bonus;
+        selectedCustomer.cashback_balance = bonus;
+        selectedCustomer.debt_balance     = debt;
+        _renderMeta(bonus, debt);
+        // Qarz info (top bar) ham yangilansin
+        const info = document.getElementById('customer-debt-info');
+        if (info) {
+          let html = '';
+          if (debt  > 0) html += `<span style="color:#ef4444;margin-right:8px">Qarz: ${fmtNum(debt)} so'm</span>`;
+          if (bonus > 0) html += `<span style="color:#8b5cf6">Ball: ${fmtNum(bonus)}</span>`;
+          info.innerHTML = html;
+        }
+      }).catch(() => {});
+    }
+  }
+
+  function custClear() {
+    selectedCustomer = null;
+    DB.remove('activeCustId'); // Saqlangan active mijozni ham tozalaymiz
+    const input = document.getElementById('pos-cust-input');
+    const clearBtn = document.getElementById('pos-cust-clear');
+    const drop = document.getElementById('pos-cust-drop');
+    if (input) { input.value = ''; input.focus(); }
+    if (clearBtn) clearBtn.style.display = 'none';
+    if (drop) drop.style.display = 'none';
+    const info = document.getElementById('customer-debt-info');
+    if (info) info.innerHTML = '';
+    // To'lov panelida mijoz blokini yashirish
+    const spcInfo = document.getElementById('spc-customer-info');
+    if (spcInfo) spcInfo.style.display = 'none';
+  }
+
+  function selectCustomer(id) {
+    if (!id) { custClear(); return; }
+    custSelect(typeof id === 'number' ? id : parseInt(id));
+  }
+
+  // ── CUSTOMER UI RESTORE (navigatsiya/sync dan keyin) ────────────────────
+  function _restoreCustomerUI() {
+    if (!selectedCustomer) return;
+    // Input maydoni
+    const input = document.getElementById('pos-cust-input');
+    if (input && input.value !== selectedCustomer.name) {
+      input.value = selectedCustomer.name;
+    }
+    // "X" tugmasi
+    const clearBtn = document.getElementById('pos-cust-clear');
+    if (clearBtn) clearBtn.style.display = 'inline';
+    // To'lov paneli mijoz bloki
+    const spcInfo = document.getElementById('spc-customer-info');
+    const spcName = document.getElementById('spc-cust-name');
+    const spcMeta = document.getElementById('spc-cust-meta');
+    if (spcInfo && spcName) {
+      spcName.textContent = selectedCustomer.name;
+      if (spcMeta) {
+        const bonus = selectedCustomer.cashback_balance || selectedCustomer.bonus_balance || 0;
+        const debt  = selectedCustomer.debt_balance || 0;
+        const parts = [];
+        if (selectedCustomer.phone) parts.push(selectedCustomer.phone);
+        if (debt  > 0) parts.push(`🔴 Qarz: ${fmtNum(debt)} so'm`);
+        if (bonus > 0) parts.push(`🟣 Ball: ${fmtNum(bonus)}`);
+        spcMeta.innerHTML = parts.join(' &nbsp;|&nbsp; ') || '&nbsp;';
+      }
+      spcInfo.style.display = 'block';
+    }
+    // Topbar qarz/bonus ma'lumoti
+    const info = document.getElementById('customer-debt-info');
+    if (info && !info.innerHTML.trim()) {
+      let html = '';
+      const debt  = selectedCustomer.debt_balance || 0;
+      const bonus = selectedCustomer.cashback_balance || selectedCustomer.bonus_balance || 0;
+      if (debt  > 0) html += `<span style="color:#ef4444;margin-right:8px">Qarz: ${fmtNum(debt)} so'm</span>`;
+      if (bonus > 0) html += `<span style="color:#8b5cf6">Ball: ${fmtNum(bonus)}</span>`;
+      info.innerHTML = html;
+    }
+  }
+
+  // ── YANGI MIJOZ QO'SHISH (POS dan) ───────────────────────────────────────
+  function openAddCustomerModal() {
+    // Karta raqamini avtomatik generatsiya
+    function _genCard() {
+      return '8888 ' + Math.floor(1000 + Math.random()*9000) + ' '
+           + Math.floor(1000 + Math.random()*9000) + ' '
+           + Math.floor(1000 + Math.random()*9000);
+    }
+
+    const inp = 'width:100%;padding:10px 12px;border:1.5px solid #e5e7eb;border-radius:9px;font-size:14px;outline:none;box-sizing:border-box;transition:.15s';
+    const lbl = 'font-size:12px;font-weight:700;color:#6b7280;display:block;margin-bottom:4px;margin-top:10px';
+
+    Modal.show('👤 Yangi mijoz qo\'shish', `
+      <div style="min-width:320px">
+        <label style="${lbl}">Ism familiya <span style="color:#ef4444">*</span></label>
+        <input id="ncm-name" type="text" placeholder="Javohir Toshmatov" style="${inp}"
+          onfocus="this.style.borderColor='#6366f1'" onblur="this.style.borderColor='#e5e7eb'"/>
+
+        <label style="${lbl}">Telefon</label>
+        <input id="ncm-phone" type="text" placeholder="+998 90 123 45 67" style="${inp}"
+          onfocus="this.style.borderColor='#6366f1'" onblur="this.style.borderColor='#e5e7eb'"/>
+
+        <label style="${lbl}">Boshlang'ich qarz / Joriy qarz (so'm)</label>
+        <input id="ncm-debt" type="number" min="0" placeholder="Masalan: 50000" style="${inp}"
+          onfocus="this.style.borderColor='#6366f1'" onblur="this.style.borderColor='#e5e7eb'"/>
+
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:10px;margin-bottom:4px">
+          <span style="font-size:12px;font-weight:700;color:#6b7280">Karta raqami</span>
+          <button onclick="document.getElementById('ncm-card').value=POS._genCardPublic()"
+            style="background:none;border:none;color:#6366f1;font-size:12px;font-weight:700;cursor:pointer;padding:0">Generatsiya qilish</button>
+        </div>
+        <input id="ncm-card" type="text" placeholder="Masalan: 8888 1234 5678 9012" style="${inp}"
+          onfocus="this.style.borderColor='#6366f1'" onblur="this.style.borderColor='#e5e7eb'"/>
+
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+          <div>
+            <label style="${lbl}">Keshbek (%)</label>
+            <input id="ncm-cashback" type="number" min="0" max="100" step="0.1" placeholder="Masalan: 3.5" style="${inp}"
+              onfocus="this.style.borderColor='#6366f1'" onblur="this.style.borderColor='#e5e7eb'"/>
+          </div>
+          <div>
+            <label style="${lbl}">Kredit limiti</label>
+            <input id="ncm-limit" type="number" min="0" placeholder="0" value="0" style="${inp}"
+              onfocus="this.style.borderColor='#6366f1'" onblur="this.style.borderColor='#e5e7eb'"/>
+          </div>
+        </div>
+      </div>`,
+      [
+        { label: '💾 Saqlash', cls: 'btn-primary', fn: _saveNewCustomer },
+        { label: 'Bekor',      cls: 'btn-secondary', fn: Modal.close },
+      ]
+    );
+    setTimeout(() => document.getElementById('ncm-name')?.focus(), 80);
+  }
+
+  async function _saveNewCustomer() {
+    const name     = document.getElementById('ncm-name')?.value.trim();
+    const phone    = document.getElementById('ncm-phone')?.value.trim();
+    const debt     = parseFloat(document.getElementById('ncm-debt')?.value)   || 0;
+    const card     = document.getElementById('ncm-card')?.value.trim()        || '';
+    const cashback = parseFloat(document.getElementById('ncm-cashback')?.value) || 0;
+    const limit    = parseFloat(document.getElementById('ncm-limit')?.value)   || 0;
+
+    if (!name) { Toast.error('Ism familiyani kiriting!'); document.getElementById('ncm-name')?.focus(); return; }
+
+    const saveBtn = document.querySelector('#modal-actions .btn-primary');
+    if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = '⏳ Saqlanmoqda...'; }
+
+    try {
+      const body = {
+        name,
+        phone:           phone   || undefined,
+        debt_balance:    debt    || undefined,
+        card_number:     card    || undefined,
+        loyalty_card:    card    || undefined,
+        cashback_rate:   cashback || undefined,
+        credit_limit:    limit   || undefined,
+      };
+
+      let created;
+      try {
+        created = await API.customers.create(body);
+      } catch (err) {
+        if (!Journal.isNet(err)) throw err;
+        // Internet yo'q: mijoz mahalliy saqlanadi (vaqtincha manfiy ID) va internet paydo bo'lganda serverga yuboriladi
+        const tempId = -Date.now();
+        await DB.idbPut('offline_customers', { temp_id: tempId, body });
+        created = { ...body, id: tempId, _local: true };
+        Toast.info("Mijoz oflayn saqlandi. Internet paydo bo'lganda serverga yuboriladi");
+      }
+
+      // Mahalliy customers massiviga qo'shamiz
+      const newCust = {
+        _local:        !!created._local,
+        id:            created.id,
+        name:          created.name          || name,
+        phone:         created.phone         || phone,
+        debt_balance:  created.debt_balance  ?? debt,
+        bonus_balance: created.bonus_balance ?? 0,
+        cashback_balance: created.cashback_balance ?? 0,
+        loyalty_card:  created.loyalty_card  || card,
+        card_number:   created.card_number   || card,
+      };
+      customers.unshift(newCust);
+
+      // IndexedDB ga ham saqlaymiz
+      try {
+        const allCusts = await DB.idbGetAll('customers') || [];
+        allCusts.unshift(newCust);
+        await DB.idbPutMany('customers', allCusts);
+      } catch {}
+
+      Modal.close();
+      Toast.success(`✅ ${name}: mijoz qo'shildi va tanlandi`);
+
+      // Yangi mijozni avtomatik tanlaymiz
+      custSelect(newCust.id);
+
+      // Mijozlar sahifasi ochiq bo'lsa yangilaymiz
+      const ap = document.querySelector('.page.active')?.id;
+      if (ap === 'page-customers' && typeof Customers !== 'undefined') {
+        setTimeout(() => Customers.load(), 200);
+      }
+    } catch (e) {
+      Toast.error('Xato: ' + e.message);
+      if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = '💾 Saqlash'; }
+    }
+  }
+
+  // ── PARK CART (bir vaqtda bir nechta mijoz) ───────────────────────────────
+  function _renderParkSlots() {
+    const bar = document.getElementById('park-bar');
+    if (!bar) return;
+    if (parkedCarts.length === 0) { bar.style.display = 'none'; return; }
+    bar.style.display = 'flex';
+    bar.innerHTML = parkedCarts.map(p => `
+      <button onclick="POS.restoreCart(${p.id})"
+        style="padding:6px 14px;border-radius:20px;border:2px solid var(--soft-dark);background:#fff;
+               color:var(--soft-dark);font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap;
+               display:flex;align-items:center;gap:5px">
+        🛒 <span>${(p.label||'Mijoz').slice(0,12)}</span>
+        <span style="opacity:.6">${fmtNum(p.total)}</span>
+      </button>`).join('');
+  }
+
+  function parkCart() {
+    if (!cart.length) { Toast.info('Savat bo\'sh'); return; }
+    if (parkedCarts.length >= 4) { Toast.error('Maksimum 4 ta savat kutishi mumkin'); return; }
+    const { total } = calcTotals();
+    parkedCarts.push({
+      id:       Date.now(),
+      label:    selectedCustomer?.name || selectedCustomer?.full_name || 'Noma\'lum',
+      cart:     cart.map(i => ({ ...i })),
+      customer: selectedCustomer ? { ...selectedCustomer } : null,
+      payType,
+      total,
+    });
+    DB.set('parkedCarts', parkedCarts);
+    clearCart();
+    _renderParkSlots();
+    Toast.info('Savat kutishga qo\'yildi');
+  }
+
+  function restoreCart(id) {
+    const idx = parkedCarts.findIndex(p => p.id === id);
+    if (idx === -1) return;
+    if (cart.length > 0) {
+      // Joriy savatni ham park qilamiz
+      if (parkedCarts.length >= 4) { Toast.error('Avval joriy savatni yakunlang'); return; }
+      const { total } = calcTotals();
+      parkedCarts.push({
+        id:       Date.now(),
+        label:    selectedCustomer?.name || selectedCustomer?.full_name || 'Noma\'lum',
+        cart:     cart.map(i => ({ ...i })),
+        customer: selectedCustomer ? { ...selectedCustomer } : null,
+        payType,
+        total,
+      });
+    }
+    const parked = parkedCarts.splice(idx, 1)[0];
+    DB.set('parkedCarts', parkedCarts);
+    // Savatni tiklash
+    cart = parked.cart.map(i => ({ ...i }));
+    setPayType(parked.payType || 'cash');
+    if (parked.customer) {
+      custSelect(parked.customer.id);
+    } else {
+      custClear();
+    }
+    renderCart();
+    calcTotals();
+    _renderParkSlots();
+    Toast.success('Savat tiklandi');
+  }
+
+  // ── SELL ──────────────────────────────────────────────────────────────────
+  let _selling = false; // sotuv jarayonida qayta bosishdan himoya
+  async function sell() {
+    if (!_commitDraft()) return;
+    if (!cart.length || _selling) return;
+
+    // Smena yopiq bo'lsa sotuv amalga oshmaydi: ochish oynasi chiqadi (holat noma'lum, oflayn — to'xtamaydi)
+    if (typeof Shift !== 'undefined' && !(await Shift.ensure())) return;
+
+    // Mijoz tanlanmagan bo'lsa sotuv amalga oshirilmaydi (dorixonada mijoz ixtiyoriy)
+    if (!selectedCustomer && _custRequired()) {
+      Toast.error('Avval mijozni tanlang!');
+      return;
+    }
+
+    // Dorixona: sotuv cheklanmaydi — retsept ixtiyoriy (savat qatoridagi "Retsept" tugmasi), markirovka majburiy emas
+
+    const { discount, total } = calcTotals();
+
+    // Qancha to'langan hisoblash
+    let paidAmount = PAY_TYPES.reduce((sum, t) =>
+      sum + (parseFloat(document.getElementById(`mix-${t}`)?.value) || 0), 0);
+
+    // Keshbek miqdori mijoz balansidan oshmasligi kerak
+    const pCashbackCheck = parseFloat(document.getElementById('mix-cashback')?.value) || 0;
+    if (pCashbackCheck > 0) {
+      const maxBonus = selectedCustomer?.bonus_balance || selectedCustomer?.cashback_balance || 0;
+      if (pCashbackCheck > maxBonus) {
+        Toast.error(`Keshbek balansi yetarli emas. Mavjud: ${fmtNum(maxBonus)} ball`);
+        return;
+      }
+    }
+
+    // Effective payment type aniqlash
+    const filledTypes = PAY_TYPES.filter(t =>
+      (parseFloat(document.getElementById(`mix-${t}`)?.value) || 0) > 0);
+
+    let effectiveType;
+    if (payType === 'debt' || paidAmount === 0) {
+      // Hech narsa kiritilmasa — qarzga sotuv
+      effectiveType = 'debt';
+      paidAmount = 0;
+    } else if (filledTypes.length > 1) {
+      effectiveType = 'mixed';
+    } else if (filledTypes.length === 1) {
+      effectiveType = filledTypes[0];
+    } else {
+      effectiveType = payType;
+    }
+
+    const debtAmount = effectiveType === 'debt' ? total : Math.max(0, total - paidAmount);
+
+    // Mijozsiz sotuv (dorixona): qarz bo'lmaydi, to'lov to'liq kiritilishi kerak (server ham shunday talab qiladi)
+    if (debtAmount > 0 && !selectedCustomer) {
+      Toast.error(`To'lov summasini kiriting: ${fmtNum(total)} so'm. Qarzga sotish uchun mijozni tanlang.`);
+      return;
+    }
+
+    if (debtAmount > 0) {
+      Modal.show('Qarzga sotish', `Mijoz <b>${esc(selectedCustomer.name)}</b> ga haqiqatan ham <b>${fmtNum(debtAmount)} so'm</b> qarzga sotmoqchimisiz?`, [
+        { label: 'Xa, qarzga sotish', cls: 'btn-danger', fn: () => { Modal.close(); _proceedSell(); } },
+        { label: 'Yo\'q, bekor qilish', cls: 'btn-secondary', fn: () => { Modal.close(); document.getElementById('pos-sell-btn').disabled = false; } }
+      ]);
+    } else {
+      _proceedSell();
+    }
+
+    async function _proceedSell() {
+      if (_selling) return;
+      _selling = true;
+
+      const apiPaymentType = effectiveType;
+      const btn = document.getElementById('pos-sell-btn');
+      btn.disabled    = true;
+      btn.textContent = '⏳ Saqlanmoqda...';
+
+      // Sotuv boshida snapshot: keyingi await lar paytida savat/mijoz o'zgarsa ham chek va qoldiq to'g'ri bo'ladi
+      const soldItems = cart.map(i => ({ ...i }));
+      const custSnap  = selectedCustomer;
+
+      const pCash     = parseFloat(document.getElementById('mix-cash')?.value)     || 0;
+      const pCard     = parseFloat(document.getElementById('mix-card')?.value)     || 0;
+      const pUzcard   = parseFloat(document.getElementById('mix-uzcard')?.value)   || 0;
+      const pHumo     = parseFloat(document.getElementById('mix-humo')?.value)     || 0;
+      const pClick    = parseFloat(document.getElementById('mix-click')?.value)    || 0;
+      const pPayme    = parseFloat(document.getElementById('mix-payme')?.value)    || 0;
+      const pUzum     = parseFloat(document.getElementById('mix-uzum')?.value)     || 0;
+      const pCashback = parseFloat(document.getElementById('mix-cashback')?.value) || 0;
+
+      const _now = new Date();
+      const _pad = n => String(n).padStart(2, '0');
+      // Mahalliy chek raqami (soniya + tasodifiy raqam); server raqami kelsa u bilan almashtiriladi
+      let _receiptNum = `S${_now.getFullYear()}${_pad(_now.getMonth()+1)}${_pad(_now.getDate())}` +
+                        `${_pad(_now.getHours())}${_pad(_now.getMinutes())}${_pad(_now.getSeconds())}${Math.floor(Math.random() * 90 + 10)}`;
+      const _prevDebt = custSnap?.debt_balance ?? custSnap?.balance ?? custSnap?.debt ?? 0;
+      const _idemKey  = Sync.newIdemKey();
+
+      // Server items ni ketma-ket qayta ishlaydi. Tarkibiy (son) avval bo'lsa,
+      // uning konversiyasi manba to'g'ridan sotilishidan oldin bo'ladi.
+      const _cartIdSet = new Set(soldItems.map(i => String(i.product_id)));
+      const _isConv = item => {
+        const p = _prodById(item.product_id);
+        return !!(p && p._sourceProductId && _cartIdSet.has(String(p._sourceProductId)));
+      };
+      const _sorted = [...soldItems.filter(_isConv), ...soldItems.filter(i => !_isConv(i))];
+
+      // Qaytim naqddan beriladi: serverga SOF (qaytimsiz) to'lov yuboramiz — kassa summasi oshib ketmasin
+      const _change = Math.max(0, paidAmount - total);
+      const _net = { cash: pCash, card: pCard, uzcard: pUzcard, humo: pHumo, click: pClick, payme: pPayme, uzum: pUzum, cashback: pCashback };
+      let _rem = _change;
+      for (const k of ['cash', 'card', 'uzcard', 'humo', 'click', 'payme', 'uzum', 'cashback']) {
+        const t = Math.min(_net[k], _rem); _net[k] -= t; _rem -= t;
+      }
+      const _paidNet = paidAmount - _change;
+
+      const body = {
+        items: _sorted.map(i => ({
+          product_id:   i.product_id,
+          quantity:     i.quantity,
+          unit_price:   i.unit_price,
+          discount:     0,
+          warehouse_id: i.warehouse_id || null,
+          ...(i.pack_unit_id ? { unit_id: i.pack_unit_id } : {}),   // dorixona: quti/blister (miqdor shu birlikda)
+          ...(i.labels && i.labels.length ? { marking_codes: i.labels } : {}),   // skanerlangan Data Matrix kodlari
+        })),
+        ...(_pharmacy() ? _rxPayload(_rxItems()) : {}),   // dorixona: retsept(lar) yoki retseptsiz sotish sababi
+        status:          'completed',
+        payment_type:    apiPaymentType,
+        paid_amount:     _paidNet,
+        debt_amount:     debtAmount,
+        discount_amount: discount,
+        customer_id:     custSnap ? custSnap.id : null,
+        paid_cash:       _net.cash,
+        paid_card:       _net.card,
+        paid_uzcard:     _net.uzcard,
+        paid_humo:       _net.humo,
+        paid_click:      _net.click,
+        paid_payme:      _net.payme,
+        paid_uzum:       _net.uzum,
+        paid_cashback:   _net.cashback,
+        created_at:      _now.toISOString(),
+        date:            _now.toISOString(),
+      };
+
+      // ── 1) Sotuvni saqlash: avval serverga; tarmoq muammosi bo'lsa mahalliy navbatga ─────────
+      // Chek FAQAT sotuv saqlangandan keyin chiqariladi (saqlanmagan sotuv uchun chek chiqmasin).
+      const baseReceipt = {
+        receipt_number: _receiptNum, number: _receiptNum, date: _now.toISOString(),
+        cashier: DB.get('user')?.name || 'Kassir',
+        customer_name: custSnap?.name || custSnap?.full_name || custSnap?.first_name || '',
+        customer_prev_debt: _prevDebt,
+        items: soldItems.map(i => ({ name: i.name, quantity: i.quantity, unit_price: i.unit_price, total: Math.round(i.quantity * i.unit_price), unit: i.unit })),
+        total, discount, paid: paidAmount, paid_amount: paidAmount, debt: debtAmount, debt_amount: debtAmount,
+        change: _change, payment_type: effectiveType,
+        paid_cash: pCash, paid_card: pCard, paid_uzcard: pUzcard, paid_humo: pHumo,
+        paid_click: pClick, paid_payme: pPayme, paid_uzum: pUzum, paid_cashback: pCashback,
+        prescriptions: body.prescriptions || [],   // dorixona: chek oxirida retsept raqami va sanasi
+      };
+      let _serverId = null, _localId = null;
+      let savedOffline = false;
+      try {
+        if (navigator.onLine) {
+          try {
+            const created = await API.sales.create(body, _idemKey);
+            // Dorixona: server ogohlantirishlari (masalan, eski retsept)
+            if (created && Array.isArray(created.warnings)) created.warnings.forEach(w => w && w.message && Toast.warning('⚠️ ' + w.message));
+            const srvNum = created && (created.receipt_number || created.number);
+            if (srvNum) _receiptNum = String(srvNum);
+            _serverId = (created && created.id != null) ? created.id : null;
+          } catch (serverErr) {
+            if (!(serverErr.network || serverErr.retryable)) throw serverErr;
+            // Internet "bor" ko'rinadi, lekin server javob bermadi — sotuvni yo'qotmaymiz
+            _localId = (await Sync.saveSaleLocally(body, _idemKey, baseReceipt)).local_id;
+            savedOffline = true;
+          }
+        } else {
+          _localId = (await Sync.saveSaleLocally(body, _idemKey, baseReceipt)).local_id;
+          savedOffline = true;
+        }
+      } catch (e) {
+        console.error('[SELL ERROR]', e.message, JSON.stringify(body));
+        _selling = false;
+        btn.disabled  = false;
+        btn.innerHTML = `<span class="icon">🛒</span> <span class="spc-label">Buyurtmani yakunlash</span> <span class="spc-sum">${fmtNum(total)} so'm</span>`;
+        // Dorixona: retsept — oyna va qayta yuborish; butun quti — "dona qilib sotish"; boshqasi — to'liq matn
+        if (_pharmacy() && !e.network) { _pharmacyReject(e, () => sell()); return; }
+        Toast.error('❌ ' + (e.message || 'Server xatosi'));
+        return;
+      }
+
+      // Sotuv saqlandi — savatni DARHOL tozalaymiz (qayta bosilsa dublikat sotuv bo'lmasligi uchun)
+      Toast.success(savedOffline ? `✅ Sotuv yozildi (Fonda serverga jo'natiladi)` : `✅ Sotuv amalga oshirildi`);
+      clearCart();
+      renderContent();
+      if (_serverId != null) Journal.recordSale(_serverId, { ...baseReceipt, receipt_number: _receiptNum, number: _receiptNum });
+
+      try {
+        // ── 2) Mahalliy qoldiq va qarzni yangilash ───────────────────────────────────────────
+        soldItems.forEach(item => {
+          const p = _prodById(item.product_id);
+          if (p) {
+            p.stock -= item.quantity * (item._ratio || 1);
+            // Tarkibiy mahsulot uchun manba mahsulot qoldig'ini ham kamaytiramiz
+            if (p._sourceProductId && p._conversionRatio) {
+              const src = allProducts.find(x => String(x.id) === String(p._sourceProductId));
+              if (src) {
+                src.stock -= item.quantity * p._conversionRatio;
+                src._sourceStock = src.stock;
+              }
+            }
+          }
+        });
+        try { await DB.idbPutMany('products', allProducts); } catch (e) { console.warn('Qoldiqni saqlashda xato:', e); }
+
+        if (custSnap && debtAmount > 0) {
+          custSnap.debt_balance = (custSnap.debt_balance || 0) + debtAmount;
+          const cIdx = customers.findIndex(c => String(c.id) === String(custSnap.id));
+          if (cIdx !== -1) {
+            customers[cIdx].debt_balance = custSnap.debt_balance;
+            try { await DB.idbPutMany('customers', customers); } catch (e) { console.warn('Mijozni saqlashda xato:', e); }
+          }
+        }
+
+        // ── 3) Hippo Communicator: Fiskalizatsiya (sotuv saqlangandan KEYIN) ────────────────
+        let _fiscalSign   = '';
+        let _fiscalRes    = null;
+        let _fiscalQR     = '';
+        let _fiscalPending = false;
+        let _pdfPrinted   = false;
+        if (typeof Fiscal !== 'undefined' && Fiscal.isEnabled()) {
+          // Esc / fon bosilganda yopilmasligi uchun persistent (aks holda sotuv qotib qoladi)
+          const doFiscalize = await new Promise(resolve => {
+            Modal.show('🧾 Fiskal chek', '<p style="margin-bottom:10px;font-size:16px;">Ushbu chekni fiskalizatsiya (Soliq) qilasizmi?</p>', [
+              { label: '✅ Ha (Fiskal)', cls: 'btn-success', fn: () => { Modal.close(); resolve(true); } },
+              { label: '❌ Yo\'q', cls: 'btn-outline', fn: () => { Modal.close(); resolve(false); } }
+            ], { persistent: true });
+          });
+
+          if (doFiscalize) {
+            btn.textContent = '⏳ Fiskalizatsiya...';
+            const fiscalResult = await Fiscal.fiscalizeSale(
+              {
+                paid_cash:       pCash,
+                paid_card:       pCard + pUzcard + pHumo + pClick + pPayme + pUzum,
+                discount_amount: discount,
+              },
+              soldItems
+            );
+
+            _fiscalRes = fiscalResult;
+            if (fiscalResult.skipped) {
+              // Hippo o'chiq yoki sozlanmagan — hech narsa qilmaymiz
+            } else if (fiscalResult.success) {
+              _fiscalSign = fiscalResult.fiscal_sign || '';
+              _fiscalQR   = fiscalResult.qr_code_url || '';
+              Toast.success('🧾 Fiskal chek tayyor: ' + (_fiscalSign || 'OK'));
+
+              // Hippo PDF si mavjud bo'lsa — uni to'g'ridan-to'g'ri printerga yuboramiz
+              const printerName = DB.get('printerName', '') || undefined;
+              if (fiscalResult.receipt_pdf_base64 && window.electron?.print?.fiscalPdf) {
+                _pdfPrinted = true;
+                window.electron.print.fiscalPdf(fiscalResult.receipt_pdf_base64, printerName)
+                  .then(res => {
+                    if (res && !res.success) Toast.error('Fiskal chek chiqarilmadi: ' + (res.failureReason || res.error || 'Printer xatosi'));
+                  }).catch(() => {});
+              }
+            } else if (fiscalResult.pending) {
+              _fiscalPending = true;
+              Toast.warn('⚠️ Fiskal chek kutilmoqda, keyinroq avtomatik qayta yuboriladi');
+            } else {
+              Toast.warn('⚠️ Fiskalizatsiya: ' + (fiscalResult.error || 'xato'));
+            }
+          }
+        }
+
+        // ── 4) Chek ──────────────────────────────────────────────────────────────────────────
+        const mockReceipt = {
+          ...baseReceipt,
+          receipt_number: _receiptNum, number: _receiptNum,
+          fiscal_sign:    _fiscalSign,
+          qr_code_url:    _fiscalQR,
+          fiscal_pending: _fiscalPending,
+          fiscal_receipt_seq:    _fiscalSign && _fiscalRes ? _fiscalRes.receipt_seq : undefined,
+          fiscal_transaction_id: _fiscalSign && _fiscalRes ? _fiscalRes.transaction_id : undefined,
+          fiscal_at:             _fiscalSign ? new Date().toISOString() : undefined,
+        };
+        // To'liq chek (fiskal belgi bilan) jurnalga / oflayn yozuvga saqlanadi
+        if (_serverId != null) await Journal.recordSale(_serverId, mockReceipt);
+        else if (_localId != null) Sync.updateLocalMeta(_localId, mockReceipt);
+        // Fiskal ma'lumotni serverdagi sotuvga yozish (oflayn sotuv bo'lsa — yuborilgach avtomatik)
+        if (_serverId != null && _fiscalSign) {
+          await Journal.setFiscalPending(_serverId, Journal.fiscalPayload(mockReceipt));
+          Sync.pushFiscal();
+        }
+
+        // Hippo PDF si chiqarilgan bo'lsa qayta chop etmaymiz; aks holda oddiy chek (fiskal belgi bilan)
+        if (!_pdfPrinted) {
+          if (printEnabled) {
+            try { printReceipt(mockReceipt); } catch {}
+          } else {
+            Modal.show('🧾 Chek', `
+              <p style="margin-bottom:10px">Sotuv muvaffaqiyatli yakunlandi</p>
+              <p style="color:var(--text2)">Jami: <strong>${fmtNum(mockReceipt.total)} so'm</strong></p>
+              <p style="margin-top:6px;font-size:12px;color:var(--text2)">Chekni chop etasizmi?</p>`,
+              [
+                { label: '🖨️ Chop etish', cls: 'btn-teal',    fn: () => { printReceipt(mockReceipt); Modal.close(); } },
+                { label: 'Yopish',         cls: 'btn-outline', fn: Modal.close },
+              ]
+            );
+          }
+        }
+
+        // Sotuvlar sahifasi ochiq bo'lsa — yangilash
+        const ap = document.querySelector('.page.active')?.id;
+        if (ap === 'page-sales' && typeof Sales !== 'undefined') setTimeout(() => Sales.load(), 300);
+      } catch (postErr) {
+        // Sotuv allaqachon saqlangan, savat tozalangan — qayta sotish xavfi yo'q
+        console.error('[SELL post-save]', postErr);
+        Toast.warn('Sotuv saqlandi, lekin chek/fiskal bosqichida xato: ' + (postErr.message || postErr));
+      } finally {
+        _selling = false;
+      }
+    }
+  }
+
+  async function showReceiptModal(saleId) {
+    try {
+      const receipt = await API.sales.receipt(saleId);
+      Modal.show('🧾 Chek', `
+        <p style="margin-bottom:10px">Sotuv: <strong>${receipt.receipt_number}</strong></p>
+        <p style="color:var(--text2)">Jami: <strong>${fmtNum(receipt.total)} so'm</strong></p>
+        <p style="margin-top:6px;font-size:12px;color:var(--text2)">Chekni chop etasizmi?</p>`,
+        [
+          { label: '🖨️ Chop etish', cls: 'btn-teal',    fn: () => { printReceipt(receipt); Modal.close(); } },
+          { label: 'Yopish',         cls: 'btn-outline', fn: Modal.close },
+        ]
+      );
+    } catch {}
+  }
+
+  // ── PRINT ─────────────────────────────────────────────────────────────────
+  function printReceipt(receipt) {
+    const tmpl        = DB.get('receiptTemplate', {});
+    const width       = DB.get('printerWidth', '76mm');
+    const printerName = DB.get('printerName', '') || undefined;
+    const html        = buildReceiptHtml(receipt, tmpl, width);
+    if (window.electron) {
+      window.electron.print.receipt(html, width, printerName).then(res => {
+        if (res && !res.success) {
+          Toast.error('Chek chiqarilmadi: ' + (res.failureReason || res.error || 'Printer xatosi'));
+        }
+      }).catch(() => {});
+    } else {
+      // Brauzer printida chek hech qachon kesmaydi —
+      // oyna balandligini juda katta qilamiz (auto scroll yo'q, sahifaga bo'linmaydi)
+      const px = width === '58mm' ? 250 : width === '80mm' ? 360 : 330;
+      const w = window.open('', '_blank', `width=${px},height=9999,menubar=no,toolbar=no,scrollbars=no`);
+      if (!w) { Toast.error('Pop-up bloklangan. Brauzer sozlamalarini tekshiring.'); return; }
+      w.document.open();
+      w.document.write(html);
+      w.document.close();
+      w.onload = () => { w.focus(); w.print(); };
+    }
+  }
+
+  function buildReceiptHtml(r, tmpl, width, isReturn) {
+    const is58 = width === '58mm';
+    const is80 = width === '80mm';
+    const mmW  = is58 ? '58mm' : is80 ? '80mm' : '76mm';
+    const fs   = is58 ? '11px' : '13px';
+    const fsLg = is58 ? '13px' : '15px';
+    const fsSm = is58 ? '10px' : '11px';
+
+    const rNum = (() => {
+      const n = r.receipt_number || r.number || r.sale_number || '';
+      if (!n || n.toLowerCase().includes('sinxron') || n.toLowerCase().includes('offline'))
+        return r.number || (r.id ? `#${r.id}` : '—');
+      return n;
+    })();
+
+    const shortDate = d => {
+      if (!d) return '—';
+      try {
+        const dt = new Date(d);
+        if (isNaN(dt.getTime())) return String(d).slice(0, 16) || '—';
+        const p = n => String(n).padStart(2, '0');
+        return `${p(dt.getDate())}.${p(dt.getMonth()+1)}.${dt.getFullYear()} ${p(dt.getHours())}:${p(dt.getMinutes())}`;
+      } catch { return String(d).slice(0, 16); }
+    };
+
+    // Chek logotipi (Sozlamalar -> Chek shabloni): faqat rasm data URL, o'lchami chek kengligiga nisbatan
+    const logoSrc = String(DB.get('receiptLogo', '') || '');
+    const logoPct = { s: 40, m: 60, l: 85 }[DB.get('receiptLogoSize', 'm')] || 60;
+    const logoHtml = /^data:image\/(png|jpeg);base64,/.test(logoSrc)
+      ? `<div class="logo"><img src="${logoSrc}" alt="" style="width:${logoPct}%"/></div>` : '';
+
+    const row    = (lbl, val) => `<div class="row"><span class="lbl">${lbl}</span><span class="val">${val}</span></div>`;
+    const rowBig = (lbl, val) => `<div class="row row-big"><span class="lbl">${lbl}</span><span class="val">${val}</span></div>`;
+    const rowRed = (lbl, val) => `<div class="row" style="font-weight:900"><span class="lbl">${lbl}</span><span class="val">${val}</span></div>`;
+    const dsep = `<div class="dsep"></div>`;
+    const ssep = `<div class="ssep"></div>`;
+
+    // Items — har biriga tartib raqami
+    const items = r.items || [];
+    const itemsHtml = items.map((i, idx) => {
+      const qtyRaw = i.quantity ?? i.qty ?? 0;
+      const qtyNum = parseFloat(qtyRaw) || 0;
+      // Remove trailing zeros: "24.000" → 24, "1.500" → 1.5
+      const qty    = qtyNum % 1 === 0 ? Math.floor(qtyNum) : parseFloat(qtyNum.toFixed(3));
+      const price  = i.unit_price ?? i.price ?? 0;
+      const tot    = i.total ?? i.subtotal ?? (qtyNum * price);
+      const unit   = i.unit ? ' ' + i.unit : '';
+      return `<div class="iname">${idx + 1}. ${esc(i.name || '')}</div>
+<div class="row"><span class="lbl">${qty}${unit} × ${fmtNum(price)}</span><span class="val">${fmtNum(tot)}</span></div>
+<div class="dsep"></div>`;
+    }).join('');
+
+    // Dorixona: retsept bilan sotilgan bo'lsa — raqami va sanasi
+    const rxList = Array.isArray(r.prescriptions) ? r.prescriptions.filter(x => x && x.number) : [];
+    const rxSection = rxList.length
+      ? rxList.map(x => row('Retsept:', `${esc(x.number)} (${esc(_fmtExpiry(x.issued_at) || x.issued_at || '')})`)).join('') + dsep
+      : '';
+
+    // Payment rows
+    const pt = r.payment_type || '';
+    let paymentRows = '';
+    if (r.payments && Array.isArray(r.payments) && r.payments.length > 0) {
+      paymentRows = r.payments
+        .filter(p => (p.amount || 0) > 0)
+        .map(p => row(`${payLabel(p.type || p.payment_type)}:`, `${fmtNum(p.amount)} so'm`))
+        .join(dsep);
+    } else if (pt === 'mixed') {
+      const parts = [];
+      const cv = (a, b) => (a ?? b ?? 0);
+      const pCash   = cv(r.paid_cash,    r.cash_amount);
+      const pCard   = cv(r.paid_card,    r.card_amount);
+      const pUzcard = cv(r.paid_uzcard,  r.uzcard_amount);
+      const pHumo   = cv(r.paid_humo,    r.humo_amount);
+      const pClick  = cv(r.paid_click,   r.click_amount);
+      const pPayme  = cv(r.paid_payme,   r.payme_amount);
+      const pUzum   = cv(r.paid_uzum,    r.uzum_amount);
+      const pCback  = cv(r.paid_cashback, r.cashback_amount);
+      if (pCash   > 0) parts.push(row('Naqd:',     `${fmtNum(pCash)} so'm`));
+      if (pCard   > 0) parts.push(row('Karta:',    `${fmtNum(pCard)} so'm`));
+      if (pUzcard > 0) parts.push(row('UzCard:',   `${fmtNum(pUzcard)} so'm`));
+      if (pHumo   > 0) parts.push(row('Humo:',     `${fmtNum(pHumo)} so'm`));
+      if (pClick  > 0) parts.push(row('Click:',    `${fmtNum(pClick)} so'm`));
+      if (pPayme  > 0) parts.push(row('Payme:',    `${fmtNum(pPayme)} so'm`));
+      if (pUzum   > 0) parts.push(row('Uzum:',     `${fmtNum(pUzum)} so'm`));
+      if (pCback  > 0) parts.push(row('Cashback:', `${fmtNum(pCback)} so'm`));
+      if (!parts.length && (r.paid || 0) > 0) parts.push(row('To\'lov:', `${fmtNum(r.paid)} so'm`));
+      paymentRows = parts.join(dsep);
+    } else {
+      const paid = r.paid ?? r.paid_amount ?? 0;
+      if (paid > 0) paymentRows = row(`${payLabel(pt)}:`, `${fmtNum(paid)} so'm`);
+    }
+
+    // Qarz bo'limlari — oldingi qarz HAMISHA, yangi qarz va jami faqat > 0 da
+    const prevDebt  = r.customer_prev_debt ?? r.prev_debt ?? r.previous_debt ?? r.customer_balance ?? r.customer?.debt_balance ?? r.customer?.balance ?? 0;
+    const newDebt   = r.debt ?? r.debt_amount ?? 0;
+    const totalDebt = prevDebt + newDebt;
+    const change    = r.change ?? r.change_amount ?? 0;
+    const custName  = r.customer_name || r.client_name || r.buyer || '';
+
+    // Yangi qarz va jami qarz (faqat > 0 da)
+    const debtSection = custName
+      ? `${dsep}
+${row('Oldingi qarz:', fmtNum(prevDebt) + " so'm")}
+${row('Qarzga:', fmtNum(newDebt) + " so'm")}
+${ssep}
+${rowRed('Jami qarz:', fmtNum(totalDebt) + " so'm")}`
+      : '';
+
+    const printWidth = is80 ? '72mm' : is58 ? '44mm' : '72mm';
+    const _jobId = `${rNum}-${Date.now()}`;
+
+    // Fiskal qism
+    let fiscalSection = '';
+    if (r.fiscal_sign || r.qr_code_url) {
+      fiscalSection += ssep;
+      fiscalSection += `<div style="text-align:center; font-size:${fsSm}; font-weight:900; margin-bottom:4px; margin-top:4px;">FISKAL CHEK</div>`;
+      if (r.fiscal_sign) {
+        fiscalSection += row('Fiskal belgi (FM):', esc(r.fiscal_sign));
+      }
+      if (r.qr_code_url) {
+        // Agar matn bo'lsa, qulaylik uchun QR rasm yaratamiz
+        const qrSrc = r.qr_code_url.startsWith('http') 
+            ? `https://api.qrserver.com/v1/create-qr-code/?size=120x120&margin=0&data=${encodeURIComponent(r.qr_code_url)}`
+            : r.qr_code_url; // agar rasm linki kelsa o'zini ishlatamiz
+        fiscalSection += `<div style="text-align:center; margin-top:6px; margin-bottom:6px;"><img src="${esc(qrSrc)}" alt="QR" onerror="this.style.display='none'" style="width:110px;height:110px;"/></div>`;
+      }
+    }
+
+    return `<!DOCTYPE html>
+<html><head><meta charset="UTF-8"><title>ECodePOS-${_jobId}</title>
+<style>
+  @media print {
+    @page { margin: 0; }
+    html, body { width: 100% !important; margin: 0 !important; padding: 0 !important; }
+    * { page-break-inside: avoid !important; }
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100%; background: #fff; color: #000; }
+  .receipt-wrap {
+    width: ${printWidth};
+    margin: 0; 
+    padding: 0 4mm 4mm 0;
+    line-height: 1.3;
+    font-family: 'Courier New', Courier, monospace;
+    font-size: ${fs};
+    font-weight: 700;
+  }
+  .header { text-align:center; margin-bottom:3px; }
+  .hname  { font-size:${fsLg}; font-weight:900; display:block; }
+  .hsub   { font-size:${fsSm}; display:block; }
+  .ssep   { border-bottom:2px solid #000; margin:3px 0; }
+  .dsep   { border-bottom:1px dashed #000; margin:2px 0; }
+  .row    { display:flex; justify-content:space-between; align-items:flex-start; padding:1px 0; gap:4px; }
+  .lbl    { font-weight:700; white-space:normal; overflow-wrap:break-word; word-break:break-word; flex-shrink:0; max-width:55%; }
+  .val    { font-weight:700; text-align:right; white-space:nowrap; flex:1; min-width:0; padding-left:2px; }
+  .row-big .lbl, .row-big .val { font-size:${fsLg}; font-weight:900; }
+  .row-red .lbl, .row-red .val { font-weight:900; }
+  .iname  { font-weight:700; padding:2px 0 0; overflow-wrap:break-word; word-break:break-word; white-space:normal; }
+  .footer { text-align:center; font-size:${fsSm}; font-weight:900; margin-top:6px; overflow-wrap:break-word; word-break:break-word; }
+  .return-hdr { text-align:center; font-size:${fsLg}; font-weight:900; margin-bottom:3px; border:2px solid #000; padding:2px; }
+  .logo { text-align:center; margin:0 0 4px; }
+  .logo img { height:auto; max-height:40mm; object-fit:contain; }
+</style>
+</head><body>
+<div class="receipt-wrap">
+${logoHtml}
+${isReturn ? `<div class="return-hdr">*** QAYTARISH ***</div>` : ''}
+${tmpl.header ? `<div class="header">
+  <span class="hname">${esc(tmpl.header)}</span>
+  ${tmpl.address ? `<span class="hsub">${esc(tmpl.address)}</span>` : ''}
+  ${tmpl.phone   ? `<span class="hsub">${esc(tmpl.phone)}</span>`   : ''}
+</div><div class="ssep"></div>` : ''}
+${row('Chek:', esc(rNum))}
+${row('Kassir:', esc(r.cashier || r.cashier_name || '—'))}
+${row('Sana:', shortDate(r.date || r.created_at))}
+${custName ? dsep + row('Mijoz:', esc(custName)) : ''}
+${dsep}
+${itemsHtml}
+${rxSection}
+${r.note ?`<div style="text-align:center;margin-top:4px;margin-bottom:4px;font-size:${fs};font-weight:bold;">Izoh: ${esc(r.note)}</div>` + dsep : ''}
+${row('Jami:', `${items.length} xil mahsulot`)}
+${ssep}
+${r.discount > 0 ? row('Chegirma:', '-' + fmtNum(r.discount) + " so'm") + dsep : ''}
+${rowBig('JAMI:', fmtNum(r.total) + " so'm")}
+${dsep}
+${paymentRows}
+${debtSection}
+${change > 0 ? dsep + row('Qaytim:', fmtNum(change) + " so'm") : ''}
+${fiscalSection}
+<div class="footer">${esc(tmpl.footer || 'Xaridingiz uchun raxmat!')}</div>
+</div>
+</body></html>`;
+  }
+
+  // ── BARCODE / LOYALTY CARD SCANNER ─────────────────────────────────────────
+  // Oddiy barkod uchun (og'irliksiz) — sonini 1 ta qilib savatga qo'shadi
+  function scanAddProduct(p) {
+    if (!selectedCustomer) _tryAutoSelectCustomer();
+    if (!selectedCustomer && _custRequired()) { Toast.error('Avval mijozni tanlang!'); return; }
+    // Dorixona: skanerda eng katta mavjud birlik o'zi tanlanadi — quti, bo'lmasa blister, bo'lmasa dona
+    // (tanlash oynasi faqat qo'lda tanlaganda: F3 qidiruv, sevimlilar)
+    const su = _scanUnit(p);
+    if (su) { _addUnitToCart(p, su, 1); return; }
+    const activeWid    = DB.get('warehouseId') || null;
+    const warehouses   = DB.get('warehouses', []);
+    const activeWhName = warehouses.find(w => String(w.id) === String(activeWid))?.name || '';
+    {
+      const _inCart = cart.filter(i => String(i.product_id) === String(p.id)).reduce((s, i) => s + i.quantity * (i._ratio || 1), 0);
+      if (_stockBlocked(p, _inCart + 1)) { Toast.error(`${p.name}: omborda yetarli emas (qoldiq ${p.stock})`); _autoAnalogs(p); return; }
+    }
+    _autoAnalogs(p);   // dorixona: qoldiq yo'q bo'lsa analoglar taklif qilinadi
+    const norm = {
+      product_id:     p.id,
+      name:           p.name           || '—',
+      unit_price:     _getPrice(p),
+      quantity:       1,
+      unit:           p.unit           || 'dona',
+      sku:            p.sku            || '',
+      warehouse_id:   activeWid,
+      warehouse_name: activeWhName,
+      // ── Fiskal maydonlar ──
+      barcode:        p.barcode        || '',
+      spic:           p.mxik_code      || p.spic        || '',
+      package_code:   String(p.unit_id || p.package_code || ''),
+      vat_percent:    p.vat_percent    ?? null,
+      labels:         p.labels         || [],
+    };
+    const existingIdx = cart.findIndex(i =>
+      String(i.product_id) === String(norm.product_id) &&
+      String(i.warehouse_id) === String(activeWid) &&
+      !i.pack_unit_id
+    );
+    if (existingIdx !== -1) {
+      const existing = cart.splice(existingIdx, 1)[0];
+      existing.quantity += 1;
+      cart.unshift(existing);
+    } else {
+      cart.unshift(norm);
+    }
+    renderCart();
+    calcTotals();
+    Toast.success(`✅ ${norm.name} savatga qo'shildi`);
+    setTimeout(() => focusScan(), 50);
+  }
+
+  // ── TAROZI (VAZN) BARKODNI TAHLIL QILISH ─────────────────────────────────
+
+  // Formatlar:
+  // 1) Rongta (Yangi): PP CCCCC WWWWW X (jami 13 raqam)
+  //    PP = 20, 21, 22
+  //    CCCCC = 5 xonali SKU
+  //    WWWWW = 5 xonali vazn
+  // 2) Shtrix-M (Eski): 2 PPPPPP WWWWW X
+  //    2 = prefiks
+  //    PPPPPP = 6 xonali SKU
+  //    WWWWW = 5 xonali vazn
+  function parseWeightBarcode(code) {
+    if (!/^2\d{12}$/.test(code)) return null; // 13 raqam, '2' dan boshlanadi
+    
+    const prefix2 = code.substring(0, 2);
+    // 5 xonali mahsulot kodi (Rongta: PP CCCCC ...)
+    const productCode5 = code.substring(2, 7);
+    // 6 xonali mahsulot kodi (Shtrix-M: 2 PPPPPP ...)
+    const productCode6 = code.substring(1, 7);
+    
+    // Odatda 20,21,22 prefiks kelsa 5 xonali (Rongta) deb faraz qilamiz
+    const isRongta = ['20', '21', '22'].includes(prefix2);
+    const primaryCode = isRongta ? productCode5 : productCode6;
+    
+    const weightRaw   = code.substring(7, 12);  // 5 ta raqam
+    const weightKg    = parseInt(weightRaw, 10) / 1000;
+    if (isNaN(weightKg) || weightKg <= 0) return null;
+    
+    return { 
+      productCode: primaryCode, 
+      possibleCodes: [productCode5, productCode6],
+      weightKg 
+    };
+  }
+
+  // Tarozi og'irligini bevosita quantity sifatida savatga qo'shish
+  function scanAddWeightProduct(p, weightKg) {
+    if (!selectedCustomer) _tryAutoSelectCustomer();
+    if (!selectedCustomer && _custRequired()) { Toast.error('Avval mijozni tanlang!'); return; }
+
+    const activeWid   = DB.get('warehouseId') || null;
+    const warehouses  = DB.get('warehouses', []);
+    const activeWhName = warehouses.find(w => String(w.id) === String(activeWid))?.name || '';
+
+    // Savatda oldin qo'shilgan xuddi shu tarozi mahsuloti bormi tekshiramiz
+    let existing = cart.find(item => item.product_id === p.id && item._fromScale);
+    if (existing) {
+      existing.quantity += weightKg;
+    } else {
+      cart.unshift({
+        product_id:     p.id,
+        name:           p.name           || '—',
+        sku:            p.sku            || '',
+        unit_price:     _getPrice(p),
+        quantity:       weightKg,
+        unit:           p.unit           || 'kg',
+        warehouse_id:   activeWid,
+        warehouse_name: activeWhName,
+        _fromScale:     true,
+        // ── Fiskal maydonlar ──
+        barcode:        p.barcode        || '',
+        spic:           p.mxik_code      || p.spic        || '',
+        package_code:   String(p.unit_id || p.package_code || ''),
+        vat_percent:    p.vat_percent    ?? null,
+        labels:         p.labels         || [],
+      });
+    }
+
+    renderCart();
+    calcTotals();
+    const weightFmt = weightKg < 1
+      ? `${Math.round(weightKg * 1000)} gr`
+      : `${weightKg.toFixed(3)} kg`;
+    Toast.success(`⚖️ ${p.name}: ${weightFmt} savatga qo'shildi`);
+    setTimeout(() => focusScan(), 50);
+  }
+
+  // ── MARKIROVKA (Asl Belgisi, GS1 DataMatrix) ──────────────────────────────
+  // Kod tuzilishi: 01 + GTIN(14) + 21 + seriya + [GS] + 93 + kripto(4). Blok upakovkada bir necha kod ketma-ket kelishi mumkin.
+  const GS = '\x1d';
+  const MARK_RE = /01(\d{14})21([\x21-\x7e]{1,24}?)[\x1d ]?93([\x21-\x7e]{4})(?=[\x1d ]?01\d{14}21|[\x1d ]*$)/y;
+  const QR_SVG = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14v3M14 20h3M20 20h1"/></svg>';
+
+  // Skanerdan kelgan matn markirovka(lar) bo'lsa [{gtin, serial, crypto, code}], aks holda null
+  function parseMarkings(raw) {
+    const block = _parseMarkBlock(raw);
+    if (block) return block;
+    // Boshqa GS1 formatlari: dori (91/92), Yevropa (17/10/21), qavsli, kirill klaviaturada yozilgan kod
+    const g = GS1.parse(raw);
+    return g && g.serial ? [{ gtin: g.gtin, serial: g.serial, crypto: null, code: g.code }] : null;
+  }
+  // 01 GTIN 21 seriya 93 kripto: bitta kod yoki blok upakovkadagi ketma-ket kodlar
+  function _parseMarkBlock(raw) {
+    let s = String(raw || '').replace(/^\]d2/, '');
+    if (/%[0-9A-Fa-f]{2}/.test(s)) { try { s = decodeURIComponent(s); } catch {} }
+    s = s.replace(/[\r\n\t]+/g, GS).replace(/^[\x1d ]+|[\x1d ]+$/g, '');
+    if (!/^01\d{14}21/.test(s)) return null;
+    const out = [];
+    let pos = 0;
+    while (pos < s.length) {
+      MARK_RE.lastIndex = pos;
+      const m = MARK_RE.exec(s);
+      if (!m) return null;
+      out.push({ gtin: m[1], serial: m[2], crypto: m[3], code: '01' + m[1] + '21' + m[2] + GS + '93' + m[3] });
+      pos = MARK_RE.lastIndex;
+      while (s[pos] === GS || s[pos] === ' ') pos++;
+    }
+    return out.length ? out : null;
+  }
+
+  const _z = (v) => String(v || '').replace(/^0+/, '');
+  function _productByGtin(gtin) {
+    const g = _z(gtin);
+    return allProducts.find(p => p.barcode && _z(p.barcode) === g)
+        || allProducts.find(p => Array.isArray(p.extra_barcodes) && p.extra_barcodes.some(b => _z(b && (b.barcode ?? b)) === g))
+        // Dorixona: quti/blister birligining shtrix-kodi
+        || (_pharmacy() && allProducts.find(p => Array.isArray(p.units) && p.units.some(u => u.barcode && _z(u.barcode) === g)))
+        || null;
+  }
+  async function _fetchByGtin(gtin) {
+    const wid = DB.get('warehouseId') || null;
+    for (const c of [_z(gtin), gtin]) {
+      try {
+        const p = await API.products.barcode(c, wid);
+        if (p && p.id != null) {
+          _srvProduct(p);
+          if (!_prodById(p.id)) allProducts.push(p);
+          return p;
+        }
+      } catch {}
+    }
+    return null;
+  }
+
+  function _markInCart(code) { return cart.some(i => (i.labels || []).includes(code)); }
+
+  // Bitta markirovkali donani savatga qo'shish (shu tovar qatoriga labels ga qo'shiladi)
+  function _addMarked(p, code) {
+    const activeWid    = DB.get('warehouseId') || null;
+    const activeWhName = DB.get('warehouses', []).find(w => String(w.id) === String(activeWid))?.name || '';
+    // Dorixona: markirovka (DataMatrix) qutida — bitta kod = bitta quti (quti birligi bo'lsa)
+    const box = _packUnits(p)[0] || null;
+    const step = box ? (Number(box.ratio) || 1) : 1;
+    const idx = cart.findIndex(i => String(i.product_id) === String(p.id) && String(i.warehouse_id) === String(activeWid)
+      && String(i.pack_unit_id || '') === String(box ? box.id : ''));
+    const grows = idx === -1 || (cart[idx].labels || []).length >= cart[idx].quantity;
+    if (grows && _stockBlocked(p, _cartBase(p.id) + step)) { Toast.error(`${p.name}: omborda yetarli emas (qoldiq ${p.stock})`); return false; }
+    let item;
+    if (idx !== -1) {
+      item = cart.splice(idx, 1)[0];
+      // Qatorda kodi hali skanerlanmagan quti/dona bo'lsa — kod shunga yoziladi, miqdor oshmaydi
+      if ((item.labels || []).length >= item.quantity) item.quantity += 1;
+    }
+    else if (box) item = _cartUnitLine(p, box, 1, []);
+    else {
+      item = {
+        product_id: p.id, name: p.name || '—', sku: p.sku || '', unit_price: _getPrice(p), quantity: 1,
+        unit: p.unit || 'dona', warehouse_id: activeWid, warehouse_name: activeWhName,
+        barcode: p.barcode || '', spic: p.mxik_code || p.spic || '',
+        package_code: String(p.parent_code || p.unit_id || p.package_code || ''),
+        vat_percent: p.vat_percent ?? null, labels: [],
+      };
+    }
+    item.labels = [...(item.labels || []), code];
+    cart.unshift(item);
+    return true;
+  }
+
+  async function handleMarking(marks) {
+    if (!selectedCustomer) _tryAutoSelectCustomer();
+    if (!selectedCustomer && _custRequired()) { Toast.error('Avval mijozni tanlang!'); return; }
+    let added = 0, dup = 0, miss = 0, lastName = '', missG = '';
+    for (const m of marks) {
+      if (_markInCart(m.code)) { dup++; continue; }
+      const p = _productByGtin(m.gtin) || await _fetchByGtin(m.gtin);
+      if (!p) { miss++; missG = m.gtin; continue; }
+      if (_addMarked(p, m.code)) { added++; lastName = p.name; }
+    }
+    renderCart(); calcTotals();
+    if (added) Toast.success(marks.length > 1 ? `Blok: ${added} ta markirovkali dona qo'shildi` : `${lastName}: markirovka qabul qilindi`);
+    if (dup) Toast.error(dup === 1 && marks.length === 1 ? 'Bu markirovka allaqachon savatda' : `${dup} ta markirovka allaqachon savatda`);
+    if (miss) {
+      if (marks.length === 1 && !added && !dup) openAddProductModal(_z(missG));
+      else Toast.error(`${miss} ta markirovka bo'yicha tovar topilmadi (GTIN ${_z(missG)})`);
+    }
+    setTimeout(() => focusScan(), 50);
+  }
+
+  function _markHtml(code) {
+    const parts = String(code).split(GS);
+    const [a, b = ''] = parts;
+    const g = GS1.parse(code);
+    const gtin = g ? g.gtin : a.slice(2, 16), serial = g ? (g.serial || '') : a.slice(18);
+    const crypto = parts.slice(1).map(x => x.slice(2)).join(' ') || b.slice(2);
+    return `<div class="mk-line"><span>GTIN</span><b>${esc(gtin)}</b></div>
+      <div class="mk-line"><span>Seriya</span><b>${esc(serial)}</b></div>
+      <div class="mk-line"><span>Kripto</span><b>${esc(crypto)}</b></div>
+      <div class="mk-raw">${parts.map(esc).join('<i class="mk-gs">GS</i>')}</div>`;
+  }
+
+  // Savatdagi qatorning markirovkalarini bitta oynada ko'rsatish
+  function showMarks(idx) {
+    const item = cart[idx];
+    const list = (item && item.labels) || [];
+    if (!list.length) { Modal.close(); return; }
+    const rows = list.map((c, k) => `
+      <div class="mk-row">
+        <div class="mk-n">${k + 1}</div>
+        <div class="mk-body">${_markHtml(c)}</div>
+        <button class="mk-del" onclick="POS.removeMark(${idx},${k})" title="Olib tashlash" tabindex="-1">\u2715</button>
+      </div>`).join('');
+    Modal.show(`Markirovka: ${esc(item.name)}`,
+      `<div class="mk-head">${QR_SVG}<span>${list.length} ta dona markirovkalangan${list.length < item.quantity ? ` · <b class="mk-warn">${item.quantity - list.length} ta markirovkasiz</b>` : ''}</span></div><div class="mk-list">${rows}</div>`,
+      [{ label: 'Yopish', cls: 'btn-secondary', fn: () => { Modal.close(); focusScan(); } }]);
+  }
+
+  // Bitta markirovkani (va unga tegishli donani) savatdan olib tashlash
+  function removeMark(idx, k) {
+    const item = cart[idx];
+    if (!item || !item.labels || !item.labels[k]) return;
+    item.labels.splice(k, 1);
+    item.quantity = Math.max(0, item.quantity - 1);
+    if (item.quantity <= 0) cart.splice(idx, 1);
+    renderCart(); calcTotals();
+    showMarks(idx);
+  }
+
+  // Miqdor kamaysa ortiqcha markirovkalarni kesib tashlaymiz; to'liq markirovkali qatorda miqdorni qo'lda oshirib bo'lmaydi.
+  // Dorixonada mumkin: markirovka majburiy emas (server kodlar kam bo'lsa ham sotadi), qatorda "1/3" ogohlantirishi chiqadi
+  function _trimMarks(item) {
+    if (item.labels && item.labels.length > item.quantity) item.labels = item.labels.slice(0, Math.max(0, Math.floor(item.quantity)));
+  }
+  function _markLocked(item, newQty) {
+    if (_pharmacy()) return false;
+    return !!(item && item.labels && item.labels.length && item.labels.length >= item.quantity && newQty > item.quantity);
+  }
+
+  async function handleScan(code) {
+    // 0. Markirovka (DataMatrix) — tovar GTIN bo'yicha topiladi, kod savatdagi qatorga yoziladi
+    const _marks = parseMarkings(code);
+    if (_marks) return handleMarking(_marks);
+
+    // 1. Loyalty card — customer search
+    const cust = customers.find(c =>
+      c.loyalty_card === code || c.card_number === code ||
+      c.barcode === code || c.card === code
+    );
+    if (cust) {
+      custSelect(cust.id);
+      Toast.info(`👤 ${cust.name} tanlandi`);
+      return;
+    }
+
+    // 2. Local product cache by barcode (Avval to'liq moslikni tekshiramiz)
+    const prod = allProducts.find(p => p.barcode === code || p.sku === code);
+    if (prod) { scanAddProduct(prod); return; }
+
+    // 2a. Dorixona: quti/blister shtrix-kodi — tovar ham, birlik ham o'zi tanlanadi (oyna chiqmaydi)
+    if (_pharmacy()) {
+      const up = allProducts.find(p => Array.isArray(p.units) && p.units.some(u => u.barcode && u.barcode === code));
+      if (up) {
+        if (!selectedCustomer) _tryAutoSelectCustomer();
+        if (!selectedCustomer && _custRequired()) { Toast.error('Avval mijozni tanlang!'); return; }
+        addToCart(up.id, up.units.find(u => u.barcode === code), 1);
+        return;
+      }
+      // 2c. Shtrix-kod boshidagi 0 lar farqi: skaner UPC-A (12 xona) ga "0" qo'shadi, Excel importi 0 ni o'chiradi.
+      // 8-14 xonali raqamli kod nollarsiz solishtiriladi (qisqa ichki kodlar tegilmaydi)
+      if (/^\d{8,14}$/.test(code) && _z(code).length >= 7) {
+        const zp = _productByGtin(code);
+        if (zp) {
+          const zu = (zp.units || []).find(u => u.barcode && _z(u.barcode) === _z(code) && (Number(u.ratio) || 1) > 1);
+          if (!zu) { scanAddProduct(zp); return; }
+          if (!selectedCustomer) _tryAutoSelectCustomer();
+          if (!selectedCustomer && _custRequired()) { Toast.error('Avval mijozni tanlang!'); return; }
+          addToCart(zp.id, zu, 1);
+          return;
+        }
+      }
+    }
+
+    // 2b. GS1 kodi seriyasiz (faqat GTIN, masalan 01+GTIN+17+10): tovar GTIN bo'yicha topiladi
+    const _g = GS1.parse(code);
+    if (_g) {
+      const gp = _productByGtin(_g.gtin) || await _fetchByGtin(_g.gtin);
+      if (gp) { scanAddProduct(gp); return; }
+    }
+
+    // 3. TAROZI BARKODI — faqat to'liq moslik topilmagandagina ishlaydi
+    const weightData = parseWeightBarcode(code);
+    if (weightData) {
+      const { productCode, possibleCodes, weightKg } = weightData;
+      const prodNum = parseInt(productCode, 10);
+
+      if (prodNum === 0) {
+        Toast.error(`⚖️ Tarozi mahsulot kodi noto'g'ri (${productCode}). Tarozida mahsulotni qayta sozlang`);
+        return;
+      }
+
+      // Mahsulotni LOCAL keshdan qidiramiz
+      const scaleProd = allProducts.find(p => {
+        if (!p.barcode && !p.sku) return false;
+        
+        // Matn ko'rinishida aniq moslik (5 va 6 xonali)
+        if (possibleCodes.includes(p.sku) || possibleCodes.includes(p.barcode)) return true;
+        
+        // Raqamli moslik (00002 -> 2)
+        const bc  = p.barcode ? parseInt(p.barcode, 10) : null;
+        const sku = p.sku     ? parseInt(p.sku,     10) : null;
+        return (bc  !== null && !isNaN(bc)  && bc  === prodNum) ||
+               (sku !== null && !isNaN(sku) && sku === prodNum);
+      });
+
+      if (scaleProd) {
+        scanAddWeightProduct(scaleProd, weightKg);
+      } else {
+        // APIdan qidiramiz - asosan primary productCode (Rongta uchun 5 xonali) yuboramiz
+        try {
+          let resp = await API.products.list({ search: productCode, limit: 20 });
+          if (resp && resp.items)   resp = resp.items;
+          else if (resp && resp.results) resp = resp.results;
+          else if (!Array.isArray(resp)) resp = [];
+          
+          let arr = Array.isArray(resp) ? resp : [];
+          
+          // Agar 5 xonalisida topa olmasa va bizda 6 xonalisi ham bo'lsa, uni ham izlab ko'ramiz
+          if (arr.length === 0 && possibleCodes[1] !== productCode) {
+              let resp2 = await API.products.list({ search: possibleCodes[1], limit: 20 });
+              if (resp2 && resp2.items)   arr = resp2.items;
+              else if (resp2 && resp2.results) arr = resp2.results;
+              else if (Array.isArray(resp2)) arr = resp2;
+          }
+
+          const found = arr.find(p => {
+            if (!p.barcode && !p.sku) return false;
+            if (possibleCodes.includes(p.sku) || possibleCodes.includes(p.barcode)) return true;
+            const bc  = p.barcode ? parseInt(p.barcode, 10) : null;
+            const sku = p.sku     ? parseInt(p.sku,     10) : null;
+            return (bc  !== null && !isNaN(bc)  && bc  === prodNum) ||
+                   (sku !== null && !isNaN(sku) && sku === prodNum);
+          });
+
+          if (found) {
+            _srvProduct(found);
+            if (!_prodById(found.id)) allProducts.push(found);
+            scanAddWeightProduct(found, weightKg);
+          } else {
+            Toast.error(`⚖️ Tarozi kodi ${productCode}: mahsulot topilmadi (SKU/Barcode ${prodNum} mavjud emas)`);
+          }
+        } catch {
+          Toast.error(`⚖️ Tarozi kodi ${productCode}: mahsulot topilmadi (oflayn)`);
+        }
+      }
+      return; // tarozi logikasi tugadi
+    }
+
+    // 4. API fallback
+    try {
+      let resp = await API.products.list({ search: code, limit: 5 });
+      if (resp && resp.items) resp = resp.items;
+      else if (resp && resp.results) resp = resp.results;
+      else if (!Array.isArray(resp)) resp = [];
+      const arr = Array.isArray(resp) ? resp : [];
+      // Faqat barkod/SKU aniq mos kelsa savatga qo'shamiz (qidiruv natijasi tasodifiy tovar bo'lmasin)
+      const exact = arr.find(x => x.barcode === code || x.sku === code);
+      if (exact) {
+        const p = _srvProduct(exact);
+        allProducts.push(p);
+        scanAddProduct(p);
+      } else if (arr.length > 0) {
+        openSearchModal();
+        const inp = document.getElementById('qa-search-input');
+        if (inp) { inp.value = code; qaOnInput(code); }
+      } else {
+        // Topilmadi — yangi mahsulot qo'shish oynasini ochamiz
+        openAddProductModal(code);
+      }
+    } catch {
+      // Offline yoki server xatosi — yangi mahsulot qo'shish oynasini ochamiz
+      openAddProductModal(code);
+    }
+  }
+
+
+  // ── YANGI MAHSULOT QO'SHISH MODALI ─────────────────────────────────────
+  let _addProdCategories = [];
+
+  // EAN-13 avtomatik generatsiya (200 prefiks — mahalliy tovarlar uchun)
+  function _genEAN13() {
+    const digits = '200' + String(Date.now()).slice(-6) + String(Math.floor(Math.random() * 1000)).padStart(3, '0');
+    // Check digit
+    let sum = 0;
+    for (let i = 0; i < 12; i++) sum += parseInt(digits[i]) * (i % 2 === 0 ? 1 : 3);
+    const check = (10 - (sum % 10)) % 10;
+    return digits + check;
+  }
+
+  // ── YANGI MAHSULOT QO'SHISH (veb-forma bilan bir xil maydonlar) ─────────────
+  const _BC_FORMATS = [
+    { v: 'ean8',   t: 'EAN-8',  len: 8 },
+    { v: 'ean13',  t: 'EAN-13', len: 13 },
+    { v: 'upca',   t: 'UPC-A',  len: 12 },
+    { v: 'free',   t: 'Erkin',  len: null },
+    { v: 'skaner', t: 'Skaner', len: null },
+  ];
+
+  // Nazorat raqami bilan shtrix kod (EAN-8 / EAN-13 / UPC-A): o'ngdan 3,1,3,1... vaznlar
+  function _genBarcode(format) {
+    const f = _BC_FORMATS.find(x => x.v === format) || _BC_FORMATS[0];
+    if (f.v === 'skaner') return '';
+    if (!f.len) return String(Math.floor(1e7 + Math.random() * 9e7));
+    let body = String(1 + Math.floor(Math.random() * 9));
+    while (body.length < f.len - 1) body += Math.floor(Math.random() * 10);
+    let sum = 0;
+    for (let i = 0; i < body.length; i++) sum += parseInt(body[i], 10) * ((body.length - 1 - i) % 2 === 0 ? 3 : 1);
+    return body + ((10 - (sum % 10)) % 10);
+  }
+
+  function _guessBarcodeFormat(code) {
+    if (/^\d{8}$/.test(code))  return 'ean8';
+    if (/^\d{13}$/.test(code)) return 'ean13';
+    if (/^\d{12}$/.test(code)) return 'upca';
+    return 'free';
+  }
+
+  function pfGenBarcode() {
+    const fmt = document.getElementById('apm-bcfmt')?.value || 'ean8';
+    const el = document.getElementById('apm-barcode');
+    if (!el) return;
+    el.value = _genBarcode(fmt);
+    if (fmt === 'skaner') { el.placeholder = 'Skanerni shu maydonga yo\'naltiring'; el.focus(); }
+  }
+
+  let _pfLookupTimer = null;
+  // Qo'lda kiritilgan / skanerlangan shtrix koddan nom va MXIK ni serverdan topamiz
+  function pfBarcodeInput(el) {
+    clearTimeout(_pfLookupTimer);
+    const code = (el.value || '').trim();
+    if (!/^\d{8,14}$/.test(code)) return;
+    _pfLookupTimer = setTimeout(() => _pfLookup(code), 500);
+  }
+
+  async function _pfLookup(code) {
+    try {
+      const d = await API.mxik.byBarcode(code);
+      if (!d || !d.mxik_name) return;
+      const fill = (id, v) => { const el = document.getElementById(id); if (el && v && !el.value.trim()) el.value = v; };
+      // Dorixona: tasnifning uzun rasmiy nomi o'rniga qisqa nom (brend + doza + soni)
+      fill('apm-name', (_pharmacy() && d.short_name) || d.mxik_name);
+      fill('apm-mxik', d.mxik_code);
+      fill('apm-pkg', d.parent_code);
+      Toast.info("Ma'lumotlar (MXIK) topildi va to'ldirildi");
+    } catch {}
+  }
+
+  function pfAddRow(kind) {
+    const box = document.getElementById(kind === 'bc' ? 'apm-extra-bc' : 'apm-extra-pc');
+    if (!box) return;
+    const row = document.createElement('div');
+    row.className = 'pf-row';
+    row.innerHTML = '<input type="text" class="pf-input" data-kind="' + kind + '" placeholder="' +
+      (kind === 'bc' ? "Qo'shimcha shtrix kod" : "Qo'shimcha maxsus kod") + '"/>' +
+      '<button type="button" class="pf-x" onclick="POS.pfRemoveRow(this)" title="O\'chirish"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>';
+    box.appendChild(row);
+    row.querySelector('input').focus();
+  }
+
+  function pfRemoveRow(btn) { btn.closest('.pf-row')?.remove(); }
+
+  async function openAddProductModal(prefillBarcode = '') {
+    try {
+      const catResp = await API.categories.all().catch(() => API.categories.list());
+      _addProdCategories = Array.isArray(catResp) ? catResp : (catResp.items || catResp.results || []);
+    } catch { _addProdCategories = []; }
+
+    const fmt0     = prefillBarcode ? _guessBarcodeFormat(prefillBarcode) : 'ean13';
+    const barcode0 = prefillBarcode || _genBarcode(fmt0);
+    const catOptions  = _addProdCategories.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('');
+    const units = ['dona', 'kg', 'litr', 'metr', 'juft', 'quti', 'paket', 'gramm'];
+    const unitOptions = units.map(u => `<option value="${u}">${u}</option>`).join('');
+    const whList = DB.get('warehouses', []) || [];
+    const activeWid = DB.get('warehouseId');
+    const whOptions = `<option value="">Ombor tanlang</option>` +
+      whList.map(w => `<option value="${w.id}" ${String(w.id) === String(activeWid) ? 'selected' : ''}>${esc(w.name)}</option>`).join('');
+    const fmtOptions = _BC_FORMATS.map(f => `<option value="${f.v}" ${f.v === fmt0 ? 'selected' : ''}>${f.t}</option>`).join('');
+    const money = (id, ph, extra = '') => `<div class="pf-money"><input id="${id}" class="pf-input" type="number" min="0" step="any" placeholder="${ph}" ${extra}/></div>`;
+
+    const html = `
+    <div class="pf">
+      <section class="pf-sec">
+        <div class="pf-grid pf-g2">
+          <div class="pf-f pf-span2">
+            <label>Mahsulot nomi <b class="req">*</b></label>
+            <input id="apm-name" class="pf-input" type="text" placeholder="Masalan: Coca-Cola 0.5 L" autocomplete="off"/>
+          </div>
+          <div class="pf-f"><label>Kategoriya</label>
+            <select id="apm-cat"><option value="">Kategoriyasiz</option>${catOptions}</select></div>
+          <div class="pf-f"><label>O'lchov birligi</label>
+            <select id="apm-unit">${unitOptions}</select></div>
+          <div class="pf-f"><label>Brend</label>
+            <input id="apm-brand" class="pf-input" type="text" placeholder="Masalan: Nestle, Samsung"/></div>
+          <div class="pf-f"><label>Holat</label>
+            <select id="apm-status"><option value="active">Faol</option><option value="inactive">Nofaol</option></select></div>
+        </div>
+      </section>
+
+      <section class="pf-sec">
+        <h4>Narxlar</h4>
+        <div class="pf-grid pf-g3">
+          <div class="pf-f"><label>Tan narxi</label>${money('apm-cost', '0')}</div>
+          <div class="pf-f"><label>Ulgurji narxi</label>${money('apm-wholesale', '0')}</div>
+          <div class="pf-f pf-key"><label>Chakana narxi <b class="req">*</b></label>${money('apm-price', '0')}</div>
+        </div>
+      </section>
+
+      <section class="pf-sec">
+        <h4>Qoldiq</h4>
+        <div class="pf-grid pf-g4">
+          <div class="pf-f"><label>Boshlang'ich qoldiq</label>
+            <input id="apm-stock" class="pf-input" type="number" min="0" step="any" value="1"/></div>
+          <div class="pf-f"><label>Qaysi omborga</label>
+            <select id="apm-wh">${whOptions}</select></div>
+          <div class="pf-f"><label>Min. qoldiq</label>
+            <input id="apm-min-stock" class="pf-input" type="number" min="0" step="any" value="0"/></div>
+          <div class="pf-f"><label>Maks. qoldiq</label>
+            <input id="apm-max-stock" class="pf-input" type="number" min="0" step="any" placeholder="Cheksiz"/></div>
+        </div>
+        ${_pharmacy() ? `
+        <div class="pf-grid pf-g3" style="margin-top:10px;">
+          <div class="pf-f"><label>Seriya</label>
+            <input id="apm-lot" class="pf-input pf-mono" type="text" placeholder="Ixtiyoriy"/></div>
+          <div class="pf-f pf-key"><label>Yaroqlilik muddati</label>
+            <input id="apm-exp" class="pf-input" type="date"/></div>
+          <div class="pf-f"><label>Ishlab chiqarilgan sana</label>
+            <input id="apm-mfg" class="pf-input" type="date"/></div>
+        </div>` : ''}
+      </section>
+
+      <section class="pf-sec">
+        <h4>Kodlar</h4>
+        <div class="pf-grid pf-g2">
+          <div class="pf-f pf-span2">
+            <label>Shtrix kod</label>
+            <div class="pf-bc">
+              <select id="apm-bcfmt" onchange="POS.pfGenBarcode()">${fmtOptions}</select>
+              <input id="apm-barcode" class="pf-input pf-mono" type="text" value="${esc(barcode0)}" oninput="POS.pfBarcodeInput(this)" autocomplete="off"/>
+              <button type="button" class="pf-icon-btn" onclick="POS.pfGenBarcode()" title="Yangi shtrix kod yaratish">
+                <svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 0 1-15.5 6.2M3 12a9 9 0 0 1 15.5-6.2"/><path d="M21 4v5h-5M3 20v-5h5"/></svg>
+              </button>
+            </div>
+            <span class="pf-hint">Skanerlang yoki kiriting: nom va MXIK kod serverdan avtomatik topiladi.</span>
+          </div>
+          <div class="pf-f"><label>SKU / Artikul</label>
+            <input id="apm-sku" class="pf-input" type="text" placeholder="Bo'sh qoldirsangiz avtomatik"/></div>
+          <div class="pf-f"><label>Birlamchi maxsus kod</label>
+            <input id="apm-pcode" class="pf-input" type="text" placeholder="Ixtiyoriy"/></div>
+        </div>
+
+        <div class="pf-extra">
+          <div class="pf-extra-head"><span>Qo'shimcha shtrix kodlar</span>
+            <button type="button" class="pf-add" onclick="POS.pfAddRow('bc')"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Qo'shish</button></div>
+          <div id="apm-extra-bc"></div>
+        </div>
+        <div class="pf-extra">
+          <div class="pf-extra-head"><span>Qo'shimcha maxsus kodlar</span>
+            <button type="button" class="pf-add" onclick="POS.pfAddRow('pc')"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Qo'shish</button></div>
+          <div id="apm-extra-pc"></div>
+        </div>
+      </section>
+
+      <section class="pf-sec">
+        <h4>Soliq va fiskal chek</h4>
+        <div class="pf-grid pf-g2">
+          <div class="pf-f"><label>MXIK (IKPU) kod</label>
+            <input id="apm-mxik" class="pf-input pf-mono" type="text" inputmode="numeric" placeholder="17 xonali kod"/></div>
+          <div class="pf-f"><label>O'lchov kodi</label>
+            <input id="apm-pkg" class="pf-input pf-mono" type="text" inputmode="numeric" placeholder="Masalan: 1500"/></div>
+        </div>
+        <label class="pf-check"><input id="apm-marking" type="checkbox"/><span>Markirovka talab qilinadi</span><small>kassada Data Matrix kod skanerlanadi</small></label>
+      </section>
+
+      <details class="pf-more">
+        <summary>Qo'shimcha ma'lumotlar</summary>
+        <div class="pf-grid pf-g3">
+          <div class="pf-f"><label>Vazn (kg)</label>
+            <input id="apm-weight" class="pf-input" type="number" min="0" step="any" placeholder="0.000"/></div>
+          <div class="pf-f"><label>O'lchamlar (sm)</label>
+            <input id="apm-dims" class="pf-input" type="text" placeholder="UxBxH"/></div>
+          <div class="pf-f"><label>Ombor joylashuvi</label>
+            <input id="apm-bin" class="pf-input" type="text" placeholder="Masalan: A-12"/></div>
+        </div>
+      </details>
+    </div>`;
+
+    Modal.show("Yangi mahsulot qo'shish", html, [
+      { label: 'Saqlash', cls: 'btn-primary', fn: () => _saveNewProduct() },
+      { label: 'Bekor',   cls: 'btn-secondary', fn: Modal.close },
+    ], { wide: true });
+
+    setTimeout(() => document.getElementById('apm-name')?.focus(), 80);
+    if (prefillBarcode && /^\d{8,14}$/.test(prefillBarcode)) _pfLookup(prefillBarcode);
+  }
+
+  async function _saveNewProduct() {
+    const g = (id) => (document.getElementById(id)?.value ?? '').toString().trim();
+    const num = (id) => { const v = g(id).replace(',', '.'); return v === '' ? null : Number(v); };
+    const fail = (msg, id) => { Toast.error(msg); document.getElementById(id)?.focus(); };
+
+    const name  = g('apm-name');
+    const price = num('apm-price') || 0;
+    if (!name)  return fail('Mahsulot nomini kiriting', 'apm-name');
+    if (!price) return fail('Chakana narxini kiriting', 'apm-price');
+
+    const mxik = g('apm-mxik').replace(/\s+/g, '');
+    if (mxik && !/^\d+$/.test(mxik)) return fail("MXIK kod faqat raqamlardan iborat bo'lishi kerak", 'apm-mxik');
+    const pkgRaw = g('apm-pkg');
+    if (pkgRaw && isNaN(Number(pkgRaw))) return fail("O'lchov kodi raqam bo'lishi kerak", 'apm-pkg');
+
+    const barcode = g('apm-barcode');
+    const catId   = g('apm-cat');
+    const whId    = g('apm-wh');
+    const cost    = num('apm-cost') || 0;
+    const stock   = num('apm-stock') ?? 0;
+    const collect = (kind) => Array.from(document.querySelectorAll(`#apm-extra-${kind} input`)).map(i => i.value.trim()).filter(Boolean);
+    const wholesale = num('apm-wholesale');
+    // Dorixona: boshlang'ich qoldiq partiyasi — yaroqlilik muddati, seriya va ishlab chiqarilgan sana ixtiyoriy
+    // (muddati yo'q tovarlar ham bor)
+    const phBatch = {};
+    if (_pharmacy() && stock > 0) {
+      const exp = g('apm-exp');
+      const mfg = g('apm-mfg');
+      if (mfg && mfg > _todayIso()) return fail("Ishlab chiqarilgan sana kelajakda bo'lishi mumkin emas", 'apm-mfg');
+      if (exp && mfg && mfg >= exp) return fail("Ishlab chiqarilgan sana yaroqlilik muddatidan oldin bo'lishi kerak", 'apm-mfg');
+      if (exp) phBatch.initial_expiry_date = exp;
+      if (g('apm-lot')) phBatch.initial_lot_number = g('apm-lot');
+      if (mfg) phBatch.initial_manufacture_date = mfg;
+    }
+
+    const body = {
+      name,
+      sku:                g('apm-sku') || undefined,
+      product_code:       g('apm-pcode') || null,
+      extra_product_codes: collect('pc'),
+      mxik_code:          mxik || null,
+      parent_code:        pkgRaw ? Number(pkgRaw) : null,
+      barcode:            barcode || undefined,
+      extra_barcodes:     collect('bc'),
+      brand:              g('apm-brand') || null,
+      category_id:        catId ? Number(catId) : null,
+      unit:               g('apm-unit') || 'dona',
+      cost_price:         cost,
+      wholesale_price:    wholesale,
+      sale_price:         price,
+      min_stock:          num('apm-min-stock') || 0,
+      max_stock:          num('apm-max-stock'),
+      bin_location:       g('apm-bin') || null,
+      weight:             num('apm-weight'),
+      dimensions:         g('apm-dims') || null,
+      status:             g('apm-status') || 'active',
+      requires_marking:   !!document.getElementById('apm-marking')?.checked,
+      product_type:       'stock',
+      initial_stock:      stock,
+      initial_warehouse_id: whId ? Number(whId) : undefined,
+      ...phBatch,
+    };
+
+    const saveBtn = document.querySelector('#modal-actions .btn-primary');
+    if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = 'Saqlanmoqda...'; }
+
+    try {
+      const created = await API.products.create(body);
+
+      // Yaratilgan tovarni mahalliy keshga (fiskal maydonlari bilan) qo'shamiz
+      const newProd = {
+        id:              created.id,
+        name:            created.name || name,
+        barcode:         created.barcode || barcode,
+        sku:             created.sku || body.sku || '',
+        unit:            created.unit || body.unit,
+        sale_price:      created.sale_price ?? price,
+        wholesale_price: created.wholesale_price ?? wholesale ?? 0,
+        stock:           created.stock ?? created.stock_quantity ?? stock,
+        category_name:   _addProdCategories.find(c => String(c.id) === String(catId))?.name || '',
+        mxik_code:       created.mxik_code || mxik || '',
+        parent_code:     created.parent_code ?? body.parent_code,
+        package_code:    String(created.parent_code ?? body.parent_code ?? ''),
+        labels:          [],
+        _searchStr:      `${name} ${body.sku || ''} ${barcode}`.toLowerCase(),
+        ...(phBatch.initial_expiry_date ? { nearest_expiry: phBatch.initial_expiry_date } : {}),
+      };
+      allProducts.unshift(newProd);
+      await DB.idbPutMany('products', allProducts);
+
+      Modal.close();
+      Toast.success(`${name} saqlandi va savatga qo'shildi`);
+
+      scanAddProduct(newProd);
+      renderContent();
+
+      if (typeof Products !== 'undefined') {
+        try { Products.load(); } catch {}
+      }
+    } catch (e) {
+      Toast.error('Xato: ' + e.message);
+      if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = 'Saqlash'; }
+    }
+  }
+
+  let qaSelectedProduct = null;
+
+  // ── QUICK ADD BAR ────────────────────────────────────────────────────────
+  // Serverdan topilgan tovarlar. Qatorda tovar JSON emas, shu ro'yxatdagi tartib raqami turadi:
+  // ma'lumotdagi ' belgisi (masalan "o'") onclick ni buzib, bosish ishlamay qolardi
+  let _qaFound = [];
+  let _qaSeq = 0;   // eski so'rov javobi kech kelsa, yangi natija ustiga yozilmaydi
+
+  async function _qaServerSearch(params) {
+    let resp = await API.products.list(params);
+    if (resp && resp.items) resp = resp.items;
+    else if (resp && resp.results) resp = resp.results;
+    else if (resp && resp.data) resp = resp.data;
+    else if (!Array.isArray(resp)) resp = Object.values(resp || {}).find(v => Array.isArray(v)) || [];
+    return (Array.isArray(resp) ? resp : []).map(_srvProduct);
+  }
+
+  function _qaServerRows(list) {
+    _qaFound = list;
+    return list.map((p, i) => `
+      <div class="qa-item" onclick="POS.qaSelectObj(${i})">
+        <div>
+          <div class="qa-item-name">${esc(p.name)}</div>
+          <div class="qa-item-sku">Barkod: ${esc(p.barcode || '—')} | ${fmtNum(p.stock)} ${esc(p.unit||'ta')} bor</div>
+        </div>
+        <div class="qa-item-price">${fmtNum(_getPrice(p))} so'm</div>
+      </div>`).join('');
+  }
+
+  async function qaOnInput(val) {
+    const q = val.trim().toLowerCase();
+    const drop = document.getElementById('qa-dropdown');
+    const seq = ++_qaSeq;
+
+    if (!q) { drop.style.display = 'none'; return; }
+
+    // Mahalliy cache bo'sh bo'lsa — APIdan qidiramiz
+    if (allProducts.length === 0) {
+      drop.style.display = 'block';
+      drop.innerHTML = `<div class="qa-item" style="color:var(--text3);justify-content:center">⏳ Yuklanmoqda...</div>`;
+      try {
+        const activeWid = DB.get('warehouseId') || null;
+        const apiResults = await _qaServerSearch({ search: val.trim(), warehouse_id: activeWid, limit: 20 });
+        if (seq !== _qaSeq) return;
+        if (!apiResults.length) {
+          drop.innerHTML = `<div class="qa-item" style="color:var(--text3);justify-content:center;flex-direction:column;gap:8px">
+            <span>Topilmadi</span>
+            <button onclick="POS.openAddProductModal('${val.trim().replace(/'/g, '')}');POS.closeSearchModal();"
+              style="background:#0560ff;color:#fff;border:none;border-radius:8px;padding:8px 16px;font-size:13px;font-weight:700;cursor:pointer;">
+              ➕ Yangi mahsulot qo'shish
+            </button>
+          </div>`;
+        } else {
+          drop.innerHTML = _qaServerRows(apiResults);
+        }
+      } catch {
+        if (seq === _qaSeq) drop.innerHTML = `<div class="qa-item" style="color:var(--red)">Xato. Sinxronlashni tekshiring.</div>`;
+      }
+      return;
+    }
+
+    const results = [];
+    for (let i = 0; i < allProducts.length; i++) {
+      const p = allProducts[i];
+      const str = p._searchStr || `${p.name} ${p.sku||''} ${p.barcode||''}`.toLowerCase();
+      if (str.includes(q) || (p._subsStr && p._subsStr.includes(q))) {
+        results.push(p);
+        if (results.length >= 10) break;
+      }
+    }
+
+    if (!results.length) {
+      if (navigator.onLine) {
+        drop.style.display = 'block';
+        drop.innerHTML = `<div class="qa-item" style="color:var(--text3);justify-content:center">⏳ Serverdan izlanmoqda...</div>`;
+        try {
+          const apiResults = await _qaServerSearch({ search: val.trim(), limit: 20 });
+          if (seq !== _qaSeq) return;
+          if (!apiResults.length) {
+            drop.innerHTML = `<div class="qa-item" style="color:var(--text3);justify-content:center;flex-direction:column;gap:8px">
+              <span>Topilmadi</span>
+              <button onclick="POS.openAddProductModal('${val.trim().replace(/'/g, '')}');POS.closeSearchModal();"
+                style="background:#0560ff;color:#fff;border:none;border-radius:8px;padding:8px 16px;font-size:13px;font-weight:700;cursor:pointer;">
+                ➕ Yangi mahsulot qo'shish
+              </button>
+            </div>`;
+            return;
+          }
+          
+          drop.innerHTML = _qaServerRows(apiResults);
+        } catch {
+          if (seq === _qaSeq) drop.innerHTML = `<div class="qa-item" style="color:var(--text3);justify-content:center">Topilmadi</div>`;
+        }
+      } else {
+        drop.style.display = 'block';
+        drop.innerHTML = `<div class="qa-item" style="color:var(--text3);justify-content:center;flex-direction:column;gap:8px">
+          <span>Topilmadi (Offline)</span>
+          <button onclick="POS.openAddProductModal('${val.trim().replace(/'/g, '')}');POS.closeSearchModal();"
+            style="background:#6b7280;color:#fff;border:none;border-radius:8px;padding:8px 16px;font-size:13px;font-weight:700;cursor:pointer;">
+            ➕ Qo'lda qo'shish
+          </button>
+        </div>`;
+      }
+      return;
+    }
+
+    drop.style.display = 'block';
+    drop.innerHTML = results.map(p => {
+      const isTarkibiy = p.product_type === 'sell';
+      const stockLabel = isTarkibiy ? '⭐ Tarkibiy' : `${fmtNum(p.stock)} ${p.unit||'ta'} bor`;
+      return `
+      <div class="qa-item" onclick="POS.qaSelect(${p.id})">
+        <div>
+          <div class="qa-item-name">${esc(p.name)}</div>
+          <div class="qa-item-sku">SKU: ${p.sku || ''} | Barkod: ${p.barcode || ''} | ${stockLabel}</div>
+        </div>
+        <div class="qa-item-price">${fmtNum(_getPrice(p))} so'm</div>
+      </div>
+    `}).join('');
+  }
+
+  function qaSelectObj(i) {
+    const p = _qaFound[i];
+    if (!p) return;
+    if (!_prodById(p.id)) allProducts.push(p);
+    qaSelect(p.id);
+  }
+
+  function qaOnKey(e) {
+    if (e.key === 'Enter') {
+      const val = e.target.value.trim();
+      const drop = document.getElementById('qa-dropdown');
+      // QR (Data Matrix) kod qidiruv maydoniga skanerlansa: oddiy skaner kabi ishlanadi
+      if (GS1.parse(val)) { e.preventDefault(); e.target.value = ''; closeSearchModal(); handleScan(val); return; }
+      if (/^\d{8,}$/.test(val)) {
+        const found = allProducts.find(p => p.barcode === val);
+        if (found) {
+          qaSelect(found.id);
+        } else {
+          // Lokal topilmadi — API dan qidiramiz (warehouse_id bilan)
+          const activeWid = DB.get('warehouseId') || null;
+          if (drop) drop.innerHTML = `<div class="qa-item" style="color:var(--text3);justify-content:center">⏳ Qidirilmoqda...</div>`;
+          if (drop) drop.style.display = 'block';
+          API.products.barcode(val, activeWid)
+            .then(p => {
+              if (p) {
+                if (!_prodById(p.id)) allProducts.push(_srvProduct(p));
+                qaSelect(p.id);
+              } else {
+                Toast.error('Barkod topilmadi: ' + val);
+                if (drop) drop.style.display = 'none';
+              }
+            })
+            .catch(() => {
+              Toast.error('Barkod topilmadi: ' + val);
+              if (drop) drop.style.display = 'none';
+            });
+        }
+      } else {
+        const first = drop.querySelector('.qa-item');
+        if (first && first.onclick) {
+          first.onclick();
+        }
+      }
+    }
+    if (e.key === 'Escape') {
+      closeSearchModal();
+    }
+  }
+
+  function qaClear() {
+    const input = document.getElementById('qa-search-input');
+    if (input) input.value = '';
+    const drop = document.getElementById('qa-dropdown');
+    if (drop) drop.style.display = 'none';
+    const details = document.getElementById('qa-details');
+    if (details) details.style.display = 'none';
+    qaSelectedProduct = null;
+    if (input) input.focus();
+  }
+
+  function openSearchModal() {
+    const modal = document.getElementById('search-modal');
+    if (modal) modal.style.display = 'flex';
+    qaClear();
+  }
+
+  function closeSearchModal() {
+    const modal = document.getElementById('search-modal');
+    if (modal) modal.style.display = 'none';
+    qaClear();
+  }
+
+  // F3 tugmasi app.js da global tarzda boshqariladi, shu yerda olib tashlandi.
+
+  // O'lchov birligi kg ga o'xshash (og'irlik/hajm/uzunlik) ekanini tekshirish
+  function isWeightUnit(unit) {
+    return ['kg','litr','metr','gramm','tonna','ml','sm'].includes((unit||'').toLowerCase());
+  }
+
+  // Birlik faktorini olish (kg / litr / metr ekvivalentida)
+  function _getUnitFactor() {
+    const activeTab = document.querySelector('#qa-unit-tabs .qa-unit-tab.active');
+    return activeTab ? parseFloat(activeTab.dataset.factor || '1') : 1;
+  }
+
+  // Aktiv tab birlik nomini olish
+  function _getActiveUnitName() {
+    const activeTab = document.querySelector('#qa-unit-tabs .qa-unit-tab.active');
+    return activeTab ? (activeTab.dataset.unit || 'kg') : 'kg';
+  }
+
+  // Birlikni o'rnatish (tab bosish) 
+  function qaSetUnit(btn) {
+    // Barcha tablardan active ni olib tashlaymiz
+    document.querySelectorAll('#qa-unit-tabs .qa-unit-tab').forEach(t => t.classList.remove('active'));
+    btn.classList.add('active');
+
+    const unitName = btn.dataset.unit;
+    const lbl = document.getElementById('qa-weight-label');
+    if (lbl) lbl.textContent = `Miqdor (${unitName})`;
+
+    // Hint ko'rsatamiz
+    const hintEl = document.getElementById('qa-unit-hint');
+    const factor = parseFloat(btn.dataset.factor || '1');
+    const baseUnit = qaSelectedProduct?.unit || 'kg';
+
+    const hintTexts = {
+      kg:    '', gramm: `1000 gramm = 1 ${baseUnit}`,
+      tonna: `1 tonna = 1000 ${baseUnit}`,
+      litr:  '', ml: `1000 ml = 1 ${baseUnit}`,
+      metr:  '', sm: `100 sm = 1 ${baseUnit}`
+    };
+    const hint = hintTexts[unitName] || '';
+    if (hintEl) { hintEl.textContent = hint; hintEl.style.display = hint ? 'block' : 'none'; }
+
+    // Joriy weight inputni recalculate qilamiz
+    qaWeightChanged();
+  }
+
+  function qaSelect(id) {
+    const p = _prodById(id);
+    if (!p) return;
+    qaSelectedProduct = p;
+    
+    document.getElementById('qa-dropdown').style.display = 'none';
+    document.getElementById('qa-search-input').value = p.name;
+    document.getElementById('qa-details').style.display = 'flex';
+    document.getElementById('qa-prod-name').textContent = p.name;
+    // Narxni tahrirlanadigan input sifatida ko'rsatamiz
+    const priceEl = document.getElementById('qa-prod-price');
+    if (priceEl) {
+      priceEl.innerHTML = `<input id="qa-custom-price" type="number" value="${_getPrice(p)}"
+        style="width:130px;padding:5px 10px;border:2px solid var(--soft-dark);border-radius:8px;font-size:18px;font-weight:700;color:var(--soft-dark);text-align:right;outline:none;"
+        onkeydown="POS.qaAddKey(event)" /><span style="font-size:13px;color:#888;margin-left:4px"> so'm / ${p.unit||'dona'}</span>`;
+    }
+
+    const isKg = isWeightUnit(p.unit);
+    document.getElementById('qa-inputs-dona').style.display = isKg ? 'none' : 'flex';
+    document.getElementById('qa-inputs-kg').style.display   = isKg ? 'flex' : 'none';
+
+    if (isKg) {
+      // Aktiv tabni mahsulot birligiga mos qilamiz
+      const unitTabs = document.querySelectorAll('#qa-unit-tabs .qa-unit-tab');
+      let matched = false;
+      unitTabs.forEach(t => {
+        t.classList.remove('active');
+        if (t.dataset.unit === p.unit) { t.classList.add('active'); matched = true; }
+      });
+      // Mos tab topilmasa — birinchi tab (kg)
+      if (!matched && unitTabs[0]) unitTabs[0].classList.add('active');
+
+      const lbl = document.getElementById('qa-weight-label');
+      if (lbl) lbl.textContent = `Miqdor (${p.unit || 'kg'})`;
+
+      // Hint ni yangilaymiz
+      const hintEl = document.getElementById('qa-unit-hint');
+      if (hintEl) { hintEl.textContent = ''; hintEl.style.display = 'none'; }
+
+      const wEl = document.getElementById('qa-weight');
+      const sEl = document.getElementById('qa-sum');
+      wEl.value = '1';
+      wEl.dataset.exactValue = '1';
+      wEl.dataset.exactKgValue = '1'; // base unit (kg/litr/metr) miqdor
+      sEl.value = _getPrice(p);
+      wEl.focus();
+      wEl.select();
+    } else {
+      const qEl = document.getElementById('qa-qty');
+      qEl.value = '1';
+      qEl.focus();
+      qEl.select();
+    }
+  }
+
+  function qaWeightChanged() {
+    if (!qaSelectedProduct) return;
+    const wEl = document.getElementById('qa-weight');
+    const val = (wEl.value || '').replace(',', '.');
+    let displayQty = parseFloat(val) || 0;
+
+    // Tanlangan birlik bo'yicha kg/litr/metr ga konvertatsiya
+    const factor = _getUnitFactor();
+    const baseQty = displayQty * factor; // asosiy birlik (kg yoki litr yoki metr)
+
+    wEl.dataset.exactValue    = displayQty;
+    wEl.dataset.exactKgValue  = baseQty; // bu savatga qo'shiladigan miqdor
+
+    const price = parseFloat(document.getElementById('qa-custom-price')?.value) || _getPrice(qaSelectedProduct);
+    const s = Math.round(baseQty * price);
+    document.getElementById('qa-sum').value = s || '';
+  }
+
+  function qaSumChanged() {
+    if (!qaSelectedProduct) return;
+    const s = parseFloat((document.getElementById('qa-sum').value || '').replace(',', '.')) || 0;
+    const price = parseFloat(document.getElementById('qa-custom-price')?.value) || _getPrice(qaSelectedProduct);
+    if (!price) return;
+
+    // Asosiy birlikdagi miqdor (kg/litr/metr)
+    const baseQty = s / price;
+
+    // Display birligidagi miqdor
+    const factor = _getUnitFactor();
+    const displayQty = factor ? baseQty / factor : baseQty;
+
+    const wEl = document.getElementById('qa-weight');
+    wEl.value = displayQty > 0 ? parseFloat(displayQty.toFixed(4)) : '';
+    wEl.dataset.exactValue    = displayQty;
+    wEl.dataset.exactKgValue  = baseQty;
+  }
+
+  function qaAddKey(e) {
+    if (e.key === 'Enter') qaAddToCart();
+    if (e.key === 'Escape') {
+      document.getElementById('qa-details').style.display = 'none';
+      qaClear();
+    }
+  }
+
+  function qaAddToCart() {
+    try {
+      // Mijoz yo'q bo'lsa tiklash (bloklamaymiz)
+      if (!selectedCustomer) _tryAutoSelectCustomer();
+
+      // Tovar tekshiruvi
+      if (!qaSelectedProduct) { Toast.error('Avval tovar tanlang!'); return; }
+      const p = qaSelectedProduct;
+
+      // Miqdor — default 1, hech qachon 0 emas
+      let qty = 1;
+      if (isWeightUnit(p.unit)) {
+        const wEl = document.getElementById('qa-weight');
+        if (wEl) {
+          // kg/litr/metr ekvivalentidagi miqdor (exactKgValue) ni olamiz
+          const kgVal = parseFloat(wEl.dataset.exactKgValue);
+          if (!isNaN(kgVal) && kgVal > 0) {
+            qty = kgVal;
+          } else {
+            // Fallback: display qiymat × factor
+            const displayQty = parseFloat(wEl.dataset.exactValue) || parseFloat((wEl.value || '').replace(',', '.')) || 1;
+            qty = displayQty * _getUnitFactor();
+          }
+        }
+      } else {
+        const qEl = document.getElementById('qa-qty');
+        if (qEl) {
+          const parsed = parseInt(qEl.value);
+          qty = (isNaN(parsed) || parsed <= 0) ? 1 : parsed;
+        }
+      }
+
+      // Dorixona: quti va blister bor dori — kiritilgan miqdor bilan quti / blister / dona tanlanadi
+      if (_needsUnitPick(p)) { closeSearchModal(); _openUnitPick(p, qty); return; }
+
+      {
+        const _inCart = cart.filter(i => String(i.product_id) === String(p.id)).reduce((s, i) => s + i.quantity * (i._ratio || 1), 0);
+        if (_stockBlocked(p, _inCart + qty)) { Toast.error(`${p.name}: omborda yetarli emas (qoldiq ${p.stock})`); return; }
+      }
+      // Qoldiq — sozlamada ruxsat berilgan bo'lsa faqat ogohlantirish
+      if (p.stock != null && p.stock <= 0) {
+        Toast.warning(`\u26a0\ufe0f ${p.name}: qoldig'i tugagan.`);
+      }
+
+      const activeWid = DB.get('warehouseId') || null;
+      const warehouses = DB.get('warehouses', []);
+      const activeWhName = warehouses.find(w => String(w.id) === String(activeWid))?.name || '';
+
+      const existingIdx = cart.findIndex(i =>
+        String(i.product_id) === String(p.id) &&
+        String(i.warehouse_id) === String(activeWid) &&
+        !i.pack_unit_id
+      );
+      if (existingIdx !== -1) {
+        const existing = cart.splice(existingIdx, 1)[0];
+        existing.quantity += qty;
+        cart.unshift(existing);
+      } else {
+        const _cpEl = document.getElementById('qa-custom-price');
+        const _customPrice = _cpEl ? (parseFloat(_cpEl.value) || _getPrice(p)) : _getPrice(p);
+        cart.unshift({
+          product_id:     p.id,
+          name:           p.name,
+          sku:            p.sku            || '',
+          unit_price:     _customPrice,
+          quantity:       qty,
+          unit:           p.unit           || '',
+          warehouse_id:   activeWid,
+          warehouse_name: activeWhName,
+          // ── Fiskal maydonlar (Hippo Communicator uchun) ──
+          barcode:        p.barcode        || '',
+          spic:           p.mxik_code      || p.spic  || '',
+          package_code:   String(p.parent_code || p.unit_id || p.package_code || ''),
+          vat_percent:    p.vat_percent    ?? null,
+          labels:         Array.isArray(p.labels) ? p.labels : [],
+        });
+      }
+
+      Toast.success(`\u2705 ${p.name} savatga qo'shildi!`);
+      
+      const detEl = document.getElementById('qa-details');
+      if (detEl) detEl.style.display = 'none';
+      
+      const inputEl = document.getElementById('qa-search-input');
+      if (inputEl) {
+        inputEl.focus();
+        inputEl.select();
+        
+        // Agar matn bo'lsa, uni dropdown sifatida qaytadan ko'rsatamiz
+        const drop = document.getElementById('qa-dropdown');
+        if (drop && inputEl.value.trim()) {
+           drop.style.display = 'block';
+        }
+      }
+      renderCart();
+      calcTotals();
+    } catch (err) {
+      Toast.error('Xato: ' + (err.message || err));
+      console.error('[qaAddToCart]', err);
+    }
+  }
+
+
+
+
+  // ── PENDING SALE EDIT MODE ────────────────────────────────────────────────
+  let _editingSaleId = null;
+
+  async function loadPendingSale(saleData) {
+    // Clear cart and customer first
+    cart = [];
+    selectedCustomer = null;
+    const custInput = document.getElementById('pos-cust-input');
+    const custClearBtn = document.getElementById('pos-cust-clear');
+    if (custInput) custInput.value = '';
+    if (custClearBtn) custClearBtn.style.display = 'none';
+    PAY_TYPES.forEach(t => { const el = document.getElementById(`mix-${t}`); if (el) el.value = ''; });
+
+    // Select customer
+    const sCustId = saleData.customer_id || saleData.client_id || saleData.customer?.id;
+    if (sCustId) {
+      let c = customers.find(x => String(x.id) === String(sCustId));
+      if (!c) {
+        const cName = saleData.customer_name || saleData.customer?.name || saleData.client_name || "Noma'lum";
+        c = { 
+          id: sCustId, 
+          name: cName, 
+          phone: saleData.customer_phone || saleData.customer?.phone || '', 
+          debt_balance: saleData.customer_prev_debt || saleData.customer?.debt_balance || 0 
+        };
+        customers.push(c);
+      }
+      if (c) custSelect(c.id);
+    }
+
+    // Load items into cart
+    const activeWid = DB.get('warehouseId') || null;
+    const warehouses = DB.get('warehouses', []);
+    const activeWhName = warehouses.find(w => String(w.id) === String(activeWid))?.name || '';
+    (saleData.items || []).forEach(item => {
+      const p = _prodById(item.product_id);
+      // Dorixona: quti/blister qatori — miqdor va narx shu birlikda tiklanadi
+      const _ui = item.unit_info && item.unit_info.unit_id ? item.unit_info : null;
+      // Agar bu product allaqachon cartda bo'lsa — miqdorini qo'shamiz (dublikat bo'lmasin)
+      const existingIdx = cart.findIndex(i => String(i.product_id) === String(item.product_id)
+        && String(i.pack_unit_id || '') === String(_ui ? _ui.unit_id : ''));
+      if (existingIdx !== -1) {
+        cart[existingIdx].quantity += _ui ? Number(_ui.unit_qty) : (item.quantity ?? item.qty ?? 1);
+      } else {
+        cart.push({
+          product_id: item.product_id,
+          name:       item.name || (p ? p.name : '—'),
+          sku:        p ? (p.sku || '') : '',
+          unit_price: _ui && _ui.unit_price != null ? Number(_ui.unit_price) : (item.unit_price ?? item.price ?? 0),
+          quantity:   _ui ? Number(_ui.unit_qty) : (item.quantity ?? item.qty ?? 1),
+          unit:       _ui ? _ui.unit_name : (p ? (p.unit || '') : ''),
+          ...(_ui ? { pack_unit_id: _ui.unit_id, _ratio: Number(_ui.unit_ratio) || 1, base_unit: p ? (p.unit || 'dona') : 'dona' } : {}),
+          // warehouse_id saqlash — addToCart dublikat tekshiruvi uchun zarur
+          warehouse_id:   item.warehouse_id ?? activeWid,
+          warehouse_name: item.warehouse_name ?? activeWhName,
+          barcode:        p ? (p.barcode || '') : '',
+          spic:           p ? (p.mxik_code || p.spic || '') : '',
+          package_code:   p ? String(p.unit_id || p.package_code || '') : '',
+          vat_percent:    p ? (p.vat_percent ?? null) : null,
+          labels:         p ? (p.labels || []) : [],
+        });
+      }
+    });
+
+    // Narx rejimini aniqlash (saqlangan bo'lsa o'sha, bo'lmasa mahsulot narxlaridan topamiz)
+    let detectedMode = saleData.price_mode || null;
+    if (!detectedMode && saleData.items && saleData.items.length > 0) {
+      const firstItem = saleData.items[0];
+      const prod = _prodById(firstItem.product_id);
+      if (prod && prod.wholesale_price && prod.wholesale_price > 0 && prod.sale_price > 0) {
+        const itemPrice = firstItem.unit_price ?? firstItem.price ?? 0;
+        const wholesaleDiff = Math.abs(itemPrice - prod.wholesale_price);
+        const retailDiff    = Math.abs(itemPrice - prod.sale_price);
+        detectedMode = (wholesaleDiff < retailDiff) ? 'wholesale' : 'retail';
+      }
+    }
+    if (detectedMode && detectedMode !== priceMode && PRICE_MODE_TOGGLE && DB.get('showPriceMode', true)) {
+      // faqat UI va priceMode ni o'zgartiramiz, cart narxlarini QAYTA HISOBLAMAYMIZ
+      priceMode = detectedMode;
+      _applyPriceModeUI();
+    }
+
+    _editingSaleId = saleData.id;
+    renderCart();
+    calcTotals();
+    _showEditBanner(saleData.number || `#${saleData.id}`);
+  }
+
+  function _restoreNormalSellBtn() {
+    const sellBtn = document.getElementById('pos-sell-btn');
+    if (sellBtn) {
+      sellBtn.style.background = '';
+      sellBtn.style.boxShadow = '';
+      sellBtn.removeAttribute('data-confirming');
+      sellBtn.setAttribute('onclick', 'POS.sellOrSave()');
+      sellBtn.disabled = cart.length === 0;
+      sellBtn.innerHTML = `<span class="icon">🛒</span> <span class="spc-label">Buyurtmani yakunlash</span>`;
+    }
+    const saveBtn = document.getElementById('pos-save-btn');
+    if (saveBtn) saveBtn.style.display = '';
+  }
+
+  function _showEditBanner(saleNumber) {
+    let banner = document.getElementById('pos-edit-banner');
+    if (!banner) {
+      banner = document.createElement('div');
+      banner.id = 'pos-edit-banner';
+      banner.style.cssText = 'background:#d97706;color:#fff;padding:8px 16px;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:space-between;flex-shrink:0;';
+      const posPage = document.getElementById('page-pos');
+      if (posPage) posPage.insertBefore(banner, posPage.firstChild);
+    }
+    banner.innerHTML = `<span>✏️ Tahrirlash rejimi: ${saleNumber}</span><button onclick="POS.cancelEdit()" style="background:rgba(255,255,255,.2);border:none;color:#fff;padding:3px 10px;border-radius:5px;cursor:pointer;font-size:12px;font-weight:700">✕ Bekor</button>`;
+    banner.style.display = 'flex';
+
+    // Repurpose sell button → amber confirm button
+    const sellBtn = document.getElementById('pos-sell-btn');
+    if (sellBtn) {
+      sellBtn.style.background = '#d97706';
+      sellBtn.style.boxShadow = 'none';
+      sellBtn.setAttribute('onclick', 'POS.confirmEditingSale()');
+      sellBtn.disabled = false;
+      const { total } = calcTotals();
+      sellBtn.innerHTML = `<span class="icon">✅</span> <span class="spc-label">Tasdiqlash</span> <span class="spc-sum">${fmtNum(total)} so'm</span>`;
+    }
+    // Hide save-pending button in edit mode
+    const saveBtn = document.getElementById('pos-save-btn');
+    if (saveBtn) saveBtn.style.display = 'none';
+
+    // Narx rejimi tugmalarini qulflash (tahrirlash paytida o'zgartirib bo'lmaydi)
+    const rBtn = document.getElementById('pm-retail-btn');
+    const wBtn = document.getElementById('pm-wholesale-btn');
+    if (rBtn) { rBtn.disabled = true; rBtn.style.opacity = '0.5'; rBtn.title = 'Tahrirlash rejimida narx rejimi o\'zgartirilmaydi'; }
+    if (wBtn) { wBtn.disabled = true; wBtn.style.opacity = '0.5'; wBtn.title = 'Tahrirlash rejimida narx rejimi o\'zgartirilmaydi'; }
+  }
+
+  function cancelEdit() {
+    _editingSaleId = null;
+    const banner = document.getElementById('pos-edit-banner');
+    if (banner) banner.style.display = 'none';
+    _restoreNormalSellBtn();
+
+    // Narx rejimi tugmalarini qayta yoqish
+    const rBtn = document.getElementById('pm-retail-btn');
+    const wBtn = document.getElementById('pm-wholesale-btn');
+    if (rBtn) { rBtn.disabled = false; rBtn.style.opacity = ''; rBtn.title = ''; }
+    if (wBtn) { wBtn.disabled = false; wBtn.style.opacity = ''; wBtn.title = ''; }
+
+    clearCart();
+  }
+
+  async function confirmEditingSale() {
+    if (!_commitDraft()) return;
+    if (!_editingSaleId) return;
+    if (!cart.length) { Toast.error('Savat bo\'sh'); return; }
+    if (!selectedCustomer) { Toast.error('Avval mijozni tanlang!'); return; }
+
+    const { discount, total } = calcTotals();
+    let paidAmount = PAY_TYPES.reduce((sum, t) =>
+      sum + (parseFloat(document.getElementById(`mix-${t}`)?.value) || 0), 0);
+    const filledTypes = PAY_TYPES.filter(t =>
+      (parseFloat(document.getElementById(`mix-${t}`)?.value) || 0) > 0);
+
+    let effectiveType;
+    if (payType === 'debt' || paidAmount === 0) { effectiveType = 'debt'; paidAmount = 0; }
+    else if (filledTypes.length > 1) effectiveType = 'mixed';
+    else if (filledTypes.length === 1) effectiveType = filledTypes[0];
+    else effectiveType = payType;
+
+    const debtAmount = effectiveType === 'debt' ? total : Math.max(0, total - paidAmount);
+    const saleId = _editingSaleId;
+
+    // Save receipt data before clearing cart
+    const prevDebtSnap = parseFloat(selectedCustomer?.debt ?? selectedCustomer?.balance ?? 0) || 0;
+    const localReceipt = {
+      receipt_number: `#${saleId}`,
+      date: new Date().toISOString(),
+      cashier: DB.get('user')?.name || 'Kassir',
+      customer_name: selectedCustomer?.name || selectedCustomer?.full_name || selectedCustomer?.first_name || '',
+      customer_prev_debt: prevDebtSnap,
+      items: cart.map(i => ({ name: i.name, quantity: i.quantity, unit_price: i.unit_price, total: i.quantity * i.unit_price, unit: i.unit })),
+      total, discount,
+      paid: paidAmount, paid_amount: paidAmount,
+      debt: debtAmount, debt_amount: debtAmount,
+      change: Math.max(0, paidAmount - total),
+      payment_type: effectiveType,
+      paid_cash:    parseFloat(document.getElementById('mix-cash')?.value)     || 0,
+      paid_card:    parseFloat(document.getElementById('mix-card')?.value)     || 0,
+      paid_uzcard:  parseFloat(document.getElementById('mix-uzcard')?.value)   || 0,
+      paid_humo:    parseFloat(document.getElementById('mix-humo')?.value)     || 0,
+      paid_click:   parseFloat(document.getElementById('mix-click')?.value)    || 0,
+      paid_payme:   parseFloat(document.getElementById('mix-payme')?.value)    || 0,
+    };
+
+    const sellBtn = document.getElementById('pos-sell-btn');
+    if (sellBtn) { sellBtn.dataset.confirming = '1'; sellBtn.disabled = true; sellBtn.innerHTML = '⏳ Saqlanmoqda...'; }
+
+    try {
+      const _upd = {
+        status:          'completed',
+        payment_type:    effectiveType,
+        paid_amount:     paidAmount,
+        debt_amount:     debtAmount,
+        discount_amount: discount,
+        customer_id:     selectedCustomer.id,
+        // Savatda o'zgartirilgan tovar/miqdor/narx ham serverga yuborilsin
+        items: cart.map(i => ({
+          product_id:   i.product_id,
+          quantity:     i.quantity,
+          unit_price:   i.unit_price,
+          discount:     0,
+          warehouse_id: i.warehouse_id || null,
+          ...(i.pack_unit_id ? { unit_id: i.pack_unit_id } : {}),
+          ...(i.labels && i.labels.length ? { marking_codes: i.labels } : {}),
+        })),
+        ...(_pharmacy() ? _rxPayload(_rxItems()) : {}),
+        paid_uzum:     parseFloat(document.getElementById('mix-uzum')?.value)     || 0,
+        paid_cashback:   parseFloat(document.getElementById('mix-cashback')?.value) || 0,
+        paid_cash:       parseFloat(document.getElementById('mix-cash')?.value)  || 0,
+        paid_card:       parseFloat(document.getElementById('mix-card')?.value)  || 0,
+        paid_uzcard:     parseFloat(document.getElementById('mix-uzcard')?.value) || 0,
+        paid_humo:       parseFloat(document.getElementById('mix-humo')?.value)   || 0,
+        paid_click:      parseFloat(document.getElementById('mix-click')?.value)  || 0,
+        paid_payme:      parseFloat(document.getElementById('mix-payme')?.value)  || 0,
+      };
+      try {
+        await API.sales.update(saleId, _upd);
+      } catch (e) {
+        // Server tovar qatorlarini (items) qabul qilmasa — to'lovni tasdiqlaymiz, kassirni ogohlantiramiz.
+        // Dorixonada emas: rad etish sababi (retsept, muddat, quti, markirovka) chetlab o'tilmasin
+        if ((e.status === 400 || e.status === 422) && !_pharmacy()) {
+          const { items, ...rest } = _upd;
+          await API.sales.update(saleId, rest);
+          Toast.warn("Server tovar/miqdor o'zgarishini qabul qilmadi, faqat to'lov tasdiqlandi");
+        } else { throw e; }
+      }
+
+      Toast.success('✅ Sotuv tasdiqlandi!');
+      DB.set('_autoPendingIds', DB.get('_autoPendingIds', []).filter(x => String(x) !== String(saleId)));
+      cancelEdit(); // clear cart, restore button, hide banner
+
+      // Print or show receipt (merge localReceipt fields API might not return)
+      let receipt = localReceipt;
+      try {
+        const api = await API.sales.receipt(saleId);
+              if (!api.customer_name) api.customer_name = localReceipt.customer_name;
+        if (!api.cashier && !api.cashier_name) api.cashier = localReceipt.cashier;
+        if (!api.debt && !api.debt_amount) { api.debt = localReceipt.debt; api.debt_amount = localReceipt.debt_amount; }
+        // Oldingi qarz — API qaytarmasa localdan olamiz
+        if (api.customer_prev_debt == null) api.customer_prev_debt = localReceipt.customer_prev_debt;
+        receipt = api;
+      } catch {}
+
+      if (printEnabled) {
+        try { printReceipt(receipt); } catch {}
+      } else {
+        Modal.show('🧾 Chek', `
+          <p style="margin-bottom:10px">Sotuv tasdiqlandi: <strong>${receipt.receipt_number || '#' + saleId}</strong></p>
+          <p style="color:var(--text2)">Jami: <strong>${fmtNum(receipt.total)} so'm</strong></p>
+          <p style="margin-top:6px;font-size:12px;color:var(--text2)">Chekni chop etasizmi?</p>`,
+          [
+            { label: '🖨️ Chop etish', cls: 'btn-teal',    fn: () => { printReceipt(receipt); Modal.close(); } },
+            { label: 'Yopish',         cls: 'btn-outline', fn: Modal.close },
+          ]
+        );
+      }
+
+      // Go back to sales list and refresh it (status now shows Bajarilgan, pencil gone)
+      App.nav('sales');
+      setTimeout(() => Sales.load(), 150);
+
+    } catch (e) {
+      if (_pharmacy() && !e.network) _pharmacyReject(e, () => confirmEditingSale());
+      else Toast.error('Xato: ' + e.message);
+      if (sellBtn) {
+        delete sellBtn.dataset.confirming;
+        sellBtn.disabled = false;
+        sellBtn.innerHTML = `<span class="icon">✅</span> <span class="spc-label">Tasdiqlash</span> <span class="spc-sum">${fmtNum(total)} so'm</span>`;
+      }
+    }
+  }
+
+  // ── PENDING SALE (Wholesale draft) ────────────────────────────────────────
+  async function savePending(auto = false) {
+    if (!_commitDraft()) return false;
+    if (!cart.length) return false;
+    if (!selectedCustomer) {
+      if (!auto) Toast.error('Avval mijozni tanlang!');
+      return false;
+    }
+
+    const { discount, total } = calcTotals();
+    const sellBtn = document.getElementById('pos-sell-btn');
+    if (sellBtn && !auto) { sellBtn.disabled = true; sellBtn.innerHTML = '⏳ Saqlanmoqda...'; }
+
+    try {
+      const _snap = JSON.stringify(cart.map(i => [i.product_id, i.quantity, i.unit_price]));
+      const savedSale = await API.sales.create({
+        items: cart.map(i => ({
+          product_id: i.product_id,
+          quantity:   i.quantity,
+          unit_price: i.unit_price,
+          discount:   0,
+          ...(i.pack_unit_id ? { unit_id: i.pack_unit_id } : {}),
+          ...(i.labels && i.labels.length ? { marking_codes: i.labels } : {}),
+        })),
+        ...(_pharmacy() ? _rxPayload(_rxItems()) : {}),
+        status:          'pending',
+        payment_type:    null,
+        paid_amount:     0,
+        debt_amount:     0,
+        discount_amount: discount,
+        customer_id:     selectedCustomer.id,
+        total_amount:    total,
+        price_mode:      priceMode,
+      });
+      if (auto && savedSale && savedSale.id) {
+        DB.set('_autoPendingIds', [...DB.get('_autoPendingIds', []), savedSale.id]);
+      }
+      Toast.info('💾 Sotuv saqlandi, tasdiqlash kutilmoqda');
+      // So'rov davomida savat o'zgargan bo'lsa (kassir qaytib yangi savat boshlagan) — uni tozalamaymiz
+      const _now = JSON.stringify(cart.map(i => [i.product_id, i.quantity, i.unit_price]));
+      if (_now === _snap) {
+        clearCart();
+        renderContent();
+      }
+      return true;
+    } catch (e) {
+      if (!auto) Toast.error('Xato: ' + e.message);
+      return false;
+    } finally {
+      if (sellBtn && !auto) {
+        sellBtn.disabled = false;
+        sellBtn.innerHTML = `<span class="icon">🛒</span> <span class="spc-label">Buyurtmani yakunlash</span>`;
+      }
+    }
+  }
+
+  // ── SELL OR SAVE — bitta tugma, kontekstga qarab ishlaydi ─────────────────
+  async function sellOrSave() {
+    if (!_commitDraft()) return;
+    if (!cart.length) return;
+    if (!selectedCustomer && _custRequired()) { Toast.error('Avval mijozni tanlang!'); return; }
+
+    // Agar qaytarish rejimida bo'lsak — return logikasini ishlatamiz
+    if (_returnMode) { await submitReturnFromPOS(); return; }
+
+    // To'lov kiritilmasa ham qarzga sotuv sifatida yakunlash (xato emas)
+    // sell() funksiyasi o'zi paidAmount===0 bo'lsa effectiveType='debt' qiladi
+    await sell();
+  }
+
+  function cartIsEmpty() { return cart.length === 0; }
+
+  // ── RETURN MODE (Qaytarish rejimi) ────────────────────────────────────────
+  let _returnMode = false;
+
+  function enterReturnMode() {
+    _returnMode = true;
+    // Savatni tozalaymiz
+    cart = [];
+    _retLots = null;
+    selectedCustomer = null;
+    const custInput = document.getElementById('pos-cust-input');
+    const custClearBtn = document.getElementById('pos-cust-clear');
+    if (custInput) custInput.value = '';
+    if (custClearBtn) custClearBtn.style.display = 'none';
+    PAY_TYPES.forEach(t => { const el = document.getElementById(`mix-${t}`); if (el) el.value = ''; });
+    renderCart();
+    calcTotals();
+    setPayType('cash');
+
+    // Banner ko'rsatamiz
+    let banner = document.getElementById('pos-edit-banner');
+    if (!banner) {
+      banner = document.createElement('div');
+      banner.id = 'pos-edit-banner';
+      banner.style.cssText = 'background:#dc2626;color:#fff;padding:8px 16px;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:space-between;flex-shrink:0;';
+      const posPage = document.getElementById('page-pos');
+      if (posPage) posPage.insertBefore(banner, posPage.firstChild);
+    } else {
+      banner.style.background = '#dc2626';
+    }
+    banner.innerHTML = `<span>🔄 Qaytarish rejimi: tovarlarni savatga qo'shing</span><button onclick="POS.exitReturnMode()" style="background:rgba(255,255,255,.2);border:none;color:#fff;padding:3px 10px;border-radius:5px;cursor:pointer;font-size:12px;font-weight:700">✕ Bekor</button>`;
+    banner.style.display = 'flex';
+
+    // Sell tugmasini qaytarish tugmasiga o'zgartirish
+    const sellBtn = document.getElementById('pos-sell-btn');
+    if (sellBtn) {
+      sellBtn.style.background = '#dc2626';
+      sellBtn.style.boxShadow = 'none';
+      sellBtn.setAttribute('onclick', 'POS.sellOrSave()');
+      sellBtn.disabled = true;
+      sellBtn.innerHTML = `<span class="icon">🔄</span> <span class="spc-label">Qaytarishni amalga oshirish</span>`;
+    }
+
+    // Mijoz tanlash ixtiyoriy ekanligini bildiruvchi hint
+    const custInputEl = document.getElementById('pos-cust-input');
+    if (custInputEl) custInputEl.placeholder = 'Mijoz (ixtiyoriy)';
+
+    Toast.info('🔄 Qaytarish rejimi: tovarlarni savatga qo\'shing');
+  }
+
+  function exitReturnMode() {
+    _returnMode = false;
+
+    // Bannerni yashirish
+    const banner = document.getElementById('pos-edit-banner');
+    if (banner) banner.style.display = 'none';
+
+    // Tugmani tiklash
+    const sellBtn = document.getElementById('pos-sell-btn');
+    if (sellBtn) {
+      sellBtn.style.background = '';
+      sellBtn.style.boxShadow = '';
+      sellBtn.setAttribute('onclick', 'POS.sellOrSave()');
+    }
+
+    // Placeholder qaytarish
+    const custInputEl = document.getElementById('pos-cust-input');
+    if (custInputEl) custInputEl.placeholder = "Noma'lum mijoz";
+
+    clearCart();
+    Toast.info('Qaytarish rejimidan chiqildi');
+  }
+
+  // Dorixona: sotuvsiz qaytarishda tovar yangi partiyaga tushadi — seriya (ixtiyoriy) va yaroqlilik muddati (majburiy)
+  let _retLots = null;   // { savat qatori indeksi: { lot, exp } }
+  function _openReturnLots(onOk) {
+    document.getElementById('retlot-overlay')?.remove();
+    const overlay = document.createElement('div');
+    overlay.id = 'retlot-overlay';
+    overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:9000;display:flex;align-items:center;justify-content:center;';
+    const inp = 'width:100%;padding:8px 10px;border:1.5px solid #e2e8f0;border-radius:8px;font-size:14px;outline:none;';
+    const prev = _retLots || {};
+    const rows = cart.map((i, k) => `
+      <div style="display:grid;grid-template-columns:1.4fr 1fr 1fr;gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid #f1f5f9;">
+        <div style="font-size:14px;font-weight:700;color:#0f172a;">${esc(i.name)}
+          <span style="display:block;font-size:12px;font-weight:600;color:#64748b;">${fmtNum(i.quantity)} ${esc(i.unit || 'dona')}${i.pack_unit_id ? ` (${fmtNum(i.quantity * i._ratio)} ${esc(i.base_unit || 'dona')})` : ''}</span></div>
+        <input data-k="${k}" data-f="lot" placeholder="Seriya (ixtiyoriy)" style="${inp}" value="${esc((prev[k] || {}).lot || '')}"/>
+        <input data-k="${k}" data-f="exp" type="date" title="Yaroqlilik muddati" style="${inp}" value="${esc((prev[k] || {}).exp || '')}"/>
+      </div>`).join('');
+    overlay.innerHTML = `
+      <div style="background:#fff;border-radius:16px;padding:22px 24px;width:640px;max-height:85vh;display:flex;flex-direction:column;box-shadow:0 24px 60px rgba(0,0,0,.25);">
+        <div style="font-size:18px;font-weight:900;color:#0f172a;">Qaytarilayotgan dori partiyasi</div>
+        <div style="font-size:13px;color:#64748b;margin:2px 0 10px;">Qadoqdagi seriya va yaroqlilik muddatini kiriting (muddat majburiy)</div>
+        <div style="overflow-y:auto;flex:1;">${rows}</div>
+        <div id="retlot-error" style="color:#b91c1c;font-size:13px;font-weight:700;min-height:18px;margin-top:8px;"></div>
+        <div style="display:flex;gap:10px;margin-top:6px;">
+          <button type="button" class="rl-cancel" style="flex:1;padding:12px;border-radius:8px;border:1.5px solid #e2e8f0;background:#fff;font-size:14px;font-weight:700;color:#475569;cursor:pointer;">Bekor</button>
+          <button type="button" class="rl-ok" style="flex:2;padding:12px;border-radius:8px;border:none;background:#dc2626;color:#fff;font-size:14px;font-weight:800;cursor:pointer;">Qaytarish</button>
+        </div>
+      </div>`;
+    const close = () => { overlay.remove(); setTimeout(() => focusScan(), 50); };
+    overlay.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } });
+    overlay.addEventListener('click', e => {
+      if (e.target.closest('.rl-cancel')) { close(); return; }
+      if (!e.target.closest('.rl-ok')) return;
+      const lots = {};
+      overlay.querySelectorAll('[data-k]').forEach(el => {
+        const k = el.dataset.k;
+        lots[k] = { ...(lots[k] || {}), [el.dataset.f]: el.value.trim() };
+      });
+      const miss = cart.findIndex((_, k) => !(lots[k] && lots[k].exp));
+      if (miss !== -1) { overlay.querySelector('#retlot-error').textContent = `${cart[miss].name}: yaroqlilik muddatini kiriting`; return; }
+      const past = cart.findIndex((_, k) => lots[k].exp < _todayIso());
+      if (past !== -1) { overlay.querySelector('#retlot-error').textContent = `${cart[past].name}: muddati o'tgan dori qaytarib olinmaydi`; return; }
+      _retLots = lots;
+      close();
+      onOk && onOk();
+    });
+    document.body.appendChild(overlay);
+    setTimeout(() => overlay.querySelector('input')?.focus(), 50);
+  }
+
+  async function submitReturnFromPOS() {
+    if (!cart.length) { Toast.error('Savat bo\'sh. Qaytariladigan tovarlarni qo\'shing'); return; }
+    if (_pharmacy() && !_retLots) { _openReturnLots(() => submitReturnFromPOS()); return; }
+
+    const reason = '';
+    const _d = new Date();
+    const _autoLot = `RET-${_d.getFullYear()}${String(_d.getMonth() + 1).padStart(2, '0')}${String(_d.getDate()).padStart(2, '0')}`;
+    const body = {
+      customer_id: selectedCustomer ? selectedCustomer.id : null,
+      reason,
+      // Qaytarishda server birlik qabul qilmaydi — quti/blister qatori asosiy birlikka (dona) o'tkaziladi
+      items: cart.map((i, k) => ({
+        product_id: i.product_id,
+        quantity:   i.quantity * (i._ratio || 1),
+        unit_price: i._ratio ? i.unit_price / i._ratio : i.unit_price,
+        // Dorixona: yangi partiya seriyasi va muddati; qaytayotgan markirovka kodlari
+        ...(_pharmacy() && _retLots && _retLots[k] ? { lot_number: _retLots[k].lot || _autoLot, expiry_date: _retLots[k].exp } : {}),
+        ...(_pharmacy() && i.labels && i.labels.length ? { marking_codes: i.labels } : {}),
+      })),
+    };
+
+    const sellBtn = document.getElementById('pos-sell-btn');
+    if (sellBtn) { sellBtn.disabled = true; sellBtn.innerHTML = '⏳ Saqlanmoqda...'; }
+
+    try {
+      await API.sales.return(body);
+
+      // Fiskal qaytarish cheki (Hippo yoqilgan bo'lsa)
+      if (typeof Fiscal !== 'undefined' && Fiscal.isEnabled()) {
+        const _refundSum = cart.reduce((s, i) => s + Math.round(i.unit_price * i.quantity), 0);
+        Fiscal.fiscalizeRefund({ paid_cash: _refundSum, paid_card: 0 }, cart.map(i => ({ ...i })))
+          .then(r => {
+            if (r && r.success) Toast.success('🧾 Qaytarish fiskalizatsiya qilindi');
+            else if (r && !r.skipped) Toast.warn('⚠️ Qaytarish fiskalizatsiyasi: ' + (r.error || 'kutilmoqda'));
+          }).catch(() => {});
+      }
+
+      // Qaytarilgan tovarlar omborda qaytarilsin
+      cart.forEach(item => {
+        const p = _prodById(item.product_id);
+        if (p) p.stock += item.quantity * (item._ratio || 1);
+      });
+      await DB.idbPutMany('products', allProducts);
+
+      // Qaytarish chekini yasash (exitReturnMode cart ni tozalaydi, shuning uchun OLDIN yasaymiz)
+      const _now = new Date();
+      const _pad = n => String(n).padStart(2,'0');
+      const _retTotal = cart.reduce((s, i) => s + Math.round(i.unit_price * i.quantity), 0);
+      const _retReceipt = {
+        receipt_number: `RET-${_now.getFullYear()}${_pad(_now.getMonth()+1)}${_pad(_now.getDate())}${_pad(_now.getHours())}${_pad(_now.getMinutes())}`,
+        date:           _now.toISOString(),
+        cashier:        DB.get('user')?.name || 'Kassir',
+        customer_name:  selectedCustomer?.name || selectedCustomer?.full_name || '',
+        items: cart.map(i => ({ name: i.name, quantity: i.quantity, unit_price: i.unit_price, total: Math.round(i.unit_price * i.quantity), unit: i.unit })),
+        total: _retTotal, discount: 0,
+        paid: 0, paid_amount: 0,
+        payment_type: 'return',
+      };
+
+      Toast.success('✅ Qaytarish amalga oshirildi!');
+      exitReturnMode();
+
+      // Chek chiqarish
+      const _tmpl  = DB.get('receiptTemplate', {});
+      const _width = DB.get('printerWidth', '76mm');
+      const _pName = DB.get('printerName', '') || undefined;
+      const _html  = buildReceiptHtml(_retReceipt, _tmpl, _width, true);
+
+      function _doPrint() {
+        if (window.electron) {
+          window.electron.print.receipt(_html, _width, _pName).then(res => {
+            if (res && !res.success) Toast.error('Chek chiqarilmadi: ' + (res.failureReason || res.error || 'Printer xatosi'));
+          }).catch(() => {});
+        } else {
+          const px = _width === '58mm' ? 250 : _width === '80mm' ? 360 : 330;
+          const w = window.open('', '_blank', `width=${px},height=9999,menubar=no,toolbar=no,scrollbars=no`);
+          if (!w) { Toast.error('Pop-up bloklangan'); return; }
+          w.document.open(); w.document.write(_html); w.document.close();
+          w.onload = () => { w.focus(); w.print(); };
+        }
+      }
+
+      if (printEnabled) {
+        try { _doPrint(); } catch {}
+      } else {
+        Modal.show('🔄 Qaytarish cheki', `
+          <p style="margin-bottom:10px;font-weight:600">Qaytarish muvaffaqiyatli amalga oshirildi</p>
+          <p style="color:var(--text2)">Jami: <strong>${fmtNum(_retTotal)} so'm</strong></p>
+          <p style="margin-top:6px;font-size:12px;color:var(--text2)">Chekni chop etasizmi?</p>`,
+          [
+            { label: '🖨️ Chop etish', cls: 'btn-teal',    fn: () => { _doPrint(); Modal.close(); } },
+            { label: 'Yopish',         cls: 'btn-outline', fn: Modal.close },
+          ]
+        );
+      }
+
+      // Qaytarish sahifasiga o'tamiz
+      if (typeof App !== 'undefined') {
+        App.nav('returns');
+        setTimeout(() => { if (typeof Returns !== 'undefined') Returns.load(); }, 300);
+      }
+    } catch (e) {
+      _retLots = null;   // keyingi urinishda seriya/muddat qayta so'raladi
+      if (_pharmacy() && !e.network) _pharmacyReject(e, () => submitReturnFromPOS());
+      else Toast.error('Xato: ' + e.message);
+      if (sellBtn) {
+        sellBtn.disabled = false;
+        sellBtn.innerHTML = `<span class="icon">🔄</span> <span class="spc-label">Qaytarishni amalga oshirish</span>`;
+      }
+    }
+  }
+
+  return {
+    init, addToCart, changeQty, removeItem, editItemPrice, setItemPrice,
+    editItemQty, setItemQty, previewLine, editItemTotal, setItemTotal, clearCart,
+    onSearchInput, clearSearch, searchKey, filterCat,
+    setPayType, fillRemaining, toggleMorePay, togglePrint,
+    printReceipt, buildReceiptHtml,
+    qaOnInput, qaOnKey, qaClear, qaSelect, qaSelectObj,
+    openSearchModal, closeSearchModal, qaWeightChanged, qaSumChanged, qaAddKey, qaAddToCart, qaSetUnit,
+    custOnInput, custOnFocus, custHideDrop, custKeyDown, custSelect, custClear, selectCustomer,
+    openAddCustomerModal,
+    setPriceMode, applyPriceModeVisibility,
+    parkCart, restoreCart,
+    loadFromDB, sell, sellOrSave, savePending, cartIsEmpty, calcTotals, handleScan, parseMarkings, showMarks, removeMark, getCart: () => cart, focusScan, renderContent, renderCart,
+    loadPendingSale, cancelEdit, confirmEditingSale,
+    enterReturnMode, exitReturnMode, submitReturnFromPOS,
+    openAddProductModal, pfGenBarcode, pfBarcodeInput, pfAddRow, pfRemoveRow,
+    changeWarehouse, cycleWarehouse,
+    openKgDialog,
+    switchUnit, openAnalogs,   // dorixona: savatda birlik almashtirish, analoglar
+    openRx: () => _openRxModal('', null),   // dorixona: retsept ma'lumoti (ixtiyoriy)
+    _genBarcodePublic: _genEAN13,
+    _genCardPublic: () => '8888 ' + Math.floor(1000+Math.random()*9000) + ' ' + Math.floor(1000+Math.random()*9000) + ' ' + Math.floor(1000+Math.random()*9000),
+    _restoreCustomerUI,
+  };
+})();

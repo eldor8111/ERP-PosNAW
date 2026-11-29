@@ -1,0 +1,45 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <link rel="stylesheet" href="../../src/renderer/css/main.css">
+</head>
+<body>
+  <div id="page-pos">
+    <div class="soft-section"><div id="pos-fav-bar" class="soft-fav-list"></div></div>
+    <select id="pos-cat-filter"><option value="">Hammasi</option></select>
+    <select id="pos-warehouse-select"></select>
+    <input id="pos-search">
+    <button id="search-clear-btn"></button>
+    <div id="pos-content"></div>
+    <div class="scc-table-wrap"><table><tbody id="cart-items"></tbody></table></div>
+    <div class="soft-grand-total"><button id="pos-shift-btn" class="pos-shift-btn" onclick="Shift.action()" style="display:none"><span class="psh-text"></span></button></div>
+    <span id="cart-count"></span><span id="cart-subtotal"></span><span id="cart-total"></span><span id="cart-change"></span>
+    <input id="cart-change-input">
+    <input id="discount-val"><select id="discount-type"><option value="sum">sum</option><option value="percent">%</option></select>
+    <button id="pos-sell-btn"></button><button id="pos-save-btn"></button>
+    <button id="pm-retail-btn"></button><button id="pm-wholesale-btn"></button>
+    <input id="mix-cash"><input id="mix-card"><input id="mix-uzcard"><input id="mix-humo">
+    <input id="mix-click"><input id="mix-payme"><input id="mix-uzum"><input id="mix-cashback">
+    <input id="pos-cust-input"><button id="pos-cust-clear"></button>
+    <div id="pos-cust-drop"></div><div id="customer-debt-info"></div><div id="spc-customer-info"></div>
+    <div id="spc-cust-name"></div><div id="spc-cust-phone"></div><div id="spc-cust-debt"></div>
+    <div id="print-toggle"></div>
+    <div id="search-modal"><input id="qa-search-input"><div id="qa-dropdown"></div><div id="qa-details">
+      <h2 id="qa-prod-name"></h2><strong id="qa-prod-price"></strong>
+      <div id="qa-inputs-kg"><div id="qa-unit-tabs"></div><label id="qa-weight-label"></label><input id="qa-weight"><input id="qa-sum"><div id="qa-unit-hint"></div></div>
+      <div id="qa-inputs-dona"><input id="qa-qty"></div></div></div>
+  </div>
+  <input id="ret-date-from"><input id="ret-date-to"><table><tbody id="ret-tbody"></tbody></table><span id="ret-total-badge"></span>
+  <div id="toast-container"></div>
+  <div id="modal-overlay" class="hidden"><div id="modal-box"><button id="modal-x"></button>
+    <div id="modal-title"></div><div id="modal-body"></div><div id="modal-actions"></div></div></div>
+  <script src="stubs.js"></script>
+  <script src="../../src/renderer/js/utils.js"></script>
+  <script src="../../src/renderer/js/gs1.js"></script>
+  <script src="../../src/renderer/js/shift.js"></script>
+  <script src="../../src/renderer/js/pos.js"></script>
+  <script src="../../src/renderer/js/returns.js"></script>
+  <script src="spec.js"></script>
+</body>
+</html>

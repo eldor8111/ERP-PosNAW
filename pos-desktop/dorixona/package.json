@@ -1,0 +1,54 @@
+{
+  "name": "e-code-pos",
+  "version": "1.1.23",
+  "description": "E-Code ERP — POS Desktop (dorixona)",
+  "main": "src/main/main.js",
+  "author": "E-Code",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win nsis --x64 --publish never",
+    "test": "electron tests/e2e/main.js"
+  },
+  "dependencies": {
+    "cheerio": "1.2.0",
+    "electron-store": "8.2.0",
+    "electron-updater": "6.8.9"
+  },
+  "devDependencies": {
+    "electron": "28.3.3",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "uz.ecode.pos",
+    "productName": "E-Code POS",
+    "artifactName": "E-Code-POS-Dorixona-Setup-${version}.${ext}",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "perMachine": false
+    },
+    "publish": [
+      {
+        "provider": "generic",
+        "url": "https://savdo.e-code.uz/pos-updates/dorixona/"
+      }
+    ]
+  }
+}

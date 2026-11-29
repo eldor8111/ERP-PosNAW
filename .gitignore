@@ -44,8 +44,8 @@ logs/
 frontend/node_modules/
 frontend/dist/
 frontend/dist-electron/
-pos-desktop/node_modules/
-pos-desktop/dist/
+pos-desktop/*/node_modules/
+pos-desktop/*/dist/
 
 # Large binary files
 *.vsix

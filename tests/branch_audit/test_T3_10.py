@@ -5,18 +5,13 @@ pos-desktop uchun avtomatik test infratuzilmasi yo'q, shu sabab:
      mavjud endpointlarda ishlashini tasdiqlaydi (ko'p korxonali login, nasiya, mijoz,
      Idempotency-Key, return-items, type=IN, /shifts/current, ombor bo'yicha qoldiq, shtrix-kod)
      va ikki korxona izolyatsiyasini tekshiradi.
-  2) pos.js / index.html statik tekshiruvlari (ko'rsatilgan eski xatolar qaytmasligi uchun).
-  3) `node` mavjud bo'lsa — toza funksiyalar (fiscalHeaders, saleKeyFor) ishga tushirib tekshiriladi.
+  2) Eski pos-desktop (renderer/pos.js) o'rniga hozirgi kassa ilovalari keldi: pos-desktop/dokon va
+     pos-desktop/dorixona; ularning o'z e2e testlari bor (`npm test`), xavfsizlik tekshiruvlari test_T0_19 da.
 
 Ishga tushirish (repo ildizidan):
     python -m pytest tests/branch_audit/test_T3_10.py -q -p no:cacheprovider
 """
 import json
-import os
-import re
-import shutil
-import subprocess
-import tempfile
 from decimal import Decimal
 
 import pytest
@@ -29,16 +24,6 @@ from app.models.product import Product
 from app.models.sale import Sale, SaleStatus
 from app.models.user import UserRole, UserWallet
 from app.models.user_company import UserCompany
-
-ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
-POS_JS = os.path.join(ROOT, 'pos-desktop', 'renderer', 'pos.js')
-POS_HTML = os.path.join(ROOT, 'pos-desktop', 'renderer', 'index.html')
-
-
-def _read(path):
-    with open(path, encoding='utf-8') as f:
-        return f.read()
-
 
 # ───────────────────────────── yordamchilar ─────────────────────────────
 
@@ -402,188 +387,3 @@ def test_shift_of_other_company_not_visible(db, world, client):
     sid = sh.json()["id"]
     assert client.login(world.ua).get("/api/shifts/current").json() is None
     assert client.login(world.ua).get(f"/api/shifts/{sid}/z-report").status_code in (403, 404)
-
-
-# ───────────────────── Statik tekshiruvlar: pos.js / index.html ─────────────────────
-
-@pytest.fixture(scope="module")
-def pos():
-    return _read(POS_JS)
-
-
-@pytest.fixture(scope="module")
-def html():
-    return _read(POS_HTML)
-
-
-def _func(src, name):
-    """`function name(` / `async function name(` tanasi (qavslar bo'yicha)."""
-    m = re.search(r'(?:async\s+)?function\s+' + re.escape(name) + r'\s*\(', src)
-    assert m, name
-    # parametrlar qavsini (default `= {}` bo'lishi mumkin) o'tkazib, tana `{` ini topamiz
-    k, pd = m.end(), 1
-    while pd:
-        pd += {'(': 1, ')': -1}.get(src[k], 0)
-        k += 1
-    i = src.index('{', k)
-    depth = 0
-    for j in range(i, len(src)):
-        if src[j] == '{':
-            depth += 1
-        elif src[j] == '}':
-            depth -= 1
-            if depth == 0:
-                return src[m.start():j + 1]
-    raise AssertionError(name)
-
-
-def test_login_handles_company_selection_and_refresh(pos, html):
-    assert 'needs_company_selection' in pos and '/api/auth/select-company' in pos
-    assert 'temp_token' in pos and 'company_id' in pos
-    assert "pos_refresh" in pos and '/api/auth/refresh' in pos
-    # api(): 401 da avval refresh urinadi, keyin login oynasi
-    api_src = _func(pos, 'api')
-    assert 'tryRefreshToken' in api_src and api_src.index('tryRefreshToken') < api_src.index('openLoginModal')
-    assert 'id="companyModal"' in html and 'id="companyChoiceList"' in html
-    # access_token bo'sh bo'lsa saqlanmaydi (Bearer null bo'lmaydi)
-    assert "data.access_token" in _func(pos, 'finishLogin')
-
-
-def test_company_names_written_with_textcontent(pos):
-    src = _func(pos, 'showCompanyChoices')
-    assert 'textContent' in src and 'innerHTML' not in src
-    assert 'textContent' in _func(pos, 'renderCompanyHeader')
-    assert 'innerHTML' not in _func(pos, 'renderCustomerOptions')
-
-
-def test_process_sale_payload_customer_debt_idempotency_warehouse(pos):
-    src = _func(pos, 'processSale')
-    assert 'customer_id: customerId ? Number(customerId) : null' in src
-    assert "payMethod === 'debt' ? (enteredPaid || 0) : (enteredPaid || total)" in src
-    # nasiya + mijozsiz: so'rov yuborilmaydi
-    assert "payMethod === 'debt' && !customerId" in src
-    assert src.index("payMethod === 'debt' && !customerId") < src.index("api('/sales/'")
-    assert 'Nasiya uchun mijoz tanlang' in src
-    assert 'debt_due_date' in src and 'warehouse_id: Number(posWarehouseId)' in src
-    assert "'Idempotency-Key': saleKeyFor(payload)" in src
-    assert "'cash' | 'card' | 'credit'" not in src
-
-
-def test_returns_use_return_items_not_refund(pos):
-    assert '/refund' not in pos
-    src = _func(pos, 'processReturn')
-    assert "/return-items" in src and 'sale_item_id' in src and 'payment_type' in src and "note: 'Qaytarish'" in src
-    assert 'returned_quantity' in _func(pos, '_returnRemaining')
-    assert "api('/sales/' + sale.id)" in _func(pos, 'selectReturnSale')
-
-
-def test_company_info_uses_existing_endpoints_and_no_balance(pos, html):
-    src = _func(pos, 'loadCompanyInfo')
-    assert '/billing/my-company' in src and '/branches/' in src
-    assert 'api(`/companies/${' not in pos and 'branch.balance' not in pos
-    assert 'companyBalance' not in pos and 'companyBalance' not in html
-    assert 'settBranch' not in html and 'Asosiy filial' not in html
-
-
-def test_receipt_template_saved_to_localstorage(pos):
-    src = _func(pos, 'loadReceiptTemplates')
-    assert '/companies/me/receipt_templates' in src
-    assert "localStorage.setItem('erp_receipt_settings'" in src and '_company_id' in src
-    assert 'loadReceiptTemplates()' in _func(pos, 'loadAllData')
-
-
-def test_warehouse_selection_and_products_use_warehouse(pos, html):
-    assert "'&warehouse_id=' + encodeURIComponent(posWarehouseId)" in _func(pos, 'loadProducts')
-    assert "localStorage.setItem('pos_warehouseId'" in pos
-    assert 'id="settWarehouse"' in html
-    assert 'settWarehouse' in _func(pos, 'renderPosWarehouseSelect')
-
-
-def test_barcode_falls_back_to_server_and_keeps_scale_logic(pos):
-    src = _func(pos, 'saleBarcodeKey')
-    assert 'lookupBarcodeOnServer' in src
-    assert "startsWith('21')" in src and "startsWith('22')" in src and 'weightGram / 1000' in src
-    assert '/products/barcode/' in _func(pos, 'lookupBarcodeOnServer')
-    assert '/products/pos-list?limit=50&search=' in _func(pos, 'scheduleServerSearch')
-
-
-def test_customer_search_debounced_limit_20(pos, html):
-    assert '/customers?limit=20&search=' in _func(pos, 'loadCustomers')
-    assert 'setTimeout' in _func(pos, 'customerSearchInput') and '300' in _func(pos, 'customerSearchInput')
-    assert '/customers/?limit=200' not in pos
-    assert 'id="saleCustomerSearch"' in html and 'id="saleCustomerList"' in html
-    assert 'id="debtDueInp"' in html
-
-
-def test_kirim_list_type_IN_and_cashier_hidden(pos):
-    src = _func(pos, 'loadKirimList')
-    assert "type=IN&reference_type=purchase&limit=30" in src
-    assert 'type=in' not in pos and "movements?limit=30" not in pos
-    assert 'canSeeKirim' in src
-    assert "'cashier'" not in re.search(r"const KIRIM_ROLES = \[[^\]]*\]", pos).group(0)
-    assert 'canSeeKirim' in _func(pos, 'switchTab')
-
-
-def test_kassa_stats_from_current_shift(pos):
-    src = _func(pos, 'loadKassaStats')
-    assert "api('/shifts/current')" in src and 'z-report' in src
-    assert "kassaReturnTotal').textContent = '0" not in src
-    assert 'balances' in src
-
-
-def test_reprint_builds_receipt(pos):
-    src = _func(pos, 'reprint')
-    assert "api('/sales/'" in src and 'showReceipt(' in src
-
-
-def test_fiscal_setting_is_persisted_and_header_sent(pos, html):
-    assert 'id="settFactoryId"' in html
-    assert "pos_fiskalSend" in pos and "pos_fiskalId" in pos
-    src = _func(pos, 'fiscalHeaders')
-    assert 'X-Hippo-Factory-Id' in src and "'/shifts/close'" in src and "'/sales/'" in src
-    assert 'fiscalHeaders(path, opts.method)' in _func(pos, 'api')
-    save = _func(pos, 'saveSettings')
-    assert 'CFG.fiscal = settingsToggles.fiscal' in save and 'pos_fiskalSend' in save
-
-
-def test_no_new_unescaped_interpolations_and_no_node_api(pos):
-    assert 'require(' not in pos and 'ipcRenderer' not in pos
-    # T0.19 bilan mos: qaytarish ro'yxatidagi onclick kodlash saqlangan
-    assert ".replace(/'/g, '%27')" in pos
-
-
-# ───────────────────── node bilan toza funksiyalar ─────────────────────
-
-def _node():
-    cand = shutil.which('node') or os.environ.get('NODE_BIN')
-    return cand if cand and os.path.exists(cand) else None
-
-
-@pytest.mark.skipif(_node() is None, reason='node topilmadi')
-def test_fiscal_headers_and_sale_key_runtime(pos):
-    snippet = _func(pos, 'fiscalHeaders') + '\n' + _func(pos, 'newSaleKey') + '\n' + _func(pos, 'saleKeyFor')
-    code = f"""
-let CFG = {{ fiscal: true, fiskalId: 'F-77' }};
-let _saleKey = {{ sig: '', key: '' }};
-{snippet}
-const out = {{
-  sale: fiscalHeaders('/sales/', 'POST'),
-  get: fiscalHeaders('/sales/', 'GET'),
-  ret: fiscalHeaders('/sales/5/return-items', 'POST'),
-  close: fiscalHeaders('/shifts/close', 'POST'),
-  close2: fiscalHeaders('/shifts/12/close', 'POST'),
-}};
-CFG.fiscal = false;
-out.off = fiscalHeaders('/sales/', 'POST');
-const k1 = saleKeyFor({{a: 1}}), k2 = saleKeyFor({{a: 1}}), k3 = saleKeyFor({{a: 2}});
-out.same = k1 === k2; out.diff = k1 !== k3; out.len = k1.length > 8;
-console.log(JSON.stringify(out));
-"""
-    with tempfile.TemporaryDirectory() as tmp:
-        p = subprocess.run([_node(), '-e', code], cwd=tmp, capture_output=True, text=True, timeout=60)
-    assert p.returncode == 0, p.stderr
-    res = json.loads(p.stdout.strip().splitlines()[-1])
-    assert res['sale'] == {'X-Hippo-Factory-Id': 'F-77'} and res['get'] == {} and res['ret'] == {}
-    assert res['close'] == res['close2'] == {'X-Hippo-Factory-Id': 'F-77'}
-    assert res['off'] == {}
-    assert res['same'] and res['diff'] and res['len']
