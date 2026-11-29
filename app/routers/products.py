@@ -415,6 +415,8 @@ def get_product_variants(
 
 
 @router.get("/", response_model=List[ProductListOut])
+# "/api/products" (oxirida "/" siz) ham to'g'ridan-to'g'ri: 307 qayta yo'naltirish har qidiruvni ikki marta yuborardi
+@router.get("", response_model=List[ProductListOut], include_in_schema=False)
 def list_products(
         search: Optional[str] = Query(None, description="Nomi yoki SKU bo'yicha qidiruv"),
         category_id: Optional[int] = Query(None),

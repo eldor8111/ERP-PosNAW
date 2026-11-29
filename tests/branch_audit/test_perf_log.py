@@ -57,3 +57,10 @@ def test_periodic_stat(cap, monkeypatch):
     perf_log._record("GET /api/restaurant/offline/bootstrap", 40)
     stat = [x for x in cap.lines if x.startswith("STAT")]
     assert any("/api/restaurant/offline/bootstrap" in x for x in stat)
+
+
+def test_products_list_without_trailing_slash_no_redirect(client, mk):
+    c = mk.company()
+    u = mk.user(c)
+    res = client.login(u).get("/api/products?limit=5", follow_redirects=False)
+    assert res.status_code == 200, res.status_code
