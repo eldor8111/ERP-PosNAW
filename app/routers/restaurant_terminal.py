@@ -65,7 +65,7 @@ def _out(db: Session, t: RestaurantTerminal) -> dict:
 class TerminalIn(BaseModel):
     branch_id: Optional[int] = None
     name: str
-    kind: str = "waiter"          # waiter | kiosk | board
+    kind: str = "waiter"          # waiter | kiosk | board | pos (E-Code POS Restoran kassasi)
 
 
 @router.get("")
@@ -88,9 +88,11 @@ def create_terminal(payload: TerminalIn, db: Session = Depends(get_db),
     if db.query(RestaurantTerminal).filter(RestaurantTerminal.company_id == user.company_id,
                                            RestaurantTerminal.revoked_at.is_(None)).count() >= 50:
         raise HTTPException(status_code=400, detail="Faol planshetlar soni 50 tadan oshmasin")
-    if payload.kind not in ("waiter", "kiosk", "board"):
-        raise HTTPException(status_code=400, detail="Qurilma turi: waiter, kiosk yoki board")
-    if payload.kind == "waiter":
+    if payload.kind not in ("waiter", "kiosk", "board", "pos"):
+        raise HTTPException(status_code=400, detail="Qurilma turi: waiter, kiosk, board yoki pos")
+    if payload.kind == "pos":
+        pass                                                                   # kassa: tarif limitiga kirmaydi
+    elif payload.kind == "waiter":
         from app.services.restaurant_tariff import check_waiter_devices
         check_waiter_devices(db, user.company_id)                              # R9.1: tarif limiti
     else:
@@ -152,9 +154,9 @@ def _membership(db: Session, user: User, company_id: int):
     return None
 
 
-def _eligible(db: Session, t: RestaurantTerminal, user: User, settings: dict):
-    """Xodim shu planshetda ishlay oladimi: (rol, huquqlar) yoki None."""
-    if user.status != UserStatus.active or not user.pin_hash or user.role in MOBILE_ONLY_ROLES:
+def _eligible(db: Session, t: RestaurantTerminal, user: User, settings: dict, need_pin: bool = True):
+    """Xodim shu planshetda ishlay oladimi: (rol, huquqlar) yoki None. need_pin=False — kod bilan kirish."""
+    if user.status != UserStatus.active or (need_pin and not user.pin_hash) or user.role in MOBILE_ONLY_ROLES:
         return None
     m = _membership(db, user, t.company_id)
     if m is None:
@@ -237,13 +239,111 @@ def terminal_login(request: Request, payload: PinLoginIn, x_terminal_token: Opti
         raise HTTPException(status_code=401, detail="PIN noto'g'ri")
     with svc._PIN_LOCK:
         svc._PIN_FAILS.pop(user.id, None)
+    return _issue_session(db, request, t, user, m, "REST_TERMINAL_LOGIN")
+
+
+def _issue_session(db: Session, request: Request, t: RestaurantTerminal, user: User, m, action: str) -> dict:
+    """Qurilmaga bog'langan sessiya tokeni (`term` claim: qurilma bekor qilinsa darhol yaroqsiz), 12 soat."""
+    from app.core.security import create_access_token
+    from app.routers.auth import _user_out_in_company
     role, perms = m
     t.last_used_at = _now()
     token = create_access_token({"sub": str(user.id), "role": role.value, "company_id": t.company_id, "term": t.id},
                                 expires_delta=timedelta(hours=SESSION_HOURS))
     user_out = _user_out_in_company(db, user, t.company_id, role, perms)
-    log_action(db=db, action="REST_TERMINAL_LOGIN", entity_type="user", entity_id=user.id, user_id=user.id,
+    log_action(db=db, action=action, entity_type="user", entity_id=user.id, user_id=user.id,
                ip_address=request.client.host if request.client else None, new_values={"terminal_id": t.id})
     db.commit()
     return {"access_token": token, "user": user_out.model_dump(mode="json"), "branch_id": t.branch_id,
-            "expires_in": SESSION_HOURS * 3600}
+            "company_id": t.company_id, "expires_in": SESSION_HOURS * 3600}
+
+
+# ───────────────────────── kod bilan kirish (kassa, planshet) ─────────────────────────
+
+CODE_MAX_FAILS = 10
+CODE_LOCK_MINUTES = 5
+
+
+class CodeLoginIn(BaseModel):
+    code: str
+
+
+def _code_fails(db: Session, terminal_id: int) -> int:
+    """Shu qurilmadagi oxirgi xato kodlar (5 daqiqa ichida, oxirgi muvaffaqiyatli kirishdan keyin)."""
+    from app.models.audit_log import AuditLog
+    edge = (_now() - timedelta(minutes=CODE_LOCK_MINUTES)).replace(tzinfo=None)
+    last_ok = (db.query(AuditLog.created_at).filter(AuditLog.action == "REST_CODE_LOGIN_DEVICE",
+                                                    AuditLog.entity_id == terminal_id, AuditLog.created_at >= edge)
+               .order_by(AuditLog.created_at.desc()).first())
+    since = max(edge, last_ok[0].replace(tzinfo=None)) if last_ok and last_ok[0] else edge
+    return db.query(AuditLog.id).filter(AuditLog.action == "REST_CODE_FAIL", AuditLog.entity_id == terminal_id,
+                                        AuditLog.created_at > since).count()
+
+
+@public.get("/info")
+@limiter.limit("60/minute")
+def terminal_info(request: Request, x_terminal_token: Optional[str] = Header(None), db: Session = Depends(get_db)):
+    """Qurilma qaysi korxona va filialga ulangan (kassa qulf ekrani uchun)."""
+    from app.models.restaurant import RestaurantStaffCode
+    t = _terminal(db, x_terminal_token, kinds=("pos", "waiter"))
+    c = db.get(Company, t.company_id)
+    b = db.get(Branch, t.branch_id)
+    codes = db.query(RestaurantStaffCode.id).filter(RestaurantStaffCode.company_id == t.company_id).count()
+    return {"terminal": t.name, "kind": t.kind, "company_id": t.company_id, "company": c.name if c else None,
+            "branch_id": t.branch_id, "branch": b.name if b else None, "codes": codes}
+
+
+@public.post("/code-login")
+@limiter.limit("30/minute")
+def terminal_code_login(request: Request, payload: CodeLoginIn, x_terminal_token: Optional[str] = Header(None),
+                        db: Session = Depends(get_db)):
+    """Kod bilan kirish: kod faqat shu qurilma ulangan korxona ichida qidiriladi. 10 ta xato kod: 5 daqiqa blok."""
+    from app.services import restaurant_codes as codes
+    t = _terminal(db, x_terminal_token, kinds=("pos", "waiter"))
+    code = codes.normalize(payload.code)
+    if _code_fails(db, t.id) >= CODE_MAX_FAILS:
+        raise HTTPException(status_code=429, detail=f"Xato kod ko'p kiritildi. {CODE_LOCK_MINUTES} daqiqadan keyin urinib ko'ring")
+    settings = svc.settings_for(db, t.company_id)
+    user = codes.find_user(db, t.company_id, code)
+    m = _eligible(db, t, user, settings, need_pin=False) if user is not None else None
+    if m is None:
+        log_action(db=db, action="REST_CODE_FAIL", entity_type="restaurant_terminal", entity_id=t.id, user_id=None,
+                   company_id=t.company_id, branch_id=t.branch_id,
+                   ip_address=request.client.host if request.client else None)
+        db.commit()
+        raise HTTPException(status_code=401, detail="Kod noto'g'ri")
+    log_action(db=db, action="REST_CODE_LOGIN_DEVICE", entity_type="restaurant_terminal", entity_id=t.id,
+               user_id=user.id, company_id=t.company_id, branch_id=t.branch_id)
+    return _issue_session(db, request, t, user, m, "REST_CODE_LOGIN")
+
+
+# ───────────────────────── kodlarni boshqarish (ERP) ─────────────────────────
+
+class StaffCodeIn(BaseModel):
+    code: str
+
+
+@router.get("/staff-codes")
+def list_staff_codes(db: Session = Depends(get_db), user: User = Depends(require_roles(*MANAGE_ROLES))):
+    from app.services import restaurant_codes as codes
+    return codes.staff(db, user.company_id)
+
+
+@router.put("/staff-codes/{user_id}")
+def put_staff_code(user_id: int, payload: StaffCodeIn, db: Session = Depends(get_db),
+                   user: User = Depends(require_roles(*MANAGE_ROLES))):
+    from app.services import restaurant_codes as codes
+    row = codes.set_code(db, user.company_id, user_id, payload.code, user.id)
+    log_action(db=db, action="REST_STAFF_CODE_SET", entity_type="user", entity_id=user_id, user_id=user.id,
+               new_values={"code_len": row.code_len})
+    db.commit()
+    return {"ok": True, "user_id": user_id, "code_len": row.code_len}
+
+
+@router.delete("/staff-codes/{user_id}")
+def delete_staff_code(user_id: int, db: Session = Depends(get_db), user: User = Depends(require_roles(*MANAGE_ROLES))):
+    from app.services import restaurant_codes as codes
+    if codes.remove_code(db, user.company_id, user_id):
+        log_action(db=db, action="REST_STAFF_CODE_REMOVE", entity_type="user", entity_id=user_id, user_id=user.id)
+        db.commit()
+    return {"ok": True}

@@ -288,3 +288,23 @@ class RestaurantMenuPeriodRule(Base):
     pct = Column(Numeric(5, 2), nullable=True)
 
     period = relationship("RestaurantMenuPeriod", back_populates="rules")
+
+
+class RestaurantStaffCode(Base):
+    """Kassa (E-Code POS Restoran) va planshetga tez kirish kodi: 1-6 raqam (1, 07, 1234). Korxona ichida noyob;
+    qurilma bitta korxona/filialga bog'langani uchun boshqa restorandagi xuddi shu kod bilan to'qnashmaydi.
+    Kodning o'zi saqlanmaydi: HMAC-SHA256(SECRET_KEY, "company_id:code")."""
+    __tablename__ = "restaurant_staff_codes"
+
+    id = Column(Integer, primary_key=True, index=True)
+    company_id = Column(Integer, ForeignKey("companies.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    code_hash = Column(String(64), nullable=False)
+    code_len = Column(Integer, nullable=False)
+    updated_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    updated_at = Column(DateTime, default=_now)
+
+    __table_args__ = (
+        UniqueConstraint("company_id", "code_hash", name="uq_rest_staff_code"),
+        UniqueConstraint("company_id", "user_id", name="uq_rest_staff_code_user"),
+    )

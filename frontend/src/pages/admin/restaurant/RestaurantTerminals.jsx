@@ -14,6 +14,72 @@ const btnGhost = 'inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border b
 
 const timeFmt = iso => (iso ? new Date(iso).toLocaleString('uz-UZ', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '');
 
+// Kassaga (E-Code POS Restoran) va planshetga kod bilan kirish: xodimga 1-6 raqamli kod. Korxona ichida noyob;
+// kassa qurilmasi bitta restoran va filialga ulangani uchun boshqa restorandagi xuddi shu kod bilan to'qnashmaydi.
+function StaffCodes({ t }) {
+  const [rows, setRows] = useState(null);
+  const [edit, setEdit] = useState(null);     // {user_id, name}
+  const [code, setCode] = useState('');
+  const [saving, setSaving] = useState(false);
+  const load = useCallback(() => {
+    api.get('/restaurant/terminals/staff-codes').then(r => setRows(r.data)).catch(() => setRows([]));
+  }, []);
+  useEffect(() => { load(); }, [load]);
+  const save = async () => {
+    setSaving(true);
+    try {
+      await api.put(`/restaurant/terminals/staff-codes/${edit.user_id}`, { code });
+      toast.success(t('restTerm.codeSaved'));
+      setEdit(null); setCode(''); load();
+    } catch (err) {
+      const d = err.response?.data?.detail;
+      toast.error((typeof d === 'object' ? d?.message : d) || t('restTerm.failed'));
+    }
+    setSaving(false);
+  };
+  const remove = async row => {
+    if (!window.confirm(t('restTerm.codeRemoveConfirm', { name: row.name }))) return;
+    try { await api.delete(`/restaurant/terminals/staff-codes/${row.user_id}`); load(); }
+    catch (err) { toast.error(err.response?.data?.detail || t('restTerm.failed')); }
+  };
+  if (rows === null) return null;
+  return (
+    <div className="bg-white border border-slate-200 rounded-xl">
+      <div className="px-4 py-2.5 border-b border-slate-100">
+        <div className="text-sm font-bold text-slate-800">{t('restTerm.codesTitle')}</div>
+        <p className="text-xs text-slate-500 mt-0.5">{t('restTerm.codesHint')}</p>
+      </div>
+      <div className="divide-y divide-slate-100">
+        {rows.length === 0 && <div className="px-4 py-6 text-center text-sm text-slate-400">{t('restTerm.codesNone')}</div>}
+        {rows.map(row => (
+          <div key={row.user_id} className="px-4 py-2.5 flex items-center gap-3 text-sm">
+            <span className="font-semibold text-slate-800">{row.name}</span>
+            <span className="text-xs text-slate-500">{row.role}</span>
+            <span className={`ml-auto font-mono text-sm ${row.has_code ? 'text-slate-800' : 'text-slate-400'}`}>
+              {row.has_code ? '•'.repeat(row.code_len || 4) : t('restTerm.codeNo')}
+            </span>
+            {edit?.user_id === row.user_id ? (
+              <div className="flex items-center gap-1.5">
+                <input autoFocus inputMode="numeric" maxLength={6} value={code}
+                       onChange={e => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                       onKeyDown={e => { if (e.key === 'Enter' && code) save(); if (e.key === 'Escape') setEdit(null); }}
+                       className="w-24 px-2 py-1.5 border border-slate-300 rounded-lg text-sm font-mono tracking-widest" placeholder="1234" />
+                <button className={btnPrimary} disabled={saving || !code} onClick={save}>{t('restTerm.codeSave')}</button>
+                <button className={btnGhost} onClick={() => setEdit(null)}>{t('common.cancel')}</button>
+              </div>
+            ) : (
+              <div className="flex items-center gap-1.5">
+                <button className={btnGhost} onClick={() => { setEdit(row); setCode(''); }}>{row.has_code ? t('restTerm.codeChange') : t('restTerm.codeGive')}</button>
+                {row.has_code && <button className="p-1.5 text-slate-400 hover:text-rose-600" title={t('restTerm.codeRemove')} onClick={() => remove(row)}><Trash2 className="w-4 h-4" /></button>}
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export default function RestaurantTerminals() {
   const { t } = useLang();
   const { branches, currentBranchId, assignedBranchId } = useBranch();
@@ -109,6 +175,8 @@ export default function RestaurantTerminals() {
         )}
         <p className="text-xs text-slate-500">{t('restTerm.pinHint')}</p>
       </div>
+
+      <StaffCodes t={t} />
 
       {st && (
         <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-2">
