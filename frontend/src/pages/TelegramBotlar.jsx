@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import LandingLayout from '../components/LandingLayout'
-import { useLang } from '../i18n'
+import { useLang } from '../context/LangContext'
 import { useSeo } from '../hooks/useSeo'
 import { MessageCircleHeart } from 'lucide-react'
 

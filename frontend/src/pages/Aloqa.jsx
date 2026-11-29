@@ -1,6 +1,6 @@
 import { useNavigate } from 'react-router-dom'
 import LandingLayout from '../components/LandingLayout'
-import { useLang } from '../i18n'
+import { useLang } from '../context/LangContext'
 import { useSeo } from '../hooks/useSeo'
 import { Clock, MapPin, MessageCircleHeart, Phone, Send, ArrowRight } from 'lucide-react'
 
