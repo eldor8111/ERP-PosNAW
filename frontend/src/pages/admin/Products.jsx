@@ -28,6 +28,7 @@ import SizeMatrixModal from './products/SizeMatrixModal';
 import useCompanyFeatures from '../../hooks/useCompanyFeatures';
 // Restoran: taomlar, yarim tayyor, ingredientlar, tex kartalar, qo'shimchalar va sexlar shu sahifadagi "Menyu" tabida
 const RestaurantMenu = lazy(() => import('./restaurant/RestaurantMenu'));
+import RecipeEditor from './products/RecipeEditor';
 import PharmacyProductModal, { SubstancePicker, CONTROL_CLASSES, DOSAGE_FORMS, emptyPack, packLevels, packPrices, packToUnits, packSummary } from '../../components/PharmacyProductModal';
 import {
   PHARMA_IMPORT_FIELDS, PHARMA_NUM_KEYS, cleanPharmaNum, pharmaMapHeader, pharmaImportPreview, downloadPharmacyTemplate,
@@ -794,9 +795,14 @@ export default function Products() {
     return String(detail);
   };
 
+  // restoran: taom / yarim tayyor tarkibi (tex karta) shu formada; mahsulot saqlangach yoziladi
+  const recipeRef = useRef(null);
+
   const handleSave = async (e) => {
     e.preventDefault();
     if (!form.name?.trim()) { setError(t('product.enterNameError')); return; }
+    const recipe = restOn && ['dish', 'semi'].includes(form.item_kind) ? recipeRef.current : null;
+    if (recipe?.dirty && recipe.error) { setError(recipe.error); return; }
     const restNoSale = restOn && ['ingredient', 'semi'].includes(form.item_kind);   // sotilmaydi
     if (!form.barcode?.trim() && !restOn) { setError(t('product.enterBarcodeError')); return; }
     if (!restNoSale && (form.sale_price === '' || form.sale_price === null || form.sale_price === undefined)) {
@@ -880,10 +886,21 @@ export default function Products() {
         payload.initial_stock = form.initial_stock !== '' ? Number(form.initial_stock) : 0;
         payload.initial_warehouse_id = form.initial_warehouse_id ? Number(form.initial_warehouse_id) : undefined;
       }
+      let savedRes;
       if (modal === 'add') {
-        await api.post('/products', payload);
+        savedRes = await api.post('/products', payload);
       } else {
-        await api.put(`/products/${selected.id}`, payload);
+        savedRes = await api.put(`/products/${selected.id}`, payload);
+      }
+      // tex karta: ingredientlar taomga biriktiriladi (sotilganda qoldig'idan ayriladi)
+      const savedId = savedRes?.data?.id || selected?.id;
+      if (recipe?.dirty && recipe.body.items.length && savedId) {
+        try {
+          await api.put(`/restaurant/menu/items/${savedId}/card`, recipe.body);
+          toast.success(tf('restRecipe.saved', 'Tarkib saqlandi'));
+        } catch (err) {
+          toast.error(`${tf('restRecipe.saveFailed', 'Tarkib saqlanmadi')}: ${err.response?.data?.detail || err.message}`);
+        }
       }
       if (effectiveType === 'sell') {
         toast.success(t('product.componentSavedMsg', { name: form.conversion_source_name }));
@@ -3882,7 +3899,7 @@ export default function Products() {
                     {/* Row 1: Tan + Ulgurji */}
                     {restOn && form.item_kind === 'dish' && (
                       <p className="text-xs text-slate-600 bg-white border border-slate-200 rounded-lg px-3 py-2">
-                        {tf('restProd.dishCostHint', "Taom tannarxi tex kartadan hisoblanadi: saqlagach Restoran, Menyu va tex kartalar bo'limida tarkibini kiriting.")}
+                        {tf('restProd.dishCostHint2', "Taom tannarxi tarkibidan hisoblanadi: quyidagi Tarkib bo'limida ingredientlarni biriktiring.")}
                       </p>
                     )}
                     <div className={`grid grid-cols-1 ${restOn ? '' : 'sm:grid-cols-2'} gap-4`}>
@@ -3986,6 +4003,12 @@ export default function Products() {
                     </div>
                   )}
                 </div>
+
+                {/* Restoran: taom / yarim tayyor tarkibi (yangi va tahrirlanayotgan mahsulotda) */}
+                {restOn && ['dish', 'semi'].includes(form.item_kind) && (
+                  <RecipeEditor key={modal === 'edit' ? `e${selected?.id}` : 'new'} productId={modal === 'edit' ? selected?.id : null}
+                    kind={form.item_kind} unit={form.unit} salePrice={form.sale_price} stateRef={recipeRef} tf={tf} />
+                )}
 
                 {/* T4.3: filial narxlari (faqat tahrirda, rahbariyat uchun) */}
                 {modal === 'edit' && selected?.id && form.product_type !== 'sell' && BRANCH_PRICE_ROLES.includes(String(authUser?.role?.value ?? authUser?.role ?? '')) && (

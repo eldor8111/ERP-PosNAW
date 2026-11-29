@@ -298,3 +298,15 @@ def test_i18n_keys_in_all_languages():
         d = _read(f'frontend/src/i18n/{lang}.js')
         for k in keys:
             assert d.count(f"'{k}':") == 1, (lang, k)
+
+
+def test_product_form_has_recipe_editor():
+    """Mahsulot qo'shish va tahrirlash formasida taom / yarim tayyor tarkibi: ingredient biriktiriladi, saqlangach
+    tex karta PUT /restaurant/menu/items/{id}/card bilan yoziladi (taom sotilganda ingredient qoldig'idan ayriladi)."""
+    products = _read('frontend/src/pages/admin/Products.jsx')
+    assert "import RecipeEditor from './products/RecipeEditor'" in products
+    assert "<RecipeEditor" in products and "productId={modal === 'edit' ? selected?.id : null}" in products
+    assert "/restaurant/menu/items/${savedId}/card" in products
+    editor = _read('frontend/src/pages/admin/products/RecipeEditor.jsx')
+    for token in ("kind: 'ingredient,semi,goods'", "/restaurant/menu/items/${productId}/card", "gross_qty", "output_qty"):
+        assert token in editor, token
