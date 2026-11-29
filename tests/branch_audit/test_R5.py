@@ -334,3 +334,79 @@ def test_partial_cancel_draft_reduces_quantity(rp, client):
     res = cl.post(f"{O}/{oid}/items/{iid}/cancel", json={"quantity": 1})           # qoralama: sabab va tasdiq kerak emas
     assert res.status_code == 200, res.text
     assert [(i["status"], i["quantity"]) for i in res.json()["items"]] == [("draft", 2.0)]
+
+
+def _customer(cl, oid, name="Ali", phone="901112233", address=None):
+    c = cl.post("/api/restaurant/customers", json={"name": name, "phone": phone, "address": address})
+    assert c.status_code == 201, c.text
+    r = cl.put(f"/api/restaurant/orders/{oid}/customer", json={"customer_id": c.json()["id"]})
+    assert r.status_code == 200, r.text
+    return c.json()
+
+
+def test_debt_sale_full_and_partial(rp, client, db):
+    """Qarzga savdo: to'lovsiz (hammasi qarz) va qisman (naqd + qolgani qarz). Mijozsiz rad, kassaga faqat naqd kiradi."""
+    from app.models.customer import Customer
+    cl = client.login(rp.admin)
+    oid = rp.ready_check(cl, {"product_id": rp.cola.id, "quantity": 2})
+    total = cl.get(f"{O}/{oid}").json()["total"]
+    r = cl.post(f"{O}/{oid}/pay", json={"payments": [], "debt": True})
+    assert r.status_code == 400 and r.json()["detail"]["code"] == "DEBT_NEEDS_CUSTOMER"
+    assert _pay(cl, oid, []).status_code == 400                      # qarz belgisisiz to'lov kerak
+    cust = _customer(cl, oid, address="Chilonzor 5")
+    assert cust["address"] == "Chilonzor 5" and cust["debt_balance"] == 0
+    r = cl.post(f"{O}/{oid}/pay", json={"payments": [], "debt": True})
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert out["status"] == "paid" and out["payments"] == [{"type": "debt", "amount": total, "reference": None, "terminal_id": None}]
+    sale = db.get(Sale, out["sale"]["id"])
+    assert sale.payment_type.value == "debt" and sale.customer_id == cust["id"]
+    assert D(str(db.get(Customer, cust["id"]).debt_balance)) == D(str(total))
+    db.refresh(rp.wallet)
+    assert rp.wallet.balance == D("0")
+    # qisman: 5 000 naqd, qolgani qarz
+    oid2 = rp.ready_check(cl, {"product_id": rp.cola.id, "quantity": 2})
+    cl.put(f"/api/restaurant/orders/{oid2}/customer", json={"customer_id": cust["id"]})
+    total2 = cl.get(f"{O}/{oid2}").json()["total"]
+    r = cl.post(f"{O}/{oid2}/pay", json={"payments": [{"type": "cash", "amount": 5000}], "debt": True})
+    assert r.status_code == 200, r.text
+    assert [p["type"] for p in r.json()["payments"]] == ["cash", "debt"]
+    assert r.json()["payments"][1]["amount"] == total2 - 5000
+    assert D(str(db.get(Customer, cust["id"]).debt_balance)) == D(str(total + total2 - 5000))
+    db.refresh(rp.wallet)
+    assert rp.wallet.balance == D("5000")
+    # to'liq to'langan bo'lsa qarz belgisi qarz yozmaydi
+    oid3 = rp.ready_check(cl, {"product_id": rp.cola.id})
+    cl.put(f"/api/restaurant/orders/{oid3}/customer", json={"customer_id": cust["id"]})
+    t3 = cl.get(f"{O}/{oid3}").json()["total"]
+    r = cl.post(f"{O}/{oid3}/pay", json={"payments": [{"type": "card", "amount": t3}], "debt": True})
+    assert r.status_code == 200 and [p["type"] for p in r.json()["payments"]] == ["card"]
+
+
+def test_debt_respects_credit_limit(rp, client, db):
+    from app.models.customer import Customer
+    cl = client.login(rp.admin)
+    oid = rp.ready_check(cl, {"product_id": rp.cola.id, "quantity": 2})
+    cust = _customer(cl, oid)
+    c = db.get(Customer, cust["id"])
+    c.debt_limit = D("1000")
+    rp.c.credit_limit_scope = "all"                 # korxona sozlamasi: limit oddiy mijozlarga ham
+    db.commit()
+    r = cl.post(f"{O}/{oid}/pay", json={"payments": [], "debt": True})
+    assert r.status_code == 400, r.text
+    assert cl.get(f"{O}/{oid}").json()["status"] != "paid"
+
+
+def test_kassa_delivery_order_details_and_fee(rp, client):
+    """Kassadan yetkazish: manzil, telefon, yetkazish narxi chek jamiga qo'shiladi; boshqa turdagi chekka rad."""
+    cl = client.login(rp.admin)
+    oid = cl.post(O, json={"order_type": "delivery", "branch_id": rp.b.id}).json()["id"]
+    cl.post(f"{O}/{oid}/items", json={"items": [{"product_id": rp.cola.id, "quantity": 2}]})
+    r = cl.patch(f"{O}/{oid}", json={"delivery_address": "Yunusobod 4-12", "contact_phone": "+998901234567", "delivery_fee": 15000})
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert out["delivery_address"] == "Yunusobod 4-12" and out["contact_phone"] == "+998901234567"
+    assert out["delivery_fee"] == 15000 and out["total"] == out["subtotal"] + 15000
+    assert cl.patch(f"{O}/{oid}", json={"delivery_fee": -1}).status_code == 400
+    dine = rp.open(cl, 0)["id"]
+    assert cl.patch(f"{O}/{dine}", json={"delivery_fee": 5000}).status_code == 400

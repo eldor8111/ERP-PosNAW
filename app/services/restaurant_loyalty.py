@@ -107,7 +107,8 @@ def customer_card(db: Session, c: Customer, settings: dict, st: Optional[dict] =
     from app.services.loyalty_service import get_loyalty_rules, tier_for
     rules = get_loyalty_rules(db, c.company_id)
     s = st if st is not None else stats(db, c.company_id, [c.id]).get(c.id)
-    return {"id": c.id, "name": c.name, "phone": c.phone, "card_number": c.card_number,
+    return {"id": c.id, "name": c.name, "phone": c.phone, "card_number": c.card_number, "address": c.address,
+            "debt_balance": _f(c.debt_balance or 0),
             "bonus_balance": _f(c.bonus_balance), "loyalty_points": int(c.loyalty_points or 0),
             "points_value": _f(Decimal(str(c.loyalty_points or 0)) * rules.point_value),
             "tier": tier_for(c.loyalty_points, rules), "cashback_percent": _f(c.cashback_percent),
@@ -143,7 +144,7 @@ def get_customer(db: Session, company_id: int, customer_id: int) -> Customer:
 
 
 def quick_create(db: Session, company_id: int, name: str, phone: Optional[str], birth_date: Optional[date],
-                 branch_id: Optional[int]) -> Customer:
+                 branch_id: Optional[int], address: Optional[str] = None) -> Customer:
     name = (name or "").strip()
     if not name:
         raise HTTPException(status_code=400, detail="Mijoz ismini kiriting")
@@ -164,7 +165,8 @@ def quick_create(db: Session, company_id: int, name: str, phone: Optional[str], 
     from app.services.loyalty_service import get_loyalty_rules
     rules = get_loyalty_rules(db, company_id)
     c = Customer(company_id=company_id, name=name[:100], phone=digits or None, birth_date=birth_date,
-                 branch_id=branch_id, cashback_percent=rules.default_cashback_percent, is_active=True)
+                 branch_id=branch_id, cashback_percent=rules.default_cashback_percent, is_active=True,
+                 address=(address or "").strip()[:500] or None)
     db.add(c)
     db.flush()
     return c

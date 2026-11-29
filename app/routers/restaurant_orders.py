@@ -109,6 +109,10 @@ class WaiterIn(BaseModel):
 class OrderPatch(BaseModel):
     guests: Optional[int] = None
     comment: Optional[str] = None
+    # kassadan ochilgan yetkazish cheki: manzil, aloqa telefoni, yetkazish narxi (jamiga qo'shiladi)
+    delivery_address: Optional[str] = None
+    contact_phone: Optional[str] = None
+    delivery_fee: Optional[float] = None
 
 
 class PayRow(BaseModel):
@@ -119,8 +123,9 @@ class PayRow(BaseModel):
 
 
 class PayIn(BaseModel):
-    payments: List[PayRow]
+    payments: List[PayRow] = []
     tips: float = 0
+    debt: bool = False                         # qarzga savdo: to'lanmagan qismi chekdagi mijoz qarziga yoziladi
 
 
 class RefundLine(BaseModel):
@@ -379,6 +384,19 @@ def patch_order(order_id: int, payload: OrderPatch, version: Optional[int] = Non
         o.guests = payload.guests
     if payload.comment is not None:
         o.comment = payload.comment.strip()[:500] or None
+    if any(v is not None for v in (payload.delivery_address, payload.contact_phone, payload.delivery_fee)):
+        if o.order_type != "delivery":
+            raise HTTPException(status_code=400, detail="Yetkazish ma'lumotlari faqat yetkazish chekiga")
+        if payload.delivery_address is not None:
+            o.delivery_address = payload.delivery_address.strip()[:500] or None
+        if payload.contact_phone is not None:
+            o.contact_phone = payload.contact_phone.strip()[:32] or None
+        if payload.delivery_fee is not None:
+            if not 0 <= payload.delivery_fee <= 10_000_000:
+                raise HTTPException(status_code=400, detail="Yetkazish narxi noto'g'ri")
+            from decimal import Decimal as _D
+            o.delivery_fee = _D(str(round(payload.delivery_fee, 2)))
+            svc.recalc(db, o, settings)
     svc.bump(o)
     return _done(db, o, settings)
 
@@ -525,7 +543,7 @@ def pay(order_id: int, payload: PayIn, request: Request, version: Optional[int] 
     from app.services.restaurant_payment import pay_order
     o, settings = _ctx_order(db, user, ctx, order_id, version)
     sale, change = pay_order(db, user, o, settings, [p.model_dump() for p in payload.payments], payload.tips,
-                             ip=request.client.host if request.client else None)
+                             ip=request.client.host if request.client else None, debt=payload.debt)
     db.refresh(o)
     out = _order_out(db, o, settings)
     out["sale"] = {"id": sale.id, "number": sale.number}

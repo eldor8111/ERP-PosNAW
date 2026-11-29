@@ -33,6 +33,7 @@ class CustomerQuickIn(BaseModel):
     name: str
     phone: Optional[str] = None
     birth_date: Optional[date] = None
+    address: Optional[str] = None
 
 
 class OrderCustomerIn(BaseModel):
@@ -57,7 +58,7 @@ def quick_create(payload: CustomerQuickIn, db: Session = Depends(get_db), user: 
                  ctx: BranchContext = Depends(get_branch_context)):
     settings = _perm(db, user)
     c = loy.quick_create(db, user.company_id, payload.name, payload.phone, payload.birth_date,
-                         ctx.branch_id or getattr(user, "branch_id", None))
+                         ctx.branch_id or getattr(user, "branch_id", None), address=payload.address)
     from app.core.audit import log_action
     log_action(db=db, action="CUSTOMER_CREATE", entity_type="customer", entity_id=c.id, user_id=user.id,
                new_values={"name": c.name, "phone": c.phone, "source": "restaurant"})

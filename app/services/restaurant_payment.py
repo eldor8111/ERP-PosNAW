@@ -234,8 +234,12 @@ def on_cancelled(db: Session, user: User, order: RestaurantOrder, item: Restaura
 
 # ── to'lov ────────────────────────────────────────────────────────
 
-def _payments(raw: list, total: Decimal, allow_cashback: bool = False) -> tuple:
-    """Tekshiradi va (sotuv to'lovlari, qaytim, jami olingan) qaytaradi. Qaytim faqat naqd puldan."""
+def _payments(raw: list, total: Decimal, allow_cashback: bool = False, allow_debt: bool = False) -> tuple:
+    """Tekshiradi va (sotuv to'lovlari, qaytim, jami olingan) qaytaradi. Qaytim faqat naqd puldan.
+    allow_debt: to'lov kam yoki umuman yo'q bo'lishi mumkin, qolgani mijoz qarziga yoziladi (chaqiruvchi tekshiradi)."""
+    raw = [p for p in (raw or []) if not (allow_debt and _money(p.get("amount")) <= 0)]
+    if not raw and allow_debt:
+        return [], ZERO, ZERO
     if not raw:
         raise HTTPException(status_code=400, detail="To'lov kiritilmagan")
     if len(raw) > 10:
@@ -257,9 +261,9 @@ def _payments(raw: list, total: Decimal, allow_cashback: bool = False) -> tuple:
     noncash = received - cash
     if noncash > total:
         raise HTTPException(status_code=400, detail="Naqdsiz to'lov chek summasidan oshmasin")
-    if received < total:
+    if received < total and not allow_debt:
         raise HTTPException(status_code=400, detail=f"To'lov yetarli emas: {received} / {total}")
-    change = received - total
+    change = max(received - total, ZERO)
     # qaytim naqd qatorlardan ayiriladi (sotuvga aynan chek summasi yoziladi)
     left = change
     for r in rows:
@@ -272,8 +276,9 @@ def _payments(raw: list, total: Decimal, allow_cashback: bool = False) -> tuple:
 
 
 def pay_order(db: Session, user: User, order: RestaurantOrder, settings: dict, payments: list, tips,
-              ip: Optional[str] = None, created_at: Optional[datetime] = None):
-    """created_at — R5.0 oflayn to'lov vaqti (sotuv shu vaqt bilan yoziladi, smena qoidasi create_sale da)."""
+              ip: Optional[str] = None, created_at: Optional[datetime] = None, debt: bool = False):
+    """created_at — R5.0 oflayn to'lov vaqti (sotuv shu vaqt bilan yoziladi, smena qoidasi create_sale da).
+    debt — qarzga savdo: to'lanmagan qismi chekka biriktirilgan mijozning qarziga yoziladi (kredit limiti create_sale da)."""
     """Chekni to'laydi: Sale yaratadi, ingredientlarni yechadi, chekni yopadi. Qaytaradi: (sale, change)."""
     from app.models.sale import SaleItem
     from app.schemas.sale import SaleCreate
@@ -300,8 +305,22 @@ def pay_order(db: Session, user: User, order: RestaurantOrder, settings: dict, p
     # R8.1: bron depoziti (bron paytida kassaga kirim qilingan) chek summasigacha qo'llanadi, ortig'i qaytariladi
     from app.services import restaurant_reservations as rsv
     rest = total - min(rsv.order_deposit(db, order), total)
+    if debt and not order.customer_id:
+        raise HTTPException(status_code=400, detail={"code": "DEBT_NEEDS_CUSTOMER",
+                                                     "message": "Qarzga sotish uchun chekka mijozni biriktiring"})
+    debt_amount = ZERO
     if rest > 0:
-        rows, change, received = _payments(payments, rest, allow_cashback=bool(order.customer_id))  # avval tekshiruv
+        rows, change, received = _payments(payments, rest, allow_cashback=bool(order.customer_id),
+                                           allow_debt=debt)  # avval tekshiruv
+        debt_amount = max(rest - received, ZERO)
+        if debt and debt_amount <= 0:
+            debt = False                                         # to'liq to'langan: qarz yozilmaydi
+        if debt:
+            # kredit limiti chek yopilishidan oldin (create_sale ham tekshiradi, lekin u paytda chek o'zgargan bo'ladi)
+            from app.models.customer import Customer
+            from app.services.credit_service import check_credit_limit
+            cust = db.query(Customer).filter(Customer.id == order.customer_id).with_for_update().first()
+            check_credit_limit(db, cust, debt_amount)
     else:
         if any(_money(p.get("amount")) > 0 for p in (payments or [])):
             raise HTTPException(status_code=400, detail="Chek depozit bilan to'liq to'langan: boshqa to'lov kerak emas")
@@ -343,10 +362,15 @@ def pay_order(db: Session, user: User, order: RestaurantOrder, settings: dict, p
     if order.table_id:
         from app.models.restaurant import RestaurantTable
         table = db.get(RestaurantTable, order.table_id)
+    if debt:
+        # qarzga: to'langan qismi to'lov qatorlarida, qolgani create_sale da mijoz qarziga yoziladi (kredit limiti bilan)
+        ptype = "debt" if not rows else "mixed"
+    else:
+        ptype = rows[0]["type"] if len(rows) == 1 and rows[0]["type"] != "deposit" else "mixed"
     data = SaleCreate(
         items=items,
-        payment_type=rows[0]["type"] if len(rows) == 1 and rows[0]["type"] != "deposit" else "mixed",
-        paid_amount=total,
+        payment_type=ptype,
+        paid_amount=total - debt_amount if debt else total,
         payments=[{"type": r["type"], "amount": r["amount"], "reference": r["reference"],
                    "terminal_id": r["terminal_id"]} for r in rows],
         discount_amount=_money(order.discount_amount),
@@ -365,6 +389,8 @@ def pay_order(db: Session, user: User, order: RestaurantOrder, settings: dict, p
     order.change_amount = change
     order.payments = [{"type": r["type"], "amount": float(r["amount"]), "reference": r["reference"],
                        "terminal_id": r["terminal_id"]} for r in rows]
+    if debt:
+        order.payments.append({"type": "debt", "amount": float(debt_amount), "reference": None, "terminal_id": None})
     # fast-food (raqam ekrani): avval to'lanadi, keyin tayyorlanadi — taomlar "berildi" bo'lmaydi
     fast = bool(settings.get("order_number_screen")) and order.table_id is None and order.order_type != "delivery"
     for it in live:
