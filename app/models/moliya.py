@@ -200,7 +200,7 @@ class KassaMovement(Base):
     id = Column(Integer, primary_key=True, index=True)
     wallet_id = Column(Integer, ForeignKey("wallets.id"), nullable=True)
     company_id = Column(Integer, ForeignKey("companies.id"), nullable=False)
-    session_id = Column(Integer, ForeignKey("kassa_sessions.id"), nullable=True)
+    session_id = Column(Integer, ForeignKey("kassa_sessions.id"), nullable=True, index=True)
     direction = Column(String(10), nullable=False)   # 'in' | 'out'
     payment_type = Column(String(30), nullable=False, default="cash")  # cash|card|uzcard|humo|click|payme|uzum|keshbek
     amount = Column(Numeric(14, 2), nullable=False)

@@ -44,8 +44,8 @@ class InventoryCountItem(Base):
     __tablename__ = "inventory_count_items"
 
     id = Column(Integer, primary_key=True, index=True)
-    count_id = Column(Integer, ForeignKey("inventory_counts.id"), nullable=False)
-    product_id = Column(Integer, ForeignKey("products.id"), nullable=False)
+    count_id = Column(Integer, ForeignKey("inventory_counts.id"), nullable=False, index=True)
+    product_id = Column(Integer, ForeignKey("products.id"), nullable=False, index=True)
     variant_id = Column(Integer, ForeignKey("product_variants.id"), nullable=True)
     system_qty = Column(Numeric(12, 3), default=0)
     counted_qty = Column(Numeric(12, 3), nullable=True)

@@ -657,25 +657,8 @@ export default function AdminLayout() {
   const subExpiredMsg = isSubExpired ? t('subscription.expiredMsg') : '';
 
   useEffect(() => {
-    if (!user?.company_id || user?.role === 'super_admin') return;
-    api
-      .get('/billing/my-company', { _suppressToast: true })
-      .then((res) => {
-        const d = res.data;
-        const expired = d.subscription_ends_at !== null && d.subscription_active === false;
-        setIsSubExpired(expired);
-        setOrgData((prev) => ({
-          ...prev,
-          name: d.name || prev.name,
-          code: d.org_code || prev.code,
-          balance: d.balance !== undefined ? d.balance : prev.balance,
-        }));
-        if (expired && !location.pathname.includes('/admin/tariflar')) {
-          navigate('/admin/tariflar', { replace: true });
-        }
-      })
-      .catch(() => {});
-  }, [user?.company_id, navigate, location.pathname]);
+    if (isSubExpired && !location.pathname.includes('/admin/tariflar')) navigate('/admin/tariflar', { replace: true });
+  }, [isSubExpired, location.pathname, navigate]);
 
   const [lowStockCount, setLowStockCount] = useState(0);
   const [expiredCount, setExpiredCount] = useState(0);
@@ -695,6 +678,8 @@ export default function AdminLayout() {
     api
       .get('/billing/my-company', { _suppressToast: true })
       .then((r) => {
+        const d = r.data || {};
+        setIsSubExpired(d.subscription_ends_at != null && d.subscription_active === false);
         setOrgData((prev) => ({
           ...prev,
           name: r.data?.name || prev.name,
@@ -726,16 +711,22 @@ export default function AdminLayout() {
       .catch(() => {});
   }, [user?.role]);
 
+  // Fon so'rovlari (balans, kam qoldiq soni, tasdiqlar): kam qoldiq soni butun korxona qoldiqlarini hisoblaydi,
+  // shuning uchun 5 daqiqada bir va faqat tab ko'rinib turganda; tab qaytganda (5 daqiqa o'tgan bo'lsa) darhol.
   useEffect(() => {
-    refreshBalance();
-    refreshLowStock();
-    refreshApprovals();
-    const id = setInterval(() => {
+    let last = 0;
+    const run = () => {
+      if (document.visibilityState === 'hidden') return;
+      last = Date.now();
       refreshBalance();
       refreshLowStock();
       refreshApprovals();
-    }, 60000);
-    return () => clearInterval(id);
+    };
+    run();
+    const id = setInterval(run, 300000);
+    const onVis = () => { if (document.visibilityState === 'visible' && Date.now() - last > 300000) run(); };
+    document.addEventListener('visibilitychange', onVis);
+    return () => { clearInterval(id); document.removeEventListener('visibilitychange', onVis); };
   }, [refreshBalance, refreshLowStock, refreshApprovals]);
 
   const handleLogout = useCallback(async () => {

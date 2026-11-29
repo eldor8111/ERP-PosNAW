@@ -767,6 +767,11 @@ class ForceHTTPSMiddleware(BaseHTTPMiddleware):
 
 app.add_middleware(ForceHTTPSMiddleware)
 app.add_middleware(GZipMiddleware, minimum_size=500)
+# Sekin so'rovlar jurnali (logs/slow.log): sekin API, sekin SQL va har 10 daqiqalik so'rovlar statistikasi
+from app.core.perf_log import SlowRequestMiddleware, install_sql_timing  # noqa: E402
+from app.database import engine as _perf_engine  # noqa: E402
+install_sql_timing(_perf_engine)
+app.add_middleware(SlowRequestMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_cors_origins,

@@ -185,8 +185,8 @@ class SaleItemBatch(Base):
     __tablename__ = "sale_item_batches"
 
     id = Column(Integer, primary_key=True, index=True)
-    sale_item_id = Column(Integer, ForeignKey("sale_items.id"), nullable=False)
-    batch_id = Column(Integer, ForeignKey("batches.id"), nullable=False)
+    sale_item_id = Column(Integer, ForeignKey("sale_items.id"), nullable=False, index=True)
+    batch_id = Column(Integer, ForeignKey("batches.id"), nullable=False, index=True)
     variant_id = Column(Integer, ForeignKey("product_variants.id"), nullable=True)
     quantity = Column(Numeric(12, 3), nullable=False)
     unit_cost = Column(Numeric(14, 2), nullable=False)
@@ -199,7 +199,7 @@ class SalePayment(Base):
     __tablename__ = "sale_payments"
 
     id = Column(Integer, primary_key=True, index=True)
-    sale_id = Column(Integer, ForeignKey("sales.id"), nullable=False)
+    sale_id = Column(Integer, ForeignKey("sales.id"), nullable=False, index=True)
     payment_type = Column(String(50), nullable=False)
     amount = Column(Numeric(14, 2), nullable=False)
     # T3.18: provayder (click/payme/uzum) tranzaksiya raqami va to'lov terminali — ko'chirma bilan solishtirish uchun

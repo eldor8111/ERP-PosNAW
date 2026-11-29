@@ -31,7 +31,7 @@ class Product(Base):
     plu_code = Column(Integer, nullable=True)
     name = Column(String(200), nullable=False)
     name_ru = Column(String(200), nullable=True)
-    category_id = Column(Integer, ForeignKey("categories.id"), nullable=True)
+    category_id = Column(Integer, ForeignKey("categories.id"), nullable=True, index=True)
     company_id = Column(Integer, ForeignKey("companies.id"), nullable=True)
     unit = Column(String(20), default="dona")
     cost_price = Column(Numeric(16, 4), nullable=False, default=0)
