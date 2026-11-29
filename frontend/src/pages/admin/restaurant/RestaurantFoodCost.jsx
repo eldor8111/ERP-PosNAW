@@ -155,7 +155,7 @@ export default function RestaurantFoodCost() {
           </div>
         )}
         <div className="px-4 py-2 border-t border-slate-100 text-xs text-slate-500">
-          {t('restFc.fixHint')} <Link className="text-blue-700 hover:underline" to="/admin/restaurant/menu">{t('restFc.toMenu')}</Link>
+          {t('restFc.fixHint')} <Link className="text-blue-700 hover:underline" to="/admin/products?tab=menu">{t('restFc.toMenu')}</Link>
         </div>
       </div>
 

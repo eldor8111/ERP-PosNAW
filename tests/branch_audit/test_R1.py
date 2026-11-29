@@ -273,10 +273,14 @@ def test_station_from_other_company_rejected(db, mk, client):
 # ───────────────────────── Frontend ─────────────────────────
 
 def test_frontend_menu_page_wired():
+    # menyu va tex kartalar Mahsulotlar sahifasining "menu" tabida (bitta joy); eski manzil u yerga yo'naltiriladi
     app_jsx = _read('frontend/src/App.jsx')
-    assert "RestaurantMenu" in app_jsx and 'path="restaurant/menu"' in app_jsx
+    assert 'path="restaurant/menu"' in app_jsx and "/admin/products?tab=menu" in app_jsx
     layout = _read('frontend/src/components/AdminLayout.jsx')
-    assert "path: '/admin/restaurant/menu'" in layout and "feature: 'restaurant'" in layout
+    assert "path: '/admin/restaurant/menu'" not in layout and "feature: 'restaurant'" in layout
+    products = _read('frontend/src/pages/admin/Products.jsx')
+    assert "import('./restaurant/RestaurantMenu')" in products and "['menu'," in products
+    assert "<RestaurantMenu embedded />" in products
     page = _read('frontend/src/pages/admin/restaurant/RestaurantMenu.jsx')
     for token in ("/restaurant/menu/items", "/card", "/restaurant/stations", "/restaurant/menu/categories",
                   "gross_qty", "net_qty", "output_qty", "food_cost_pct"):

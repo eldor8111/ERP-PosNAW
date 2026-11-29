@@ -816,7 +816,7 @@ function CardsImportModal({ onClose, onDone, t }) {
   );
 }
 
-export default function RestaurantMenu() {
+export default function RestaurantMenu({ embedded = false }) {
   const { t } = useLang();
   const features = useCompanyFeatures();
   const alertPct = features?.restaurant_settings?.food_cost_alert_pct ?? 35;
@@ -902,10 +902,14 @@ export default function RestaurantMenu() {
 
   return (
     <div className="space-y-4">
-      <div>
-        <h1 className="text-xl font-bold text-slate-800">{t('restMenu.title')}</h1>
+      {embedded ? (
         <p className="text-sm text-slate-500">{t('restMenu.desc')}</p>
-      </div>
+      ) : (
+        <div>
+          <h1 className="text-xl font-bold text-slate-800">{t('restMenu.title')}</h1>
+          <p className="text-sm text-slate-500">{t('restMenu.desc')}</p>
+        </div>
+      )}
 
       <div className="flex flex-wrap gap-1 border-b border-slate-200">
         {TABS.map(x => (

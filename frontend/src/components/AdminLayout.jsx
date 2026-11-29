@@ -135,13 +135,6 @@ function buildNavGroups(t, alertsCount = 0, approvalsCount = 0) {
           icon: <CalendarDays className="w-[18px] h-[18px]" />,
         },
         {
-          name: t('nav.restaurantMenu') || 'Menyu va tex kartalar',
-          path: '/admin/restaurant/menu',
-          feature: 'restaurant',
-          roles: ROLE_GROUPS.WAREHOUSE_ACCESS,
-          icon: <UtensilsCrossed className="w-[18px] h-[18px]" />,
-        },
-        {
           name: t('nav.restaurantMenuPeriods') || "Vaqt bo'yicha menyu",
           path: '/admin/restaurant/menu-periods',
           feature: 'restaurant',

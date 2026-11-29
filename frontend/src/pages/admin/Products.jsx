@@ -1,5 +1,5 @@
-import { useRef, useState, useEffect, useLayoutEffect, useCallback, useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useRef, useState, useEffect, useLayoutEffect, useCallback, useMemo, lazy, Suspense } from 'react';
+import { useNavigate, useLocation } from 'react-router-dom';
 import { loadXLSX, loadSaveAs } from '../../utils/excelLazy';
 import api from '../../api/axios';
 import BarcodePrintModal from '../../components/BarcodeTemplates';
@@ -26,6 +26,8 @@ import {
 } from './products/SharedComponents';
 import SizeMatrixModal from './products/SizeMatrixModal';
 import useCompanyFeatures from '../../hooks/useCompanyFeatures';
+// Restoran: taomlar, yarim tayyor, ingredientlar, tex kartalar, qo'shimchalar va sexlar shu sahifadagi "Menyu" tabida
+const RestaurantMenu = lazy(() => import('./restaurant/RestaurantMenu'));
 import PharmacyProductModal, { SubstancePicker, CONTROL_CLASSES, DOSAGE_FORMS, emptyPack, packLevels, packPrices, packToUnits, packSummary } from '../../components/PharmacyProductModal';
 import {
   PHARMA_IMPORT_FIELDS, PHARMA_NUM_KEYS, cleanPharmaNum, pharmaMapHeader, pharmaImportPreview, downloadPharmacyTemplate,
@@ -166,7 +168,12 @@ export default function Products() {
   const [printProduct, setPrintProduct] = useState(null);
   const [printProducts, setPrintProducts] = useState(null);   // ommaviy shtrix-kod chop etish
   const [printLoading, setPrintLoading] = useState(false);
-  const [activeTab, setActiveTab] = useState('products');
+  const location = useLocation();
+  // ?tab=menu (eski /admin/restaurant/menu havolasi shu yerga yo'naltiriladi)
+  const [activeTab, setActiveTab] = useState(() => {
+    const q = new URLSearchParams(location.search).get('tab');
+    return ['products', 'menu', 'categories', 'binloc', 'marketplace'].includes(q) ? q : 'products';
+  });
 
   /* products state */
   const [products, setProducts] = useState([]);
@@ -1812,7 +1819,7 @@ export default function Products() {
 
         <div className='flex flex-col ml-auto items-center sm:items-end gap-2 xl:gap-3'>
           <div className='flex gap-2 flex-wrap'>
-            {pharmacyOn && activeTab === 'products' ? (
+            {activeTab === 'menu' ? null : pharmacyOn && activeTab === 'products' ? (
               <>
                 {/* P.2: dorixona rejimida — asosiy tugma "Dori qo'shish", oddiy forma "Boshqa mahsulot" (kosmetika, gigiyena va h.k.) */}
                 <button
@@ -2015,10 +2022,10 @@ export default function Products() {
                 </button>
 
                 {restOn && (
-                  <a href="/admin/restaurant/menu"
+                  <button type="button" onClick={() => setActiveTab('menu')}
                     className="cursor-pointer leading-none inline-flex items-center gap-1 sm:gap-2 px-2 xl:px-4 py-1 xl:py-2 bg-white hover:bg-slate-50 text-slate-700 text-[12px] xl:text-[15px] font-semibold rounded-md xl:rounded-lg transition-colors border border-slate-200">
                     {tf('restProd.techCards', 'Tex kartalar')}
-                  </a>
+                  </button>
                 )}
                 {!restOn && <button
                   onClick={() => setScaleModalOpen(true)}
@@ -2105,7 +2112,7 @@ export default function Products() {
 
           <div className="flex flex-wrap items-center">
             <div className="flex bg-slate-100 rounded-xl p-1 gap-1">
-              {(restOn ? [['products', t('product.title')], ['categories', t('product.categories')]]
+              {(restOn ? [['products', t('product.title')], ['menu', tf('nav.restaurantMenu', 'Menyu va tex kartalar')], ['categories', t('product.categories')]]
                 : [['products', t('product.title')], ['categories', t('product.categories')], ['binloc', t('product.locations')], ['marketplace', 'Agentlar tovarlari']]).map(([key, label]) => (
                 <button key={key} onClick={() => setActiveTab(key)}
                   className={`px-2 md:px-4 leadingno cursor-pointer xl:py-1.5 py-1 rounded-lg text-[13px] xl:text-[15px] font-medium transition-all ${activeTab === key ? 'bg-white text-blue-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}>
@@ -2128,6 +2135,13 @@ export default function Products() {
           <ChevronDown className='size-6 rotate-90 group-hover:rotate-0 transition-all' />
         </div>
       </div>
+
+      {/* ── RESTORAN MENYUSI: taomlar, tex kartalar, qo'shimchalar, sexlar ── */}
+      {activeTab === 'menu' && restOn && (
+        <Suspense fallback={<div className="py-10 text-center text-slate-400 text-sm">...</div>}>
+          <RestaurantMenu embedded />
+        </Suspense>
+      )}
 
       {/* ── PRODUCTS TAB ─────────────────────────────── */}
       {activeTab === 'products' && (
@@ -2676,7 +2690,7 @@ export default function Products() {
                                     <div>{fmt(p.unit_cost)} so'm</div>
                                     {p.food_cost_pct != null && <div className={`text-[11px] font-semibold ${p.food_cost_pct > (features?.restaurant_settings?.food_cost_alert_pct ?? 35) ? 'text-rose-600' : 'text-emerald-600'}`}>{tf('restProd.foodCost', 'Food cost')} {p.food_cost_pct}%</div>}
                                   </>
-                                ) : <a href="/admin/restaurant/menu" className="text-[11px] font-semibold text-amber-700 underline">{tf('restProd.noCard', "Tex karta yo'q")}</a>
+                                ) : <button type="button" onClick={() => setActiveTab('menu')} className="text-[11px] font-semibold text-amber-700 underline">{tf('restProd.noCard', "Tex karta yo'q")}</button>
                               ) : (
                                 <>{fmt(p.cost_price)} {p.cost_currency === 'UZS' ? "so'm" : p.cost_currency === "USD" ? "$" : (p.cost_currency || "so'm")}</>
                               )}
@@ -2975,7 +2989,8 @@ export default function Products() {
                   Barchasini o'chirish ({categories.length})
                 </button>
               )}
-              <button
+              {/* Mir-maza marketplace kategoriyalari faqat agentlar integratsiyasi yoqilgan do'konda (restoranda kerak emas) */}
+              {features?.marketplace_agents && !restOn && <button
                 onClick={syncMirmazaCategories}
                 disabled={syncingMirmaza}
                 className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[13px] sm:text-sm font-bold rounded-xl transition-all shadow-sm active:scale-[0.98] disabled:opacity-50"
@@ -2983,7 +2998,7 @@ export default function Products() {
               >
                 <Layers size={18} />
                 {syncingMirmaza ? t('product.syncing') : (t('product.syncMirmazaCategories') || 'Mir-maza kategoriyalarini yuklash')}
-              </button>
+              </button>}
               <button
                 onClick={seedClothingCategories}
                 disabled={seeding}
