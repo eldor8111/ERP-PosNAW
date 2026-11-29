@@ -66,7 +66,8 @@ def list_suppliers(
     skip: int = Query(0, ge=0),
     limit: int = Query(1000, ge=1, le=5000),
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(*ALLOWED)),
+    # omborchi kirimda ta'minotchini tanlaydi (faqat ro'yxat; qo'shish va qarz to'lash — rahbarlarda)
+    current_user: User = Depends(require_roles(*ALLOWED, UserRole.warehouse)),
 ):
     q = db.query(Supplier).filter(Supplier.is_active == True, Supplier.company_id == current_user.company_id)
     if search:

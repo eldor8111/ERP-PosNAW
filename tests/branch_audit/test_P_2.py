@@ -291,7 +291,8 @@ def test_modal_payload_lot_and_expiry_optional_with_stock(client, db, mk):
     assert r.status_code == 201, r.text
 
 
-def test_plain_company_ignores_units_regression(client, db, mk):
+def test_plain_company_keeps_units_without_pharma(client, db, mk):
+    """Oddiy do'konda qadoq birliklari saqlanadi (E-Code Do'kon ilovasi), dori bloki esa yo'q."""
     c, _, _, u = mk.tenant()          # dorixona yoqilmagan
     cl = client.login(u)
     body = _modal_payload(with_stock=False)
@@ -299,8 +300,9 @@ def test_plain_company_ignores_units_regression(client, db, mk):
     r = cl.post(URL, json=body)
     assert r.status_code == 201, r.text
     out = r.json()
-    assert out['units'] == [] and out['pharma'] is None
-    assert db.query(ProductUnit).filter(ProductUnit.product_id == out['id']).count() == 0
+    assert out['pharma'] is None
+    assert len(out['units']) == len(body['units'])
+    assert db.query(ProductUnit).filter(ProductUnit.product_id == out['id']).count() == len(body['units'])
 
 
 def test_two_company_isolation(client, db, mk):

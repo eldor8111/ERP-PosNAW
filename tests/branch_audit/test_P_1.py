@@ -223,26 +223,29 @@ def test_initial_stock_writes_batch_with_lot_and_dates(client, db, pharm):
 
 # ───────────────────────── 3. oddiy korxona (regressiya) ─────────────────────────
 
-def test_plain_company_ignores_new_fields(client, db, mk):
+def test_plain_company_units_saved_lot_fields_ignored(client, db, mk):
+    """Oddiy do'konda ham qadoq birliklari (quti) saqlanadi (E-Code Do'kon ilovasi);
+    boshlang'ich qoldiq seriya/muddati esa avvalgidek e'tiborsiz."""
     c, _, w, u = mk.tenant()
     cl = client.login(u)
     r = cl.post(URL, json=_body(units=_units(), initial_stock=5, initial_warehouse_id=w.id,
                                 initial_lot_number='X', initial_expiry_date=FUTURE))
     assert r.status_code == 201, r.text
     out = r.json()
-    assert out['units'] == []
+    assert [(x['name'], x['ratio']) for x in out['units']] == [('blister', 10), ('quti', 50)]
     pid = out['id']
-    assert db.query(ProductUnit).filter(ProductUnit.product_id == pid).count() == 0
+    assert db.query(ProductUnit).filter(ProductUnit.product_id == pid).count() == 2
     b = db.query(Batch).filter(Batch.product_id == pid).one()
     assert b.lot_number == f'initial-{pid}' and b.expiry_date is None and b.manufacture_date is None
-    # qoldiq seriyasiz ham o'tadi (dorixonadagi qoida oddiy korxonaga tegmaydi)
+    # qoldiq seriyasiz ham o'tadi (dorixonadagi qoida oddiy korxonaga tegmaydi); birliksiz tovarda `units` yo'q
     r2 = cl.post(URL, json=_body('Boshqa', '4780000000009', initial_stock=3, initial_warehouse_id=w.id))
     assert r2.status_code == 201, r2.text
-    # PUT da units e'tiborsiz
-    assert cl.put(f'{URL}{pid}', json={'units': _units()}).status_code == 200
-    assert db.query(ProductUnit).filter(ProductUnit.product_id == pid).count() == 0
-    assert cl.get(f'{URL}{pid}').json()['units'] == []
-    assert all(not x.get('units') for x in cl.get(URL).json())
+    pid2 = r2.json()['id']
+    # PUT da units to'liq almashtiriladi
+    assert cl.put(f'{URL}{pid}', json={'units': [{'name': 'blok', 'ratio': 10, 'sale_price': 9000}]}).status_code == 200
+    assert [(x['name'], x['ratio']) for x in cl.get(f'{URL}{pid}').json()['units']] == [('blok', 10)]
+    rows = {x['id']: x for x in cl.get(URL).json()}
+    assert [x['name'] for x in rows[pid]['units']] == ['blok'] and not rows[pid2].get('units')
 
 
 # ───────────────────────── 4. izolyatsiya ─────────────────────────

@@ -1338,7 +1338,7 @@ def return_to_supplier(
 def create_chiqim(
         data: ChiqimBatchRequest,
         db: Session = Depends(get_db),
-        current_user: User = Depends(require_roles(UserRole.admin, UserRole.director, UserRole.manager)),
+        current_user: User = Depends(require_roles(*WAREHOUSE_ROLES)),
 ):
     # T1.8: ombor majburiy (ko'rsatilmasa — foydalanuvchi ko'lamidagi yagona ombor, aks holda 400)
     wh_id = resolve_chiqim_warehouse(db, current_user, data.warehouse_id)
@@ -1576,7 +1576,7 @@ def update_chiqim(
 def adjust_stock_level(
         data: StockAdjustRequest,
         db: Session = Depends(get_db),
-        current_user: User = Depends(require_roles(UserRole.admin, UserRole.director, UserRole.manager)),
+        current_user: User = Depends(require_roles(*WAREHOUSE_ROLES)),
 ):
     cid = current_user.company_id
     # Ombor va mahsulot korxonaga tekshiriladi (begona bo'lsa 404, boshqa filial ombori — 403)

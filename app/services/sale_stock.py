@@ -279,9 +279,10 @@ def resolve_sale_unit(db: Session, company_id: int, product, item_data, pharmacy
     from types import SimpleNamespace
     from fastapi import HTTPException
 
-    enabled, settings = pharmacy_ctx
-    if not enabled:
-        raise HTTPException(status_code=400, detail="Qadoq birliklari (quti, blister) faqat dorixona rejimida ishlaydi")
+    # Qadoq birliklari barcha korxonada (oddiy do'konda quti/blok). Dorixonaga xos partiya tanlash
+    # (ochilgan quti, FEFO) sale_create da faqat dorixona rejimida ishlaydi.
+    _enabled, settings = pharmacy_ctx
+    settings = settings or {}
     if getattr(product, "product_type", "stock") in ("sell", "parent", "service"):
         raise HTTPException(status_code=400, detail=f"'{product.name}' uchun qadoq birligini tanlab bo'lmaydi")
     units = list_product_units(db, product.id, company_id)

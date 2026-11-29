@@ -614,7 +614,7 @@ def test_plain_company_pos_list_and_sale_unchanged(client, db, ph):
     assert db.query(SaleItemUnit).count() == 0
 
 
-def test_plain_company_rejects_unit_id_instead_of_silently_ignoring(client, db, ph):
+def test_plain_company_rejects_foreign_unit_id_instead_of_silently_ignoring(client, db, ph):
     p = _product(db, ph["c2"])
     sl = _stock(db, p, ph["wh2"], 20)
     _batch(db, p, ph["wh2"], 20)
@@ -622,8 +622,27 @@ def test_plain_company_rejects_unit_id_instead_of_silently_ignoring(client, db, 
     with pytest.raises(HTTPException) as e:
         create_sale(db, _Sale(**_body([{"product_id": p.id, "quantity": 1, "unit_id": foreign_unit.id}],
                                        ph["wh2"], D(1000))), ph["admin2"])
-    assert e.value.status_code == 400
+    assert e.value.status_code == 404
     assert _q(db, sl) == 20 and db.query(Sale).filter(Sale.company_id == ph["c2"].id).count() == 0
+
+
+def test_plain_company_sells_box_unit(client, db, ph):
+    """Oddiy do'kon (E-Code Do'kon ilovasi): quti birligi bilan sotuv — qoldiq donada kamayadi, narx quti narxi;
+    POS qidiruvi birlik, "2 quti 5 dona" va quti shtrix-kodini qaytaradi."""
+    p = _product(db, ph["c2"], price=1000)
+    sl = _stock(db, p, ph["wh2"], 25)
+    _batch(db, p, ph["wh2"], 25)
+    box = _unit(db, p, "quti", 10, price=9500, barcode="4780009990011")
+    rows = client.login(ph["admin2"]).get("/api/products/pos-list",
+                                          params={"warehouse_id": ph["wh2"].id, "search": "4780009990011"}).json()
+    row = next(r for r in rows if r["id"] == p.id)
+    assert row["scanned_unit_id"] == box.id and row["pack_ratio"] == 10
+    assert [(u["name"], u["price"]) for u in row["units"]] == [("quti", 9500.0)]
+    assert row["stock_display"] == "2 quti 5 dona"
+    sale = _sell(db, ph["admin2"], ph["wh2"], p, 2, unit=box)
+    assert _q(db, sl) == 5
+    assert D(str(_sale_item(db, sale).subtotal)) == 19000
+    assert db.query(SaleItemUnit).filter(SaleItemUnit.unit_id == box.id).count() == 1
 
 
 def test_pharmacy_sale_without_unit_id_is_as_before(client, db, ph, med):

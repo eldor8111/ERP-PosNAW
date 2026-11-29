@@ -219,7 +219,7 @@ def update_items(
 def finalize_count(
     count_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(UserRole.admin, UserRole.director, UserRole.manager)),
+    current_user: User = Depends(require_roles(*ALLOWED)),
 ):
     cid = _write_cid(current_user)
     finalize_inventory_count(db, count_id, current_user.id, cid)

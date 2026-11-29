@@ -343,7 +343,9 @@ def _attach_stock(product: Product, db: Session = None, warehouse_id: int = None
     # D2.1: dori bloki faqat dorixona rejimida; oddiy korxonada pharma = null
     if db and pharmacy_enabled(db, product.company_id):
         out.pharma = _load_pharma_map(db, product.company_id, [product.id]).get(product.id)
-        out.units = _load_units_map(db, product.company_id, [product.id]).get(product.id, [])   # P.1
+    if db:
+        # P.1: qadoq birliklari (quti, blok) — oddiy do'konda ham (E-Code Do'kon mobil ilovasi)
+        out.units = _load_units_map(db, product.company_id, [product.id]).get(product.id, [])
     return out
 
 
@@ -463,7 +465,8 @@ def list_products(
     # D2.1: dori bloklari faqat dorixona rejimida va bitta so'rovda (N+1 yo'q)
     pharma_on = bool(products) and pharmacy_enabled(db, current_user.company_id)
     pharma_map = _load_pharma_map(db, current_user.company_id, [p.id for p in products]) if pharma_on else {}
-    units_map = _load_units_map(db, current_user.company_id, [p.id for p in products]) if pharma_on else {}   # P.1
+    # P.1: qadoq birliklari barcha korxonada (oddiy do'konda faqat birligi bor tovarga `units` kaliti qo'shiladi)
+    units_map = _load_units_map(db, current_user.company_id, [p.id for p in products]) if products else {}
 
     # T1.1: ko'rinadigan omborlar yagona filial kontekstidan (None → cheklov yo'q)
     branch_wh_set = warehouse_ids_for_ctx(db, ctx)
@@ -517,7 +520,7 @@ def list_products(
         item = ProductListOut.model_validate(p)
         if pharma_map:
             item.pharma = pharma_map.get(p.id)
-        if units_map:
+        if units_map and (pharma_on or p.id in units_map):
             item.units = units_map.get(p.id, [])
         if pharma_on and p.id in expiry_map:   # P.10
             _ex = expiry_map[p.id]
@@ -871,18 +874,17 @@ def create_product(
             db, current_user.company_id, requested_id=initial_warehouse_id, purpose="receive", user=current_user,
         )
 
-    # P.1: dorixonada qadoq birliklari tekshiriladi (saqlashdan oldin) va boshlang'ich qoldiqqa seriya/muddat majburiy.
-    # Oddiy korxonada bu maydonlar e'tiborsiz (hozirgi xatti-harakat).
+    # P.1: qadoq birliklari (quti, blok) saqlashdan oldin tekshiriladi — barcha korxonada.
+    # Boshlang'ich qoldiqqa seriya/muddat tekshiruvi faqat dorixonada.
     units_clean = None
-    if pharmacy_on:
-        if data.units is not None:
-            units_clean = _clean_units(data.units)
-            _check_unit_barcodes(
-                db, current_user.company_id, units_clean,
-                own_barcodes=[data.barcode, *[b.strip() for b in (data.extra_barcodes or [])]],
-            )
-        if _needs_stock:
-            _validate_initial_lot(data)
+    if data.units is not None:
+        units_clean = _clean_units(data.units)
+        _check_unit_barcodes(
+            db, current_user.company_id, units_clean,
+            own_barcodes=[data.barcode, *[b.strip() for b in (data.extra_barcodes or [])]],
+        )
+    if pharmacy_on and _needs_stock:
+        _validate_initial_lot(data)
 
     product_data.pop("variants", None)
     # attributes va tags None bo'lsa bo'sh list bilan almashtir
@@ -1015,9 +1017,10 @@ def create_product(
 
     if pharmacy_on and data.pharma is not None:
         _save_pharma(db, current_user.company_id, product.id, data.pharma)
-    if pharmacy_on and units_clean is not None:   # P.1
+    if units_clean is not None:   # P.1
         _sync_units(db, current_user.company_id, product.id, units_clean)
-        _fill_pack_qty(db, current_user.company_id, product.id, units_clean)
+        if pharmacy_on:
+            _fill_pack_qty(db, current_user.company_id, product.id, units_clean)
 
     log_action(
         db=db,
@@ -1113,9 +1116,9 @@ def update_product(
         if dup_q.filter(Product.name == update_data["name"]).first():
             raise HTTPException(status_code=400, detail=f"'{update_data['name']}' nomli mahsulot allaqachon mavjud")
 
-    # P.1: dorixonada qadoq birliklari (berilsa to'liq almashtiriladi) saqlashdan oldin tekshiriladi
+    # P.1: qadoq birliklari (berilsa to'liq almashtiriladi) saqlashdan oldin tekshiriladi — barcha korxonada
     units_clean = None
-    if pharmacy_on and data.units is not None:
+    if data.units is not None:
         units_clean = _clean_units(data.units)
         eff_barcode = update_data["barcode"] if "barcode" in update_data else product.barcode
         eff_extra = update_data["extra_barcodes"] if "extra_barcodes" in update_data else product.extra_barcodes
@@ -1288,7 +1291,8 @@ def update_product(
         _save_pharma(db, current_user.company_id, product.id, data.pharma)
     if units_clean is not None:   # P.1
         _sync_units(db, current_user.company_id, product.id, units_clean)
-        _fill_pack_qty(db, current_user.company_id, product.id, units_clean)
+        if pharmacy_on:
+            _fill_pack_qty(db, current_user.company_id, product.id, units_clean)
 
     log_action(
         db=db,

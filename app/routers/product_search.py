@@ -57,9 +57,16 @@ def _substance_word_cond(word: str):
 def product_search_filter(search: str, company_id: int, pharmacy: bool):
     """Mahsulot qidiruv sharti. Dorixona rejimida har bir so'z mahsulot maydonlari (nom, shtrix-kod, ...)
     YOKI bog'langan modda nomi (uz/ru/lat; umumiy yoki shu korxona moddasi) bo'yicha topiladi (D2.3).
-    Oddiy korxonada — avvalgi `name_filter` (qo'shimcha so'rov/JOIN yo'q)."""
+    Oddiy korxonada — `name_filter`; matn shtrix-kodga o'xshasa (bo'shliqsiz, 4+ belgi) qadoq birligi
+    (quti) shtrix-kodi ham qidiriladi."""
     if not pharmacy:
-        return name_filter(search)
+        code = (search or "").strip()
+        if len(code) < 4 or any(ch.isspace() for ch in code):
+            return name_filter(search)
+        unit_hit = Product.id.in_(
+            select(ProductUnit.product_id).where(ProductUnit.company_id == company_id, ProductUnit.barcode == code)
+        )
+        return or_(name_filter(search), unit_hit)
     words = [w for w in _normalize(search).split() if w]
     if not words:
         return true()
@@ -184,6 +191,43 @@ def _pharmacy_unit_extras(db: Session, company_id: int, products, prices: dict, 
             "pack_ratio": float(pack) if pack else None,
             "scanned_unit_id": next((u.id for u in units if code and u.barcode == code), None),
             **disp,
+        }
+    return out
+
+
+def _shop_unit_extras(db: Session, company_id: int, products, prices: dict, stock_map: dict, search) -> dict:
+    """Oddiy do'kon: qadoq birliklari (quti, blok) — bitta so'rov; birligi yo'q tovar natijaga kirmaydi.
+    -> {product_id: {units, pack_ratio, scanned_unit_id, stock_display, full_boxes, loose_units}}
+    Ochilgan quti partiyalar bilan yuritilmaydi: "2 quti 5 dona" = qoldiq // quti va qoldiq % quti."""
+    ids = [p.id for p in products if (p.product_type or "simple") not in ("sell", "parent", "service")]
+    if not ids:
+        return {}
+    units_by: dict = {}
+    for u in (
+        db.query(ProductUnit)
+        .filter(ProductUnit.product_id.in_(ids), ProductUnit.company_id == company_id)
+        .order_by(ProductUnit.ratio.desc(), ProductUnit.sort_order.asc(), ProductUnit.id.asc())
+    ):
+        units_by.setdefault(u.product_id, []).append(u)
+    code = (search or "").strip()
+    out = {}
+    for p in products:
+        units = units_by.get(p.id)
+        if not units:
+            continue
+        pack = max(Decimal(str(u.ratio)) for u in units)
+        total = Decimal(str(stock_map.get(p.id, 0.0) or 0))
+        loose = total % pack if total > 0 else Decimal("0")
+        out[p.id] = {
+            "units": [
+                {"id": u.id, "name": u.name, "ratio": float(u.ratio),
+                 "sale_price": float(u.sale_price) if u.sale_price is not None else None,
+                 "price": float(unit_list_price(u, units, prices[p.id][0], pack, 0)), "barcode": u.barcode}
+                for u in units
+            ],
+            "pack_ratio": float(pack),
+            "scanned_unit_id": next((u.id for u in units if code and u.barcode == code), None),
+            **stock_display_of(total, loose, pack, pack_unit_name(units, pack), p.unit or "dona"),
         }
     return out
 
@@ -450,6 +494,12 @@ def list_products_for_pos(
         # D2.3: faqat dorixona rejimida qo'shimcha maydonlar (oddiy korxonada javob o'zgarmaydi)
         for row in result:
             row.update(pharma_extra[row["id"]])
+    else:
+        # Oddiy do'kon: faqat qadoq birligi (quti, blok) bor tovar qatoriga birliklar qo'shiladi
+        shop_units = _shop_unit_extras(db, current_user.company_id, products_raw, prices, stock_map, search)
+        for row in result:
+            if row["id"] in shop_units:
+                row.update(shop_units[row["id"]])
     return result
 
 
