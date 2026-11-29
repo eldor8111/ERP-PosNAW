@@ -2034,6 +2034,8 @@ function NakladnoyFields({ cfg, upd }) {
 function ReceiptTab() {
   const { t } = useLang();
   const { user } = useAuth();
+  const features = useCompanyFeatures();
+  const restOn = !!features?.restaurant;     // restoranda nakladnoy (ulgurji hujjat) shabloni kerak emas
   // Chek shablonlarini faqat admin/direktor/super_admin saqlaydi
   const canSaveReceipt = ['admin', 'director', 'super_admin'].includes(user?.role);
   const [loading, setLoading] = useState(true);
@@ -2109,7 +2111,7 @@ function ReceiptTab() {
     <div className="space-y-4">
       {/* Sub-tab bar */}
       <div className="flex gap-1 bg-slate-100 p-1 rounded-xl w-fit">
-        {SUB_TABS(t).map(st => (
+        {SUB_TABS(t).filter(st => !(restOn && st.id === 'nak')).map(st => (
           <button key={st.id} onClick={() => setSub(st.id)}
             className={`flex items-center gap-1.5 px-4 py-2 text-sm font-semibold rounded-lg transition-all ${sub === st.id ? 'bg-white text-blue-700 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}>
             <span>{st.icon}</span>{st.label}
@@ -2814,6 +2816,8 @@ function PaymentTerminalsSection() {
 }
 
 // ── Ixtiyoriy modullar va Pullik paketlar boshqaruvi ─────────────────────────
+const REST_HIDDEN_MODULES = ['manufacturing', 'distribution', 'delivery_automation', 'pharmacy'];
+
 function ModulesCard({ companyId }) {
   const { t } = useLang();
   // i18n kaliti hali qo'shilmagan bo'lsa (t() kalitni qaytaradi) — o'zbekcha zaxira matn
@@ -2889,7 +2893,8 @@ function ModulesCard({ companyId }) {
       <p className="text-[11px] text-slate-400 mb-4">{t('features.cardDesc') || "Biznesingiz ehtiyojiga qarab ixtiyoriy funksiyalarni yoqing yoki o'chiring."}</p>
 
       <div className="space-y-3.5 divide-y divide-slate-100">
-        {MODULES.map(({ key, column, name, desc, icon }) => {
+        {/* restoranda: ishlab chiqarish, distribyutsiya, yetkazish avtomatikasi va dorixona modullari kerak emas */}
+        {MODULES.filter(m => !(features?.restaurant && REST_HIDDEN_MODULES.includes(m.key))).map(({ key, column, name, desc, icon }) => {
           const pkg = packages.find(p => p.code === key);
           const canUse = pkg ? (pkg.included_in_tariff || pkg.is_active_package) : !!features?.[key];
           const on = !!features?.[key];

@@ -180,11 +180,11 @@ export default function App() {
             <Route path="customers/:customerId" element={<Suspense fallback={<PageLoader />}><CustomerDetail /></Suspense>} />
             <Route path="suppliers/:supplierId" element={<Suspense fallback={<PageLoader />}><SupplierDetail /></Suspense>} />
             <Route path="customers" element={<Suspense fallback={<PageLoader />}><Customers /></Suspense>} />
-            <Route path="distributors" element={<FeatureGate feature="distribution"><Suspense fallback={<PageLoader />}><Customers key="distributors" initialTab="distributors" /></Suspense></FeatureGate>} />
+            <Route path="distributors" element={<RetailOnly><FeatureGate feature="distribution"><Suspense fallback={<PageLoader />}><Customers key="distributors" initialTab="distributors" /></Suspense></FeatureGate></RetailOnly>} />
             <Route path="orders" element={<Navigate to="/admin/customers" replace />} />
-            <Route path="promotions" element={<Suspense fallback={<PageLoader />}><Promotions /></Suspense>} />
+            <Route path="promotions" element={<RetailOnly><Suspense fallback={<PageLoader />}><Promotions /></Suspense></RetailOnly>} />
             <Route path="sotuv" element={<RetailOnly><Suspense fallback={<PageLoader />}><UlgurjiSotuv /></Suspense></RetailOnly>} />
-            <Route path="pos-kassa" element={<Suspense fallback={<PageLoader />}><PosKassa /></Suspense>} />
+            <Route path="pos-kassa" element={<RetailOnly><Suspense fallback={<PageLoader />}><PosKassa /></Suspense></RetailOnly>} />
             <Route path="pos-return" element={<Suspense fallback={<PageLoader />}><PosReturn /></Suspense>} />
             <Route path="operations" element={<Suspense fallback={<PageLoader />}><Operations /></Suspense>} />
             <Route path="settings" element={<PrivateRoute roles={MANAGEMENT_ROUTE_ROLES}><Suspense fallback={<PageLoader />}><Settings /></Suspense></PrivateRoute>} />
@@ -210,12 +210,12 @@ export default function App() {
             <Route path="restaurant/orders" element={<PrivateRoute roles={RESTAURANT_ROUTE_ROLES}><FeatureGate feature="restaurant"><Suspense fallback={<PageLoader />}><RestaurantOrders /></Suspense></FeatureGate></PrivateRoute>} />
             <Route path="restaurant/floor" element={<PrivateRoute roles={RESTAURANT_ROUTE_ROLES}><FeatureGate feature="restaurant"><Suspense fallback={<PageLoader />}><RestaurantFloor /></Suspense></FeatureGate></PrivateRoute>} />
             <Route path="restaurant/menu" element={<PrivateRoute roles={RESTAURANT_ROUTE_ROLES}><FeatureGate feature="restaurant"><Suspense fallback={<PageLoader />}><RestaurantMenu /></Suspense></FeatureGate></PrivateRoute>} />
-            <Route path="pharmacy" element={<PrivateRoute roles={PHARMACY_ROUTE_ROLES}><FeatureGate feature="pharmacy"><Suspense fallback={<PageLoader />}><PharmacyHub /></Suspense></FeatureGate></PrivateRoute>} />
-            <Route path="production" element={<FeatureGate feature="manufacturing"><Suspense fallback={<PageLoader />}><Production /></Suspense></FeatureGate>} />
+            <Route path="pharmacy" element={<PrivateRoute roles={PHARMACY_ROUTE_ROLES}><RetailOnly><FeatureGate feature="pharmacy"><Suspense fallback={<PageLoader />}><PharmacyHub /></Suspense></FeatureGate></RetailOnly></PrivateRoute>} />
+            <Route path="production" element={<RetailOnly><FeatureGate feature="manufacturing"><Suspense fallback={<PageLoader />}><Production /></Suspense></FeatureGate></RetailOnly>} />
             {/* T1.19: audit jurnali — faqat admin/director (+ super_admin) */}
             <Route path="audit-logs" element={<PrivateRoute roles={[...ROLE_GROUPS.MANAGEMENT, ROLES.SUPER_ADMIN]}><Suspense fallback={<PageLoader />}><AuditLogs /></Suspense></PrivateRoute>} />
-            <Route path="logistics" element={<FeatureGate feature="distribution"><Suspense fallback={<PageLoader />}><Logistics /></Suspense></FeatureGate>} />
-            <Route path="sfa" element={<FeatureGate feature="distribution"><Suspense fallback={<PageLoader />}><SFA /></Suspense></FeatureGate>} />
+            <Route path="logistics" element={<RetailOnly><FeatureGate feature="distribution"><Suspense fallback={<PageLoader />}><Logistics /></Suspense></FeatureGate></RetailOnly>} />
+            <Route path="sfa" element={<RetailOnly><FeatureGate feature="distribution"><Suspense fallback={<PageLoader />}><SFA /></Suspense></FeatureGate></RetailOnly>} />
             <Route path="field-staff" element={<FeatureGate feature="distribution"><Suspense fallback={<PageLoader />}><SFA /></Suspense></FeatureGate>} />
             <Route path="filiallar" element={<PrivateRoute roles={MANAGEMENT_ROUTE_ROLES}><Suspense fallback={<PageLoader />}><Filiallar /></Suspense></PrivateRoute>} />
             {/* T4.7: filial savdo rejasi va reyting — hisobot rollari (backend: REPORT_ROLES) */}
@@ -225,7 +225,7 @@ export default function App() {
             {/* T3.18: to'lovlarni provayder ko'chirmasi bilan solishtirish — alohida sahifa (backend: RECON_ROLES) */}
             <Route path="payment-reconciliation" element={<PrivateRoute roles={[...ROLE_GROUPS.REPORTS_ACCESS, ROLES.SUPER_ADMIN]}><Suspense fallback={<PageLoader />}><div className="bg-white border border-slate-200 rounded-2xl shadow-sm m-4"><PaymentReconciliation /></div></Suspense></PrivateRoute>} />
             <Route path="tariflar" element={<Suspense fallback={<PageLoader />}><Tariflar /></Suspense>} />
-            <Route path="marketplace-agents" element={<PrivateRoute roles={ROLE_GROUPS.MANAGEMENT}><FeatureGate feature="marketplace_agents"><Suspense fallback={<PageLoader />}><MarketplaceAgents /></Suspense></FeatureGate></PrivateRoute>} />
+            <Route path="marketplace-agents" element={<PrivateRoute roles={ROLE_GROUPS.MANAGEMENT}><RetailOnly><FeatureGate feature="marketplace_agents"><Suspense fallback={<PageLoader />}><MarketplaceAgents /></Suspense></FeatureGate></RetailOnly></PrivateRoute>} />
             <Route path="ai-copilot" element={<Suspense fallback={<PageLoader />}><AICopilot /></Suspense>} />
             <Route path="ecode-ai" element={<Suspense fallback={<PageLoader />}><AICopilot /></Suspense>} />
             <Route path="ai" element={<Suspense fallback={<PageLoader />}><AICopilot /></Suspense>} />

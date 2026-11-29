@@ -4,6 +4,7 @@ import toast from 'react-hot-toast';
 import api from '../../api/axios';
 import { useLang } from '../../context/LangContext';
 import { useAuth } from '../../context/AuthContext';
+import useCompanyFeatures from '../../hooks/useCompanyFeatures';
 import { canViewDocs, canDeleteDocs } from './customerProfile';
 import { REGIONS } from '../../constants/regions';
 import MapPicker from '../MapPicker';
@@ -40,6 +41,8 @@ export default function CustomerProfileSection({ form, setForm, customer, pendin
   const canDocs = canViewDocs(user?.role);
   const canDelDocs = canDeleteDocs(user?.role);
   const [agents, setAgents] = useState([]);
+  const features = useCompanyFeatures();
+  const restOn = !!features?.restaurant;    // restoranda savdo agenti va tashrif jadvali kerak emas
   const [docs, setDocs] = useState([]);
   const [photoUrl, setPhotoUrl] = useState(customer?.photo_url || null);
   const [busy, setBusy] = useState(false);
@@ -158,13 +161,13 @@ export default function CustomerProfileSection({ form, setForm, customer, pendin
             <input type="number" min="0" max="100" step="0.1" value={form.discount_percent}
               onChange={e => set({ discount_percent: e.target.value })} placeholder="0" className={inputCls} />
           </div>
-          <div>
+          {!restOn && <div>
             <label className={labelCls}>{t('customerProfile.agent')}</label>
             <select value={form.agent_id} onChange={e => set({ agent_id: e.target.value })} className={inputCls}>
               <option value="">—</option>
               {agents.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
             </select>
-          </div>
+          </div>}
         </div>
       </Section>
 
@@ -221,7 +224,7 @@ export default function CustomerProfileSection({ form, setForm, customer, pendin
       </Section>
 
       {/* Tashrif: ish kunlari + radius */}
-      <Section title={t('customerProfile.visits')}>
+      {!restOn && <Section title={t('customerProfile.visits')}>
         <div>
           <label className={labelCls}>{t('customerProfile.workDays')}</label>
           <div className="flex gap-1.5 flex-wrap">
@@ -242,7 +245,7 @@ export default function CustomerProfileSection({ form, setForm, customer, pendin
           <input type="number" min="0" value={form.visit_radius_m} onChange={e => set({ visit_radius_m: e.target.value })}
             placeholder="100" className={inputCls} />
         </div>
-      </Section>
+      </Section>}
 
       {/* Rasm + hujjatlar */}
       <Section title={t('customerProfile.files')}>

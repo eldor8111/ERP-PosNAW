@@ -8,6 +8,7 @@ import toast from 'react-hot-toast';
 import BranchSelect from '../../components/BranchSelect';
 import { useReportScope } from '../../hooks/useReportScope';
 import { useBranches } from '../../hooks/useBranches';
+import useCompanyFeatures from '../../hooks/useCompanyFeatures';
 import { exportFileName, sheetHeaderRows, periodText } from '../../utils/exportMeta';
 
 const fmt = (v) => Number(v || 0).toLocaleString('uz-UZ');
@@ -308,6 +309,7 @@ function CommissionsTab({ dateFrom, dateTo, branchId, dateFilter, tf }) {
 
 // ─── Asosiy komponent ─────────────────────────────────────────────────────────
 export default function Reports() {
+  const features = useCompanyFeatures();
   const { t } = useLang();
   const tf = (key, fallback) => { const v = t(key); return v === key ? fallback : v; };
 
@@ -600,7 +602,7 @@ export default function Reports() {
   useEffect(() => { loadRef.current = load; }, [load]);
   useEffect(() => { loadRef.current(); }, [tab, branchId, salesIncludeReturns, deadMonths, movWarehouseId, p1From, p1To, p2From, p2To]);
 
-  const tabs = [
+  const allTabs = [
     { key: 'sales', label: t('reports.tab.sales'), icon: 'M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2' },
     { key: 'profit', label: t('reports.tab.profit'), icon: 'M9 12l2 2 4-4M7.835 4.697a3.42 3.42 0 001.946-.806 3.42 3.42 0 014.438 0 3.42 3.42 0 001.946.806 3.42 3.42 0 013.138 3.138 3.42 3.42 0 00.806 1.946 3.42 3.42 0 010 4.438 3.42 3.42 0 00-.806 1.946 3.42 3.42 0 01-3.138 3.138 3.42 3.42 0 00-1.946.806 3.42 3.42 0 01-4.438 0 3.42 3.42 0 00-1.946-.806 3.42 3.42 0 01-3.138-3.138 3.42 3.42 0 00-.806-1.946 3.42 3.42 0 010-4.438 3.42 3.42 0 00.806-1.946 3.42 3.42 0 013.138-3.138z' },
     { key: 'pl', label: t('reports.tab.pl'), icon: 'M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z' },
@@ -618,6 +620,9 @@ export default function Reports() {
     { key: 'product-sales', label: t('reports.tab.productSales'), icon: 'M16 11V7a4 4 0 00-8 0v4M5 9h14l1 12H4L5 9z' },
     { key: 'movements', label: `📦 ${t('reports.tab.movements')}`, icon: 'M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4' },
   ];
+  // Restoranda: sotuvchi bonusi, ABC (o'rniga menyu muhandisligi), partiyalar va mahsulot sotuvlari (o'rniga taomlar
+  // hisoboti) Restoran hisobotlarida
+  const tabs = features?.restaurant ? allTabs.filter(x => !['commissions', 'abc', 'batches', 'product-sales'].includes(x.key)) : allTabs;
 
   const dateFilter = <DateFilter dateFrom={dateFrom} dateTo={dateTo} setDateFrom={setDateFrom} setDateTo={setDateTo} onSearch={load} loading={loading} />;
   const uzsNote = <p className="text-xs text-slate-400 mt-0.5">{t('reports.uzsNote')}</p>;

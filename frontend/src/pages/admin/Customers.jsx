@@ -1440,8 +1440,8 @@ export function SotuvMijozlar({ stats, reloadStats, customerType }) {
                 </div>
               )}
 
-              {/* Narx turi */}
-              <div>
+              {/* Narx turi (restoranda kerak emas: menyu narxi bitta) */}
+              <div className={features?.restaurant ? 'hidden' : ''}>
                 <label className="block text-xs font-semibold text-slate-600 mb-2">{t('customer.priceTypeLabel')}</label>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   {[
@@ -2738,7 +2738,8 @@ export default function Customers({ initialTab = 'mijozlar' }) {
     { id: 'mijozlar', label: t('customer.customers'), icon: <Users className='size-4 text-blue-600' /> },
     ...(features?.distribution ? [{ id: 'distributors', label: t('nav.distributors'), icon: <Truck className='size-4 text-indigo-600' /> }] : []),
     { id: 'tolov', label: t('customer.paymentTab'), icon: <CreditCard className='size-4 text-blue-600' /> },
-    { id: 'buyurtmalar', label: t('customer.ordersTab'), icon: <Package className='size-4 text-blue-600' /> },
+    // restoranda onlayn buyurtmalar Restoran > Yetkazish bo'limida
+    ...(features?.restaurant ? [] : [{ id: 'buyurtmalar', label: t('customer.ordersTab'), icon: <Package className='size-4 text-blue-600' /> }]),
     { id: 'dostavchiklar', label: t('customer.couriersTab'), icon: <Truck className='size-4 text-blue-600' /> },
   ];
   const [customers, setCustomers] = useState([]);

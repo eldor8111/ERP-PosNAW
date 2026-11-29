@@ -941,10 +941,10 @@ function KirimCreateView({ onBack, onSaved, editPo = null }) {
                       <label className="text-xs font-bold text-amber-700/70 mb-1.5 block">{t('purchase.newRetailPrice')}</label>
                       <input type="number" value={newSalePrice} onChange={e => setNewSalePrice(e.target.value)} className={`${ic} w-full text-sm py-2 font-semibold`} placeholder={Math.round(sel.sale_price || 0)} />
                     </div>
-                    <div>
+                    {!features?.restaurant && <div>
                       <label className="text-xs font-bold text-amber-700/70 mb-1.5 block">{t('purchase.newWholesalePrice')}</label>
                       <input type="number" value={newWholesalePrice} onChange={e => setNewWholesalePrice(e.target.value)} className={`${ic} w-full text-sm py-2 font-semibold`} placeholder={Math.round(sel.wholesale_price || 0)} />
-                    </div>
+                    </div>}
                   </div>
                   {/* Dorixona: dona narxi o'zgarsa quti/blister narxi ham nisbat bo'yicha yangilanadi (server: _sync_unit_prices) */}
                   {pharmacy && selUnits.some(u => Number(u.ratio) > 1) && Number(newSalePrice) > 0
@@ -1278,11 +1278,11 @@ function KirimCreateView({ onBack, onSaved, editPo = null }) {
             <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 7h.01M7 3h5c.512 0 1.024.195 1.414.586l7 7a2 2 0 010 2.828l-7 7a2 2 0 01-2.828 0l-7-7A2 2 0 013 12V7a2 2 0 012-2z" /></svg>
             {t('purchase.retail')}
           </button>
-          <button onClick={() => setAutoWho(v => !v)}
+          {!features?.restaurant && <button onClick={() => setAutoWho(v => !v)}
             className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-all ${autoWholesale ? 'bg-amber-500 text-white border-amber-500' : 'bg-white text-slate-600 border-slate-200 hover:border-amber-300'}`}>
             <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 7h.01M7 3h5c.512 0 1.024.195 1.414.586l7 7a2 2 0 010 2.828l-7 7a2 2 0 01-2.828 0l-7-7A2 2 0 013 12V7a2 2 0 012-2z" /></svg>
             {t('purchase.wholesale')}
-          </button>
+          </button>}
         </div>
         <div className="flex gap-2 ml-auto items-center">
           {err && <span className="text-red-500 text-sm whitespace-nowrap bg-red-50 px-3 py-1.5 rounded-lg border border-red-100 font-semibold">{err}</span>}
