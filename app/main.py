@@ -822,6 +822,9 @@ from app.core.perf_log import SlowRequestMiddleware, install_sql_timing  # noqa:
 from app.database import engine as _perf_engine  # noqa: E402
 install_sql_timing(_perf_engine)
 app.add_middleware(SlowRequestMiddleware)
+# "/api/sales" <-> "/api/sales/" kabi farqlarda 307 qayta yo'naltirish (ikki marta so'rov) va 405 bo'lmasin
+from app.core.slash_alias import SlashAliasMiddleware  # noqa: E402
+app.add_middleware(SlashAliasMiddleware, routes_app=app)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_cors_origins,

@@ -85,7 +85,9 @@ fi
 # Rasm fonini olib tashlash ishchisi (o'rnatilgan bo'lsa): HUP unga yetmaydi — yangi kod uchun
 # qayta ishga tushiriladi. Navbat bazada, uzilgan ish o'zi qaytadi.
 if systemctl is-enabled --quiet erppos-bgworker 2>/dev/null; then
-  systemctl restart erppos-bgworker && echo "erppos-bgworker qayta ishga tushirildi"
+  # deploy foydalanuvchisiga faqat shu buyruq uchun parolsiz sudo berilgan (/etc/sudoers.d/erppos-bgworker)
+  { sudo -n /usr/bin/systemctl restart erppos-bgworker 2>/dev/null || systemctl restart erppos-bgworker; } \
+    && echo "erppos-bgworker qayta ishga tushirildi"
 fi
 # Fon vazifalari ishchisi (scheduler + admin bot; install_worker.sh o'rnatgan bo'lsa) — yangi kod uchun
 # qayta ishga tushiriladi. Rahbarlik ijarasi (background_leases) tufayli qisqa uzilish xavfsiz.

@@ -135,3 +135,28 @@ def test_auto_migration_skips_done_ddl():
     assert not done("CREATE UNIQUE INDEX IF NOT EXISTS ix_yangi ON products (x);")
     assert done("""CREATE TABLE IF NOT EXISTS payme_transactions (id SERIAL)""")
     assert not done("UPDATE customers SET receipt_format = NULL WHERE receipt_format = 'text';")
+
+
+@pytest.mark.parametrize("method,path", [
+    ("GET", "/api/customers/"), ("GET", "/api/customers"), ("GET", "/api/warehouses/"), ("GET", "/api/currencies"),
+    ("GET", "/api/sales"), ("GET", "/api/products"), ("GET", "/api/products/"),
+])
+def test_no_slash_redirect(client, mk, method, path):
+    """Oxiridagi "/" farqi 307 qayta yo'naltirishsiz ishlaydi (nginx jurnalida kuniga ~5000 ta ikki marta so'rov)."""
+    c = mk.company()
+    u = mk.user(c)
+    res = client.login(u).request(method, path, follow_redirects=False)
+    assert res.status_code not in (307, 405), (path, res.status_code)
+
+
+def test_sale_post_without_slash_reaches_handler(client, mk):
+    c = mk.company()
+    u = mk.user(c)
+    res = client.login(u).post("/api/sales", json={}, follow_redirects=False)
+    assert res.status_code == 422, res.status_code          # handler validatsiyasi, 307 emas
+
+
+def test_unknown_path_still_404(client, mk):
+    c = mk.company()
+    u = mk.user(c)
+    assert client.login(u).get("/api/bunday-yol-yoq/", follow_redirects=False).status_code == 404
