@@ -400,11 +400,30 @@ def update_draft_item(db: Session, order: RestaurantOrder, settings: dict, item:
 
 
 def cancel_item(db: Session, user: User, order: RestaurantOrder, settings: dict, item: RestaurantOrderItem,
-                reason: Optional[str], note: Optional[str], approval: Optional[dict]) -> None:
+                reason: Optional[str], note: Optional[str], approval: Optional[dict],
+                quantity: Optional[Decimal] = None) -> None:
+    """Qatorni bekor qiladi. `quantity` qatordagidan kam bo'lsa qisman: 3 tadan 1 tasi (qator ikkiga bo'linadi,
+    bekor qilingan qismi alohida qator bo'lib qoladi, oshxonaga faqat shu son bilan bekor tiketi boradi)."""
     ensure_editable(order, settings)
     if item.status == "cancelled":
         raise HTTPException(status_code=409, detail="Qator allaqachon bekor qilingan")
     from app.services.restaurant_stops import release
+    part = None
+    if quantity is not None:
+        try:
+            part = Decimal(str(quantity)).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
+        except Exception:
+            raise HTTPException(status_code=400, detail="Miqdor noto'g'ri")
+        if part <= 0 or part > Decimal(str(item.quantity)):
+            raise HTTPException(status_code=400, detail="Bekor qilinadigan miqdor noto'g'ri")
+        if part == Decimal(str(item.quantity)):
+            part = None
+    if item.status == "draft" and part is not None:
+        release(db, order, item.product_id, part)
+        item.quantity = Decimal(str(item.quantity)) - part
+        recalc(db, order, settings)
+        bump(order)
+        return
     if item.status == "draft":
         release(db, order, item.product_id, Decimal(str(item.quantity)))
         order.items.remove(item)
@@ -416,6 +435,8 @@ def cancel_item(db: Session, user: User, order: RestaurantOrder, settings: dict,
         raise HTTPException(status_code=400, detail="Bekor qilish sababini tanlang")
     approver = require_capability(db, user, settings, lambda p: bool(p.get("cancel_sent")), approval,
                                   "Oshxonaga yuborilgan taomni bekor qilish")
+    if part is not None:
+        item = _split_item(db, order, item, part)
     was = item.status
     item.write_off = was in COOKED_STATES
     if not item.write_off:
@@ -435,6 +456,34 @@ def cancel_item(db: Session, user: User, order: RestaurantOrder, settings: dict,
                old_values={"item_id": item.id, "status": was},
                new_values={"reason": item.cancel_reason, "write_off": item.write_off,
                            "approved_by": item.cancel_approved_by, "amount": float(item.quantity * (item.unit_price + (item.modifiers_total or 0)))})
+
+
+def _split_item(db: Session, order: RestaurantOrder, item: RestaurantOrderItem, part: Decimal) -> RestaurantOrderItem:
+    """Qatordan `part` miqdorni alohida qatorga ajratadi (holati, vaqtlari bir xil). Yechilgan ingredientlar
+    (stock_lines) ulushga bo'linadi: bekor qilingan qism qaytsa, aynan o'z ulushi qaytadi."""
+    q = Decimal(str(item.quantity))
+    rest = q - part
+    new_lines = None
+    if item.stock_lines:
+        keep, new_lines = [], []
+        for ln in item.stock_lines:
+            total = Decimal(str(ln["quantity"]))
+            mine = (total * rest / q).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
+            keep.append({**ln, "quantity": str(mine)})
+            new_lines.append({**ln, "quantity": str(total - mine)})
+        item.stock_lines = keep
+    item.quantity = rest
+    piece = RestaurantOrderItem(
+        company_id=item.company_id, product_id=item.product_id, bom_id=item.bom_id, name=item.name, quantity=part,
+        unit_price=item.unit_price, modifiers=item.modifiers, modifiers_total=item.modifiers_total or 0,
+        course=item.course, guest_no=item.guest_no, station_id=item.station_id, status=item.status,
+        comment=item.comment, created_by=item.created_by, created_at=item.created_at, sent_at=item.sent_at,
+        cooking_at=item.cooking_at, ready_at=item.ready_at, served_at=item.served_at,
+        stock_deducted=bool(item.stock_deducted), stock_lines=new_lines,
+    )
+    order.items.append(piece)
+    db.flush()
+    return piece
 
 
 def set_item_status(db: Session, user: User, order: RestaurantOrder, settings: dict, item: RestaurantOrderItem,

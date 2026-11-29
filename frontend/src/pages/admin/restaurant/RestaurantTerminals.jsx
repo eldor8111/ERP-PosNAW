@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import toast from 'react-hot-toast';
-import { Plus, Copy, Trash2, Tablet } from 'lucide-react';
+import { Plus, Copy, Trash2, Tablet, ImagePlus } from 'lucide-react';
 import api from '../../../api/axios';
 import { useLang } from '../../../context/LangContext';
 import { useBranch } from '../../../context/BranchContext';
@@ -75,6 +75,58 @@ function StaffCodes({ t }) {
             )}
           </div>
         ))}
+      </div>
+    </div>
+  );
+}
+
+// Kassa qulf ekrani: chap tomonda restoran banneri va logotipi (kassa ularni /restaurant/terminal/info dan oladi
+// va diskda keshlaydi, internet uzilganda ham ko'rinadi). Rasm /uploads/product-image orqali siqib saqlanadi.
+function LockScreenImages({ t, st, saveSetting }) {
+  const [busy, setBusy] = useState('');
+  const pick = async (key, file) => {
+    if (!file) return;
+    setBusy(key);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      const { data } = await api.post('/uploads/product-image', fd, { headers: { 'Content-Type': 'multipart/form-data' } });
+      await saveSetting({ [key]: data.url });
+    } catch (err) {
+      const d = err.response?.data?.detail;
+      toast.error((typeof d === 'object' ? d?.message : d) || t('restTerm.failed'));
+    }
+    setBusy('');
+  };
+  const slot = (key, box, hint) => (
+    <div className="space-y-1.5">
+      <div className="text-xs font-semibold text-slate-600">{t(`restTerm.${key}`)}</div>
+      <div className={`${box} relative border border-slate-200 rounded-lg bg-slate-50 overflow-hidden flex items-center justify-center`}>
+        {st[key]
+          ? <img src={st[key]} alt="" className={`w-full h-full ${key === 'pos_logo' ? 'object-contain p-2 bg-white' : 'object-cover'}`} />
+          : <ImagePlus className="w-6 h-6 text-slate-300" />}
+      </div>
+      <div className="flex items-center gap-1.5">
+        <label className={`${btnGhost} cursor-pointer ${busy ? 'opacity-50 pointer-events-none' : ''}`}>
+          <ImagePlus className="w-4 h-4" />{busy === key ? t('restTerm.uploading') : st[key] ? t('restTerm.imgChange') : t('restTerm.imgUpload')}
+          <input type="file" accept="image/jpeg,image/png,image/webp" className="hidden"
+                 onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; pick(key, f); }} />
+        </label>
+        {st[key] && <button className="p-1.5 text-slate-400 hover:text-rose-600" title={t('restTerm.imgRemove')}
+                            onClick={() => saveSetting({ [key]: '' })}><Trash2 className="w-4 h-4" /></button>}
+      </div>
+      <p className="text-xs text-slate-500">{hint}</p>
+    </div>
+  );
+  return (
+    <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
+      <div>
+        <div className="text-sm font-bold text-slate-800">{t('restTerm.lockTitle')}</div>
+        <p className="text-xs text-slate-500 mt-0.5">{t('restTerm.lockHint')}</p>
+      </div>
+      <div className="flex flex-wrap gap-6">
+        {slot('pos_banner', 'w-40 h-48', t('restTerm.bannerHint'))}
+        {slot('pos_logo', 'w-28 h-28', t('restTerm.logoHint'))}
       </div>
     </div>
   );
@@ -177,6 +229,8 @@ export default function RestaurantTerminals() {
       </div>
 
       <StaffCodes t={t} />
+
+      {st && <LockScreenImages t={t} st={st} saveSetting={saveSetting} />}
 
       {st && (
         <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-2">

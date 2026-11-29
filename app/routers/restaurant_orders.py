@@ -62,6 +62,7 @@ class CancelIn(BaseModel):
     reason: Optional[str] = None
     note: Optional[str] = None
     approval: Optional[Approval] = None
+    quantity: Optional[float] = None          # qatordagidan kam bo'lsa qisman bekor qilish (3 tadan 1 tasi)
 
 
 class SendIn(BaseModel):
@@ -187,6 +188,7 @@ def _order_out(db: Session, o: RestaurantOrder, settings: dict) -> dict:
         "sale_id": o.sale_id, "payments": o.payments or [], "tips_amount": _f(o.tips_amount),
         "change_amount": _f(o.change_amount),
         "refunded_amount": _f(o.refunded_amount or 0), "refunds": o.refunds or [],
+        "fiscal": _sale_fiscal(db, o),                                  # kassa "Yopiq cheklar": chek nusxasi va fiskal holati
         "locked": o.status == "prechecked" and bool(settings.get("precheck_lock", True)),
         "client_uuid": o.client_uuid, "offline_no": o.offline_no,     # R5.0: desktop oflayn chek
         **_delivery_out(db, o),                                          # R8.2: onlayn buyurtma
@@ -194,6 +196,17 @@ def _order_out(db: Session, o: RestaurantOrder, settings: dict) -> dict:
         "customer": _customer_of(db, o, settings),                      # R8.4: mijoz va sodiqlik
         "items": [_item_out(it) for it in o.items],
     }
+
+
+def _sale_fiscal(db: Session, o: RestaurantOrder) -> Optional[dict]:
+    if o.status != "paid" or not o.sale_id:
+        return None
+    from app.models.sale import Sale
+    s = db.get(Sale, o.sale_id)
+    if s is None or not s.fiscal_sign:
+        return None
+    return {"fiscal_sign": s.fiscal_sign, "fiscal_qr_url": s.fiscal_qr_url,
+            "fiscal_receipt_seq": str(s.fiscal_receipt_seq) if s.fiscal_receipt_seq is not None else None}
 
 
 def _customer_of(db: Session, o: RestaurantOrder, settings: dict) -> Optional[dict]:
@@ -392,7 +405,8 @@ def cancel_item(order_id: int, item_id: int, payload: CancelIn, version: Optiona
                 db: Session = Depends(get_db), user: User = Depends(get_current_user),
                 ctx: BranchContext = Depends(get_branch_context)):
     o, settings = _ctx_order(db, user, ctx, order_id, version)
-    svc.cancel_item(db, user, o, settings, _item(o, item_id), payload.reason, payload.note, _approval(payload.approval))
+    svc.cancel_item(db, user, o, settings, _item(o, item_id), payload.reason, payload.note, _approval(payload.approval),
+                    quantity=payload.quantity)
     return _done(db, o, settings)
 
 

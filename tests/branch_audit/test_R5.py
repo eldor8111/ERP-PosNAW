@@ -295,3 +295,42 @@ def test_payment_i18n_keys():
         d = _read(f'frontend/src/i18n/{lang}.js')
         for k in data['uz']:
             assert d.count(f"'{k}':") == 1, (lang, k)
+
+
+def test_partial_cancel_by_quantity(rp, client, db):
+    """Soni bo'yicha bekor qilish: 3 ta oshdan 1 tasi. Qator ikkiga bo'linadi, oshxonaga 1 ta bekor tiketi,
+    ingredient faqat 1 porsiya ulushi qaytadi; qolgan 2 tasi chekda qoladi va to'lanadi."""
+    from app.models.restaurant_order import KitchenTicket
+    s = dict(rp.c.restaurant_settings)
+    s["deduct_stock_on"] = "sent"
+    rp.c.restaurant_settings = s
+    db.flush()
+    cl = client.login(rp.admin)
+    oid = rp.ready_check(cl, {"product_id": rp.osh.id, "quantity": 3})
+    assert rp.qty(rp.rice, rp.kitchen) == D("9.550")
+    iid = cl.get(f"{O}/{oid}").json()["items"][0]["id"]
+    url = f"{O}/{oid}/items/{iid}/cancel"
+    for bad in (0, -1, 4):
+        assert cl.post(url, json={"reason": "mistake", "quantity": bad}).status_code == 400
+    res = cl.post(url, json={"reason": "guest_refused", "quantity": 1})
+    assert res.status_code == 200, res.text
+    items = sorted(res.json()["items"], key=lambda i: i["status"])
+    assert [(i["status"], i["quantity"]) for i in items] == [("cancelled", 1.0), ("sent", 2.0)]
+    assert next(i for i in items if i["status"] == "sent")["id"] == iid
+    assert res.json()["subtotal"] == 100000
+    assert rp.qty(rp.rice, rp.kitchen) == D("9.700")                 # faqat 1 porsiya qaytdi
+    t = db.query(KitchenTicket).filter(KitchenTicket.order_id == oid, KitchenTicket.kind == "cancel").one()
+    assert [ln["quantity"] for ln in t.lines] == [1.0]
+    # qolgan 2 tasini ham bekor qilish (to'liq) — ombor to'liq qaytadi
+    res = cl.post(url, json={"reason": "guest_refused", "quantity": 2})
+    assert res.status_code == 200 and res.json()["subtotal"] == 0
+    assert rp.qty(rp.rice, rp.kitchen) == D("10.000")
+
+
+def test_partial_cancel_draft_reduces_quantity(rp, client):
+    cl = client.login(rp.cashier)
+    oid = rp.ready_check(cl, {"product_id": rp.cola.id, "quantity": 3}, send=False)
+    iid = cl.get(f"{O}/{oid}").json()["items"][0]["id"]
+    res = cl.post(f"{O}/{oid}/items/{iid}/cancel", json={"quantity": 1})           # qoralama: sabab va tasdiq kerak emas
+    assert res.status_code == 200, res.text
+    assert [(i["status"], i["quantity"]) for i in res.json()["items"]] == [("draft", 2.0)]

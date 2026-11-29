@@ -127,3 +127,24 @@ def test_pos_kind_outside_waiter_limit(r, client, db):
     db.flush()
     assert client.login(r.admin).post(T, json={"branch_id": r.b.id, "name": "P", "kind": "waiter"}).status_code == 403
     assert client.login(r.admin).post(T, json={"branch_id": r.b.id, "name": "Kassa", "kind": "pos"}).status_code == 201
+
+
+def test_lock_screen_banner_and_logo(r, client, db):
+    """Qulf ekrani: banner va logotip faqat tizimga yuklangan rasm, kassa ularni /info dan oladi, bo'sh satr o'chiradi."""
+    dev = _pos(client, r)
+    h = {"X-Terminal-Token": dev["token"]}
+    info = client.get(f"{P}/info", headers=h).json()
+    assert info["banner"] is None and info["logo"] is None
+    banner = "/static/uploads/products/" + "a" * 32 + ".jpg"
+    logo = "https://savdo.e-code.uz/static/uploads/products/" + "b" * 32 + ".jpg?v=2"
+    res = client.login(r.admin).put("/api/restaurant/settings", json={"pos_banner": banner, "pos_logo": logo})
+    assert res.status_code == 200, res.text
+    # to'liq manzil nisbiyga keltiriladi (kassa uni o'z server manzili bilan ochadi)
+    assert res.json()["pos_logo"] == "/static/uploads/products/" + "b" * 32 + ".jpg"
+    info = client.get(f"{P}/info", headers=h).json()
+    assert info["banner"] == banner and info["logo"] == "/static/uploads/products/" + "b" * 32 + ".jpg"
+    for bad in ("https://evil.example/x.jpg", "/static/uploads/products/../../etc/passwd", "javascript:alert(1)", 5):
+        assert client.login(r.admin).put("/api/restaurant/settings", json={"pos_banner": bad}).status_code == 400
+    assert client.login(r.admin).put("/api/restaurant/settings", json={"pos_banner": ""}).status_code == 200
+    info = client.get(f"{P}/info", headers=h).json()
+    assert info["banner"] is None and info["logo"] is not None

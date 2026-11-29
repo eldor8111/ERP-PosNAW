@@ -54,7 +54,11 @@ DEFAULT_SETTINGS = {
     "reservation_hold_min": 60,          # stol bron vaqtidan shuncha daqiqa oldin zalda "bron" ko'rinadi
     "reservation_remind_hours": 2,       # eslatma bron vaqtidan shuncha soat oldin (0 = o'chiq)
     "reservation_sms_reminder": False,   # Telegram bo'lmasa SMS (pullik) yuborilsinmi
+    "pos_banner": "",                    # kassa (E-Code POS Restoran) qulf ekranidagi banner rasmi, /static/uploads/... URL
+    "pos_logo": "",                      # qulf ekranidagi restoran logotipi
 }
+
+_IMAGE_KEYS = ("pos_banner", "pos_logo")
 
 DEFAULT_CATEGORIES = (
     "Salatlar", "Birinchi taomlar", "Ikkinchi taomlar", "Gril", "Ichimliklar", "Desertlar", "Non",
@@ -121,7 +125,25 @@ def normalize_restaurant_settings(raw) -> dict:
     for key in _BOOL_KEYS:
         if raw.get(key) is not None:
             out[key] = bool(raw[key])
+    for key in _IMAGE_KEYS:
+        if raw.get(key) is not None:
+            out[key] = _normalize_upload_url(key, raw[key])
     return out
+
+
+def _normalize_upload_url(key: str, value) -> str:
+    """Faqat tizimga yuklangan rasm (/static/uploads/products/<uuid>.jpg) yoki bo'sh satr (o'chirish).
+    Tashqi havola qabul qilinmaydi: kassa rasmni shu serverdan oladi."""
+    from app.utils import image_pipeline as ip
+    if not isinstance(value, str):
+        raise HTTPException(status_code=400, detail=f"{key}: rasm manzili matn bo'lishi kerak")
+    v = value.strip()
+    if not v:
+        return ""
+    if len(v) > 500 or not ip.parse_upload_url(v):
+        raise HTTPException(status_code=400, detail=f"{key}: faqat tizimga yuklangan rasm bo'lishi mumkin")
+    name = v[v.find(ip.URL_PREFIX) + len(ip.URL_PREFIX):].split("?", 1)[0].split("#", 1)[0]
+    return ip.URL_PREFIX + name
 
 
 def restaurant_settings_of(company) -> dict:

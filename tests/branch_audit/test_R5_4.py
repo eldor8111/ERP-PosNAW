@@ -145,3 +145,17 @@ def test_frontend_refund_wired():
         d = open(os.path.join(ROOT, f'frontend/src/i18n/{lang}.js'), encoding='utf-8').read()
         for k in keys | {f'restOrd.refundReason.{x}' for x in ('quality', 'guest_refused', 'mistake', 'long_wait', 'other')}:
             assert d.count(f"'{k}':") == 1, (lang, k)
+
+
+def test_closed_list_carries_fiscal_sign(rp, client, db):
+    """Kassa "Yopiq cheklar": fiskal belgi bo'lmasa None (kassa "Fiskal chek" tugmasini ko'rsatadi), bo'lsa nusxa uchun keladi."""
+    cl = client.login(rp.admin)
+    oid, paid = _paid(rp, cl, {"product_id": rp.cola.id})
+    rows = cl.get(O, params={"branch_id": rp.b.id, "status": "paid", "closed_today": True}).json()
+    assert rows[0]["fiscal"] is None
+    sale = db.get(Sale, rows[0]["sale_id"])
+    sale.fiscal_sign, sale.fiscal_qr_url, sale.fiscal_receipt_seq = "FS123", "https://ofd.soliq.uz/check?x=1", 77
+    db.commit()
+    rows = cl.get(O, params={"branch_id": rp.b.id, "status": "paid", "closed_today": True}).json()
+    assert rows[0]["fiscal"] == {"fiscal_sign": "FS123", "fiscal_qr_url": "https://ofd.soliq.uz/check?x=1", "fiscal_receipt_seq": "77"}
+    assert cl.get(f"{O}/{oid}").json()["fiscal"]["fiscal_sign"] == "FS123"

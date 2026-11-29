@@ -288,9 +288,13 @@ def terminal_info(request: Request, x_terminal_token: Optional[str] = Header(Non
     t = _terminal(db, x_terminal_token, kinds=("pos", "waiter"))
     c = db.get(Company, t.company_id)
     b = db.get(Branch, t.branch_id)
+    from app.services.restaurant import restaurant_settings_of
     codes = db.query(RestaurantStaffCode.id).filter(RestaurantStaffCode.company_id == t.company_id).count()
+    st = restaurant_settings_of(c)
     return {"terminal": t.name, "kind": t.kind, "company_id": t.company_id, "company": c.name if c else None,
-            "branch_id": t.branch_id, "branch": b.name if b else None, "codes": codes}
+            "branch_id": t.branch_id, "branch": b.name if b else None, "codes": codes,
+            # qulf ekrani: ERP > Restoran > Qurilmalar va kodlar da yuklanadi (bo'sh bo'lsa kassa o'z ko'rinishini qo'yadi)
+            "banner": st.get("pos_banner") or None, "logo": st.get("pos_logo") or None}
 
 
 @public.post("/code-login")
