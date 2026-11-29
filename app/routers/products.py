@@ -766,6 +766,8 @@ def _restaurant_kind(db: Session, company_id: int, kind: Optional[str]) -> Optio
 
 
 @router.post("/", response_model=ProductOut, status_code=status.HTTP_201_CREATED)
+# "" ham kerak: "/api/products" uchun GET yo'li borligi sababli POST endi 307 o'rniga 405 olardi (frontend "/products" ga yuboradi)
+@router.post("", response_model=ProductOut, status_code=status.HTTP_201_CREATED, include_in_schema=False)
 def create_product(
         data: ProductCreate,
         request: Request,

@@ -64,3 +64,25 @@ def test_products_list_without_trailing_slash_no_redirect(client, mk):
     u = mk.user(c)
     res = client.login(u).get("/api/products?limit=5", follow_redirects=False)
     assert res.status_code == 200, res.status_code
+
+
+def test_products_create_without_trailing_slash(client, mk):
+    """Frontend "/products" ga POST yuboradi: GET "" yo'li qo'shilgach 307 o'rniga 405 qaytgan edi."""
+    c = mk.company()
+    u = mk.user(c)
+    res = client.login(u).post("/api/products", json={"name": "Slashsiz mahsulot", "barcode": "37436388", "sale_price": 10000,
+                                                      "cost_price": 8800}, follow_redirects=False)
+    assert res.status_code == 201, (res.status_code, res.text)
+
+
+def test_slashless_alias_routes_cover_all_methods():
+    """"/x" va "/x/" ikkalasi bo'lsa, "/x/" dagi har metod "/x" da ham bo'lsin, aks holda Starlette 405 qaytaradi."""
+    from fastapi.routing import APIRoute
+    from app.main import app
+    methods = {}
+    for r in app.routes:
+        if isinstance(r, APIRoute):
+            methods.setdefault(r.path, set()).update(r.methods)
+    bad = [(p, sorted(m - methods[p])) for p in methods if not p.endswith("/") and p + "/" in methods
+           for m in [methods[p + "/"]] if m - methods[p]]
+    assert not bad, bad
