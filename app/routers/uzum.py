@@ -13,6 +13,7 @@ Metodlar:
   POST /status  - Tranzaksiya holatini tekshirish
 """
 import base64
+import hmac
 import time
 import logging
 from datetime import datetime, timezone
@@ -187,10 +188,14 @@ def _check_basic_auth(authorization: Optional[str]) -> bool:
         decoded = base64.b64decode(token).decode("utf-8")
         username, password = decoded.split(":", 1)
         
-        cfg_user = settings.UZUM_USERNAME or "123123"
-        cfg_pass = settings.UZUM_PASSWORD or "123123"
-        
-        return username == cfg_user and password == cfg_pass
+        cfg_user = settings.UZUM_USERNAME or ""
+        cfg_pass = settings.UZUM_PASSWORD or ""
+        if not cfg_user or not cfg_pass:
+            # standart parol yo'q: .env da berilmagan bo'lsa barcha so'rovlar rad etiladi (Payme kabi)
+            logger.error("[Uzum] UZUM_USERNAME / UZUM_PASSWORD .env da yo'q")
+            return False
+        return (hmac.compare_digest(username.encode("utf-8"), cfg_user.encode("utf-8"))
+                and hmac.compare_digest(password.encode("utf-8"), cfg_pass.encode("utf-8")))
     except Exception as exc:
         logger.warning("[Uzum] Basic auth tekshirishda xatolik: %s", exc)
         return False
@@ -406,7 +411,8 @@ async def confirm(request: Request, payload: Optional[ConfirmRequest] = None, au
     if not trans_id:
         return _err_response(service_id, UzumErrorCode.MISSING_REQUIRED_PARAMS)
 
-    txn = db.query(UzumTransaction).filter(UzumTransaction.trans_id == str(trans_id)).first()
+    # qator qulflanadi: Uzum qayta yuborgan bir vaqtdagi ikki confirm balansni ikki marta to'ldirmasin
+    txn = db.query(UzumTransaction).filter(UzumTransaction.trans_id == str(trans_id)).with_for_update().first()
     if not txn:
         return _err_response(service_id, UzumErrorCode.TRANSACTION_NOT_FOUND, trans_id=trans_id)
 
@@ -441,7 +447,7 @@ async def confirm(request: Request, payload: Optional[ConfirmRequest] = None, au
     try:
         company = None
         if txn.company_id:
-            company = db.query(Company).filter(Company.id == txn.company_id).first()
+            company = db.query(Company).filter(Company.id == txn.company_id).with_for_update().first()
 
         log_id = None
         if company:
@@ -509,7 +515,8 @@ async def reverse(request: Request, payload: Optional[ReverseRequest] = None, au
     if not trans_id:
         return _err_response(service_id, UzumErrorCode.MISSING_REQUIRED_PARAMS)
 
-    txn = db.query(UzumTransaction).filter(UzumTransaction.trans_id == str(trans_id)).first()
+    # qator qulflanadi: bir vaqtdagi confirm va reverse balansni noto'g'ri qoldirmasin
+    txn = db.query(UzumTransaction).filter(UzumTransaction.trans_id == str(trans_id)).with_for_update().first()
     if not txn:
         return _err_response(service_id, UzumErrorCode.TRANSACTION_NOT_FOUND, trans_id=trans_id)
 
@@ -534,7 +541,7 @@ async def reverse(request: Request, payload: Optional[ReverseRequest] = None, au
     try:
         if txn.status == "CONFIRMED" and txn.company_id:
             amount_som = txn.amount / 100.0
-            company = db.query(Company).filter(Company.id == txn.company_id).first()
+            company = db.query(Company).filter(Company.id == txn.company_id).with_for_update().first()
             if company:
                 company.balance = (float(company.balance) if company.balance else 0.0) - amount_som
                 refund_log = BalanceLog(
@@ -698,8 +705,6 @@ async def uzum_custom_openapi(request: Request):
             "Ushbu sahifa faqat Uzum Bank API tekshiruvchilari va dasturchilari uchun tayyorlangan.\n\n"
             "**Avtorizatsiya:**\n"
             "- Har bir so'rovda `Authorization: Basic <base64(username:password)>` talab qilinadi.\n"
-            "- Test username: `123123`\n"
-            "- Test password: `123123`\n"
             "- Test serviceId: `123123`\n"
             "- Test hisob raqami (`order_id`): `123123`"
         ),

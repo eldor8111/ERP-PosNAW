@@ -457,7 +457,7 @@ def _perform_transaction(req_id: Any, params: dict, db: Session) -> JSONResponse
 
     txn = db.query(PaymeTransaction).filter(
         PaymeTransaction.payme_id == payme_id
-    ).first()
+    ).with_for_update().first()
     if not txn:
         return _err(req_id, ERR_TXN_NOT_FOUND, "Tranzaksiya topilmadi")
 
@@ -482,7 +482,7 @@ def _perform_transaction(req_id: Any, params: dict, db: Session) -> JSONResponse
             user = db.query(User).filter(
                 User.phone.in_([txn.account_org_code, f"+{txn.account_org_code}"]),
                 User.role.in_(["marketplace_agent", "agent"])
-            ).first()
+            ).with_for_update().first()
             if user:
                 is_agent_payment = True
 
@@ -512,7 +512,7 @@ def _perform_transaction(req_id: Any, params: dict, db: Session) -> JSONResponse
             logger.info("[Payme] PerformTransaction: Agent faollashtirildi/uzaytirildi id=%s phone=%s +%.0f som (+%d kun)",
                         payme_id, user.phone, amount_som, days)
         else:
-            company = db.query(Company).filter(Company.id == txn.company_id).first()
+            company = db.query(Company).filter(Company.id == txn.company_id).with_for_update().first()
             if not company:
                 return _err(req_id, ERR_UNABLE_TO_PERFORM, "Korxona topilmadi")
 
@@ -568,7 +568,7 @@ def _cancel_transaction(req_id: Any, params: dict, db: Session) -> JSONResponse:
 
     txn = db.query(PaymeTransaction).filter(
         PaymeTransaction.payme_id == payme_id
-    ).first()
+    ).with_for_update().first()
     if not txn:
         return _err(req_id, ERR_TXN_NOT_FOUND, "Tranzaksiya topilmadi")
 
@@ -597,7 +597,7 @@ def _cancel_transaction(req_id: Any, params: dict, db: Session) -> JSONResponse:
                 user = db.query(User).filter(
                     User.phone.in_([txn.account_org_code, f"+{txn.account_org_code}"]),
                     User.role.in_(["marketplace_agent", "agent"])
-                ).first()
+                ).with_for_update().first()
                 if user:
                     is_agent_payment = True
 
@@ -612,7 +612,7 @@ def _cancel_transaction(req_id: Any, params: dict, db: Session) -> JSONResponse:
                 user.paid_amount = max(0.0, (float(user.paid_amount) if user.paid_amount else 0.0) - amount_som)
                 logger.info("[Payme] CancelTransaction: Agent obunasi qaytarildi id=%s phone=%s (-%d kun)", payme_id, user.phone, days)
             else:
-                company = db.query(Company).filter(Company.id == txn.company_id).first()
+                company = db.query(Company).filter(Company.id == txn.company_id).with_for_update().first()
                 if company:
                     amount_som = txn.amount / 100 # type: ignore
                     new_balance = (float(company.balance) if company.balance else 0.0) - amount_som # type: ignore

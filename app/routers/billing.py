@@ -553,7 +553,7 @@ def top_up_balance(
     if data.amount <= 0:
         raise HTTPException(status_code=400, detail="Miqdor musbat bo'lishi kerak")
 
-    c = db.query(Company).filter(Company.id == company_id).first()
+    c = db.query(Company).filter(Company.id == company_id).with_for_update().first()
     if not c:
         raise HTTPException(status_code=404, detail="Korxona topilmadi")
 
@@ -593,7 +593,7 @@ def activate_subscription(
         admin: User = Depends(require_super_admin),
 ):
     """Balansdan hisobdan chiqarib obunani faollashtirish (Super Admin)"""
-    c = db.query(Company).filter(Company.id == company_id).first()
+    c = db.query(Company).filter(Company.id == company_id).with_for_update().first()
     if not c:
         raise HTTPException(status_code=404, detail="Korxona topilmadi")
 
@@ -1032,7 +1032,7 @@ def subscribe_my_company_package(
     if data.months < 1:
         raise HTTPException(status_code=400, detail="Kamida 1 oy tanlanishi kerak")
 
-    c = db.query(Company).filter(Company.id == user.company_id).first()
+    c = db.query(Company).filter(Company.id == user.company_id).with_for_update().first()
     if not c:
         raise HTTPException(status_code=404, detail="Korxona topilmadi")
 

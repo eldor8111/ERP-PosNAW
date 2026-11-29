@@ -984,7 +984,7 @@ class TopUpRequest(BaseModel):
 def top_up_balance(data: TopUpRequest, db: Session = Depends(get_db), admin: User = Depends(require_super_admin)):
     if data.amount <= 0:
         raise HTTPException(status_code=400, detail="Miqdor 0 dan katta bo'lishi kerak")
-    company = db.query(Company).filter(Company.org_code == data.org_code.strip().upper()).first()
+    company = db.query(Company).filter(Company.org_code == data.org_code.strip().upper()).with_for_update().first()
     if not company:
         raise HTTPException(status_code=404, detail="Tashkilot topilmadi")
     

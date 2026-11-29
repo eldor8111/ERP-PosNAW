@@ -15,13 +15,14 @@ BRANCH_NOT_FOUND = "Filial topilmadi"
 USER_NOT_FOUND = "Foydalanuvchi topilmadi"
 
 
-def find_company_wallet(db: Session, wallet_id: Optional[int], company_id: Optional[int]):
+def find_company_wallet(db: Session, wallet_id: Optional[int], company_id: Optional[int], for_update: bool = False):
     """Hamyonni korxona bo'yicha qidiradi; topilmasa xato bermaydi, `None` qaytaradi.
     Eski `tx.wallet_id` bo'yicha teskari amallar (balansni qaytarish) uchun."""
     if not wallet_id:
         return None
     from app.models.moliya import Wallet
-    return db.query(Wallet).filter(Wallet.id == wallet_id, Wallet.company_id == company_id).first()
+    q = db.query(Wallet).filter(Wallet.id == wallet_id, Wallet.company_id == company_id)
+    return (q.with_for_update() if for_update else q).first()  # for_update: balans o'zgaradigan joyda
 
 
 def get_company_wallet(

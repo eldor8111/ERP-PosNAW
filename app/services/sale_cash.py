@@ -100,12 +100,12 @@ def post_sale_payments(
         return wallet_id
     # Hamyon: berilgan (tahrirda avval teskari qilingan asl hamyon) -> kassir kassasi.
     # Faqat shu korxonaning faol hamyoni; aks holda kassir kassasiga o'tiladi.
-    wallet = find_company_wallet(db, wallet_id, sale.company_id) if wallet_id else None
+    wallet = find_company_wallet(db, wallet_id, sale.company_id, for_update=True) if wallet_id else None
     if wallet is not None and wallet.is_active is False:
         wallet = None
     if wallet is None:
         wallet_id = resolve_cashier_wallet_id(db, user)
-        wallet = find_company_wallet(db, wallet_id, sale.company_id) if wallet_id else None
+        wallet = find_company_wallet(db, wallet_id, sale.company_id, for_update=True) if wallet_id else None
     wallet_id = wallet.id if wallet is not None else None
     session_id = _open_session_id(db, wallet_id)
     if tx_branch_id is None:

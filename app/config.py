@@ -24,8 +24,8 @@ class Settings(BaseSettings):
     PAYME_SECRET_KEY: str = ""
     PAYME_IS_TEST: bool = True
     # Uzum Bank Merchant API
-    UZUM_USERNAME: str = "123123"
-    UZUM_PASSWORD: str = "123123"
+    UZUM_USERNAME: str = ""
+    UZUM_PASSWORD: str = ""
     UZUM_SERVICE_ID: str = "123123"
     UZUM_IS_TEST: bool = True
     # Tasnif / MXIK

@@ -227,6 +227,8 @@ def apply_op(db: Session, user: User, settings: dict, branch_id: int, op: dict, 
         for it, r in zip(added, rows):
             if r.get("unit_price") is not None:
                 offline_price = _money(r["unit_price"])
+                if offline_price < 0:
+                    raise HTTPException(status_code=400, detail="Narx manfiy bo'lishi mumkin emas")
                 if offline_price != _money(it.unit_price):
                     price_diff.append({"product_id": it.product_id, "server": float(it.unit_price),
                                        "offline": float(offline_price)})
