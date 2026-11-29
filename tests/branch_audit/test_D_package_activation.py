@@ -137,3 +137,23 @@ def test_tariff_subscribe_without_package_follows_tariff(client, db, mk):
     db.expire_all()
     comp = db.get(Company, c.id)
     assert comp.manufacturing_enabled is True and comp.distribution_enabled is False
+
+
+def test_restaurant_does_not_see_or_buy_retail_packages(client, db, mk):
+    """Restoran korxonasi: do'kon/distribyutsiya/dorixona paketlari ro'yxatda yo'q va sotib olinmaydi;
+    do'kon korxonasi hammasini ko'radi."""
+    for code in ("manufacturing", "distribution", "delivery_automation", "pharmacy", "rest_extra"):
+        _pkg(db, code)
+    rc = mk.company(business_type="restaurant")
+    rb = mk.branch(rc)
+    radmin = mk.user(rc, role=UserRole.admin, branch=rb)
+    rc.balance = 1_000_000
+    db.flush()
+    cl = client.login(radmin)
+    codes = {p["code"] for p in cl.get('/api/billing/my-company/packages').json()}
+    assert codes == {"rest_extra"}
+    r = cl.post('/api/billing/my-company/packages/subscribe', json={"package_code": "manufacturing", "months": 1})
+    assert r.status_code == 400 and "restoran" in r.json()["detail"]
+    c, _, _, admin = mk.tenant()
+    retail = {p["code"] for p in client.login(admin).get('/api/billing/my-company/packages').json()}
+    assert {"manufacturing", "pharmacy", "rest_extra"} <= retail

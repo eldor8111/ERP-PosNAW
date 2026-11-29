@@ -832,6 +832,10 @@ function PaketlarTab({ billing, refreshBilling, setToast }) {
         <div className="flex items-center justify-center h-48">
           <div className="w-8 h-8 border-4 border-blue-600 border-t-transparent rounded-full animate-spin" />
         </div>
+      ) : packages.length === 0 ? (
+        <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center text-sm text-slate-500">
+          Korxonangiz uchun qo'shimcha pullik paketlar hozircha yo'q. Kerakli imkoniyatlar tarifingizga kiradi.
+        </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
           {packages.map((pkg) => {

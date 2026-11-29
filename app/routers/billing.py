@@ -876,6 +876,16 @@ def list_feature_packages(
     return [_package_out(p, bhm) for p in pkgs]
 
 
+# Restoran korxonasiga mo'ljallanmagan paketlar (do'kon, distribyutsiya, dorixona modullari): ro'yxatda
+# ko'rsatilmaydi va sotib olinmaydi
+RETAIL_ONLY_PACKAGES = ("manufacturing", "distribution", "delivery_automation", "pharmacy")
+
+
+def _is_restaurant_company(company) -> bool:
+    from app.services.restaurant import is_restaurant_company
+    return is_restaurant_company(company)
+
+
 @router.get("/my-company/packages")
 def get_my_company_packages(
         db: Session = Depends(get_db),
@@ -895,7 +905,10 @@ def get_my_company_packages(
 
     now = datetime.now(timezone.utc)
     result = []
+    restaurant = _is_restaurant_company(comp)
     for p in all_pkgs:
+        if restaurant and p.code in RETAIL_ONLY_PACKAGES:
+            continue
         cp = cp_map.get(p.code)
         ends_at = cp.ends_at if cp else None
         if ends_at and ends_at.tzinfo is None:
@@ -1026,6 +1039,8 @@ def subscribe_my_company_package(
     pkg = db.query(FeaturePackage).filter(FeaturePackage.code == data.package_code, FeaturePackage.is_active == True).first()
     if not pkg:
         raise HTTPException(status_code=404, detail="Bunday paket topilmadi")
+    if data.package_code in RETAIL_ONLY_PACKAGES and _is_restaurant_company(c):
+        raise HTTPException(status_code=400, detail="Bu paket restoran uchun mo'ljallanmagan")
 
     from app.services.ai_packages import check_switch, is_ai_code
     is_ai = is_ai_code(data.package_code)
