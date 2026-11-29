@@ -129,7 +129,7 @@ def bootstrap(db: Session, user: User, branch_id: int, settings: dict) -> dict:
         "categories": [{"id": c.id, "name": c.name, "station_id": cat_station.get(c.id)}
                        for c in sorted(cats, key=lambda c: c.name.lower()) if c.id in used_cats],
         "menu": [{"id": p.id, "name": p.name, "kind": p.item_kind, "unit": p.unit, "barcode": p.barcode,
-                  "category_id": p.category_id,
+                  "category_id": p.category_id, "image": p.image_url or None,
                   "price": stop_list["prices"].get(str(p.id), money(p.sale_price or 0)),
                   "station_id": (p.station_id or cat_station.get(p.category_id)) if p.item_kind == "dish" else None,
                   "modifier_group_ids": mods.get(p.id, []), **fiscal_of(p)} for p in items],

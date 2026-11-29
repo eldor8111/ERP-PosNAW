@@ -49,6 +49,8 @@ def _sync(cl, rp, op, device="Kassa-1"):
 
 
 def test_bootstrap(rp, client, db):
+    rp.osh.image_url = "/static/uploads/products/osh.jpg"
+    db.flush()
     out = client.login(rp.cashier).get(B, params={"branch_id": rp.b.id}).json()
     assert out["branch"]["id"] == rp.b.id and out["company"]["name"] == rp.c.name
     assert out["user"]["perms"]["take_payment"] is True and "cash" in out["pay_types"]
@@ -56,6 +58,7 @@ def test_bootstrap(rp, client, db):
     menu = {m["name"]: m for m in out["menu"]}
     assert menu["Osh"]["price"] == 50000 and menu["Osh"]["station_id"] == rp.hot.id and menu["Cola"]["kind"] == "goods"
     assert "Guruch" not in menu                                          # ingredient sotilmaydi
+    assert menu["Osh"]["image"] == "/static/uploads/products/osh.jpg" and menu["Cola"]["image"] is None
     assert out["settings"]["service_pct"] == 10 and out["open_orders"] == [] and "unavailable" in out["stop_list"]
     # oflayn fiskal chek uchun maydonlar; GET "Xizmat haqi" mahsulotini yaratmaydi
     assert menu["Osh"]["vat_percent"] == 12 and "mxik_code" in menu["Osh"]
