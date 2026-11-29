@@ -4,7 +4,8 @@ import {
     XAxis, YAxis, CartesianGrid, Tooltip,
     ResponsiveContainer, Line, ComposedChart, ReferenceLine,
 } from 'recharts';
-import { Navigate } from 'react-router-dom';
+import { Navigate, Link } from 'react-router-dom';
+import useCompanyFeatures from '../../hooks/useCompanyFeatures';
 import { useAuth } from '../../context/AuthContext';
 import api from '../../api/axios';
 import { useLang } from '../../context/LangContext';
@@ -158,7 +159,10 @@ export default function Profile() {
     const tf = (key, fallback) => { const v = t(key); return v === key ? fallback : v; };
     const [editOpen, setEditOpen] = useState(false);
     const [data, setData] = useState(null);
-    const canDashboard = DASHBOARD_ROLES.includes(user?.role);
+    // Restoranda savdo ko'rsatkichlari va grafiklar restoran bosh sahifasida (bir joyda); profilda faqat profil kartasi
+    const features = useCompanyFeatures();
+    const isRestaurant = !!features?.restaurant;
+    const canDashboard = DASHBOARD_ROLES.includes(user?.role) && features !== null && !isRestaurant;
     const [loading, setLoading] = useState(canDashboard);
     const [error, setError] = useState(null);
     const stopRef = useRef(false); // 403 bo'lsa avtomatik yangilash to'xtatiladi
@@ -215,7 +219,7 @@ export default function Profile() {
             }
         }).catch((err) => { toast.error(err.response?.data?.detail || err.message || t('profile.errorOccurred')) });
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [user, branchId, scopeReady]);
+    }, [user, branchId, scopeReady, canDashboard]);
 
 
     const UserCreatedAt = user.created_at;
@@ -247,7 +251,7 @@ export default function Profile() {
         }, 300_000);   // T2.3: og'ir hisob-kitob — 5 daqiqada bir marta, faqat ko'rinib turgan tabda
         return () => clearInterval(interval);
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [warehouseId, branchId, scopeReady]);
+    }, [warehouseId, branchId, scopeReady, canDashboard]);
 
     const handleWarehouseChange = (e) => {
         const val = e.target.value;
@@ -470,6 +474,15 @@ export default function Profile() {
                     onClose={() => setEditOpen(false)}
                     onSaved={(u) => updateUser({ name: u.name, email: u.email })}
                 />
+            )}
+
+            {isRestaurant && DASHBOARD_ROLES.includes(user?.role) && (
+                <div className="bg-white border border-slate-200 rounded-xl px-4 py-3 flex flex-wrap items-center gap-3">
+                    <span className="text-sm text-slate-600 flex-1 min-w-[200px]">{tf('profile.restDashHint', "Savdo ko'rsatkichlari, grafiklar va restoran holati Bosh sahifada.")}</span>
+                    <Link to="/admin/restaurant/dashboard" className="px-3 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium">
+                        {tf('profile.toRestDash', "Bosh sahifaga o'tish")}
+                    </Link>
+                </div>
             )}
 
             {canDashboard && data && (<>
