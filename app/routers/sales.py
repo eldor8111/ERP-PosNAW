@@ -118,19 +118,25 @@ def _delivery_dict(d) -> Optional[dict]:
 
 
 def _pharma_item_details(sale: Sale):
-    """CD.1: dorixona rejimida qatorlar bo'yicha partiyalar va sotuv birligi — ikkita IN so'rov (N+1 yo'q).
-    Oddiy korxonada ({}, {}) qaytadi va qo'shimcha so'rov faqat modul tekshiruvi (bitta) bo'ladi."""
+    """CD.1: qatorlar bo'yicha sotuv birligi (quti/blok — barcha korxonada) va partiyalar (faqat dorixonada).
+    IN so'rovlar (N+1 yo'q)."""
     db = object_session(sale)
     ids = [i.id for i in sale.items]
     if db is None or not ids:
         return {}, {}
+    from app.models.product_units import SaleItemUnit
+    from app.schemas.sale import SaleItemBatchOut, SaleItemUnitOut
+    units = {
+        u.sale_item_id: SaleItemUnitOut(
+            unit_id=u.unit_id, unit_name=u.unit_name, unit_ratio=u.unit_ratio, unit_qty=u.unit_qty, unit_price=u.unit_price,
+        )
+        for u in db.query(SaleItemUnit).filter(SaleItemUnit.sale_item_id.in_(ids)).all()
+    }
     from app.services.pharmacy import pharmacy_enabled
     if not pharmacy_enabled(db, sale.company_id):
-        return {}, {}
+        return {}, units
     from app.models.batch import Batch
-    from app.models.product_units import SaleItemUnit
     from app.models.sale import SaleItemBatch
-    from app.schemas.sale import SaleItemBatchOut, SaleItemUnitOut
     batches: dict = {}
     for sib, b in (
         db.query(SaleItemBatch, Batch).join(Batch, Batch.id == SaleItemBatch.batch_id)
@@ -141,12 +147,6 @@ def _pharma_item_details(sale: Sale):
             batch_id=b.id, lot_number=b.lot_number,
             expiry_date=exp.date() if hasattr(exp, "date") else exp, quantity=sib.quantity,
         ))
-    units = {
-        u.sale_item_id: SaleItemUnitOut(
-            unit_id=u.unit_id, unit_name=u.unit_name, unit_ratio=u.unit_ratio, unit_qty=u.unit_qty, unit_price=u.unit_price,
-        )
-        for u in db.query(SaleItemUnit).filter(SaleItemUnit.sale_item_id.in_(ids)).all()
-    }
     return batches, units
 
 

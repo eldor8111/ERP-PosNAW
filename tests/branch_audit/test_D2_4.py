@@ -643,6 +643,10 @@ def test_plain_company_sells_box_unit(client, db, ph):
     assert _q(db, sl) == 5
     assert D(str(_sale_item(db, sale).subtotal)) == 19000
     assert db.query(SaleItemUnit).filter(SaleItemUnit.unit_id == box.id).count() == 1
+    # chek tafsilotida birlik (quti) — oddiy do'konda ham; partiyalar esa ko'rsatilmaydi
+    item = client.login(ph["admin2"]).get(f"/api/sales/{sale.id}").json()["items"][0]
+    assert item["unit_info"]["unit_name"] == "quti" and float(item["unit_info"]["unit_qty"]) == 2
+    assert item["batches"] == []
 
 
 def test_pharmacy_sale_without_unit_id_is_as_before(client, db, ph, med):
