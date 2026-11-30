@@ -70,7 +70,7 @@ def _run_copilot_chat(request: "ChatRequest", db: Session, current_user: User) -
     paket va limitlar tekshiriladi, suhbat tarixi saqlanadi, amallar tasdiq kartasi bilan."""
     from app.routers.ai_assistant import prepare_turn
     from app.services import ai_assistant as svc
-    from app.services.ai_assistant_tools import CHAT_ROLES
+    from app.services.ai_assistant_tools import AI_USER_ROLES as CHAT_ROLES
     if current_user.role not in CHAT_ROLES or not current_user.company_id:
         raise HTTPException(status_code=403, detail="AI yordamchi sizning lavozimingiz uchun ochilmagan")
     conv_id = int(request.conversation_id) if str(request.conversation_id or "").isdigit() else None
@@ -356,7 +356,7 @@ async def process_voice_command(
     from app.routers.ai_assistant import prepare_turn
     from app.services import ai_assistant as svc
     from app.services import ai_packages
-    from app.services.ai_assistant_tools import CHAT_ROLES
+    from app.services.ai_assistant_tools import AI_USER_ROLES as CHAT_ROLES
 
     if current_user.role not in CHAT_ROLES or not current_user.company_id:
         raise HTTPException(status_code=403, detail="AI yordamchi sizning lavozimingiz uchun ochilmagan")

@@ -482,7 +482,7 @@ export default function EcodeAI() {
           <div className="text-[15px] font-semibold text-slate-900">{L.inactiveTitle}</div>
           <p className="mt-2 text-sm text-slate-600 leading-relaxed">{L.inactiveText}</p>
           {status.can_buy
-            ? <Link to="/admin/tariflar" className="inline-block mt-4 px-4 py-2 rounded-lg bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700">{L.inactiveBuy}</Link>
+            ? <Link to="/admin/tariflar?tab=ai" className="inline-block mt-4 px-4 py-2 rounded-lg bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700">{L.inactiveBuy}</Link>
             : <p className="mt-4 text-sm text-slate-500">{L.inactiveAsk}</p>}
         </div>
       </div>

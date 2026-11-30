@@ -763,7 +763,8 @@ function BillingHistoryTab({ logs }) {
 // E-code AI darajalari (kodi "ai_assistant" bilan boshlanadi): alohida bo'limda
 const isAiPkg = (code) => String(code || '').startsWith('ai_assistant');
 
-function PaketlarTab({ billing, refreshBilling, setToast }) {
+// mode: 'modules' — qo'shimcha modullar, 'ai' — E-code AI paketlari. onTopUp(summa, provayder) — balansni to'ldirish oynasi
+function PaketlarTab({ billing, refreshBilling, setToast, mode = 'modules', onTopUp }) {
   const { t } = useLang();
   const [packages, setPackages] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -798,6 +799,7 @@ function PaketlarTab({ billing, refreshBilling, setToast }) {
 
     if (balance < price) {
       setToast({ msg: `Balans yetarli emas. Kerak: ${fmtMoney(price)} so'm, Balans: ${fmtMoney(balance)} so'm`, ok: false });
+      if (onTopUp) onTopUp(price - balance);   // yetmagan summa bilan to'ldirish oynasi
       return;
     }
 
@@ -888,7 +890,7 @@ function PaketlarTab({ billing, refreshBilling, setToast }) {
 
                   {isAiPkg(pkg.code) && (
                     <ul className="mb-4 space-y-1 text-xs text-slate-600">
-                      <li>Har bir xodimga kuniga <b className="text-slate-900">{pkg.ai_daily_user_limit || 'cheklanmagan'}</b>{pkg.ai_daily_user_limit ? ' ta' : ''}</li>
+                      <li>Kim uchun: <b className="text-slate-900">faqat rahbar (egasi, direktor)</b></li>
                       <li>Nakladnoy rasmidan kirim: <b className="text-slate-900">{pkg.ai_allow_vision === false ? "yo'q" : 'bor'}</b></li>
                       <li>Tasdiqli amallar: <b className="text-slate-900">{pkg.ai_allow_actions === false ? "yo'q" : 'bor'}</b></li>
                     </ul>
@@ -936,51 +938,73 @@ function PaketlarTab({ billing, refreshBilling, setToast }) {
             );
   };
 
+  const isAi = mode === 'ai';
+  const list = isAi ? aiPkgs : otherPkgs;
+  const balance = billing?.balance || 0;
+
   return (
     <div className="max-w-7xl mx-auto px-2 sm:px-4 py-8">
       <div className="mb-6">
-        <h1 className="text-3xl font-black text-slate-900 tracking-tight leading-tight">Qo'shimcha pullik paketlar</h1>
-        <p className="text-sm text-slate-500 mt-1">
-          Istalgan tarifingizga kerakli modullarni alohida ulab oling. Narxlar BHM (bazaviy hisoblash miqdori) asosida hisoblanadi.
-        </p>
+        {isAi ? (
+          <>
+            <h1 className="text-3xl font-black text-slate-900 tracking-tight leading-tight">E-code AI paketlari</h1>
+            <p className="text-sm text-slate-500 mt-1">
+              Sun'iy intellekt yordamchisi: savdo, qoldiq, qarz va foyda bo'yicha savollarga javob beradi, nakladnoy rasmidan
+              kirim tayyorlaydi. Faqat korxona rahbari (egasi, direktor) uchun. Narx oylik so'rovlar soniga qarab. Bir vaqtda bitta AI paketi faol bo'ladi.
+            </p>
+            {aiStatus?.trial?.active && (
+              <div className="mt-3 inline-block rounded-xl bg-blue-50 border border-blue-200 px-3.5 py-2 text-[13px] text-blue-900">
+                Hozir bepul sinov: {new Date(aiStatus.trial.ends_at).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} gacha,
+                kuniga {aiStatus.trial.daily_limit} ta so'rov.
+              </div>
+            )}
+          </>
+        ) : (
+          <>
+            <h1 className="text-3xl font-black text-slate-900 tracking-tight leading-tight">Qo'shimcha pullik paketlar</h1>
+            <p className="text-sm text-slate-500 mt-1">
+              Istalgan tarifingizga kerakli modullarni alohida ulab oling. Narxlar BHM (bazaviy hisoblash miqdori) asosida hisoblanadi.
+            </p>
+          </>
+        )}
       </div>
 
       {loading ? (
         <div className="flex items-center justify-center h-48">
           <div className="w-8 h-8 border-4 border-blue-600 border-t-transparent rounded-full animate-spin" />
         </div>
-      ) : packages.length === 0 ? (
+      ) : list.length === 0 ? (
         <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center text-sm text-slate-500">
-          Korxonangiz uchun qo'shimcha pullik paketlar hozircha yo'q. Kerakli imkoniyatlar tarifingizga kiradi.
+          {isAi ? "E-code AI paketlari hozircha sotuvda yo'q." : "Korxonangiz uchun qo'shimcha pullik paketlar hozircha yo'q. Kerakli imkoniyatlar tarifingizga kiradi."}
         </div>
       ) : (
-        <>
-          {otherPkgs.length > 0 && (
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-              {otherPkgs.map(renderCard)}
+        <div className={isAi ? 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4' : 'grid grid-cols-1 md:grid-cols-3 gap-6'}>
+          {list.map(renderCard)}
+        </div>
+      )}
+
+      {/* Hisobni to'ldirish: paketlar korxona balansidan olinadi */}
+      {onTopUp && (
+        <div className="mt-8 bg-white border border-slate-200 rounded-2xl p-5 flex flex-col md:flex-row md:items-center gap-4">
+          <div className="flex-1">
+            <div className="text-lg font-bold text-slate-900">Hisobni to'ldirish</div>
+            <div className="text-sm text-slate-500 mt-0.5">
+              Paketlar korxona balansidan to'lanadi. Hozirgi balans: <b className="text-slate-900">{fmtMoney(balance)} so'm</b>
             </div>
-          )}
-          {aiPkgs.length > 0 && (
-            <div className="mt-10">
-              <div className="mb-4">
-                <h2 className="text-2xl font-black text-slate-900 tracking-tight">E-code AI paketlari</h2>
-                <p className="text-sm text-slate-500 mt-1">
-                  Sun'iy intellekt yordamchisi: savdo, qoldiq, qarz va foyda bo'yicha savollarga javob beradi, nakladnoy rasmidan
-                  kirim tayyorlaydi. Narx savollar soniga qarab. So'rov = xodimning bitta savoli. Bir vaqtda bitta AI paketi faol bo'ladi.
-                </p>
-                {aiStatus?.trial?.active && (
-                  <div className="mt-3 inline-block rounded-xl bg-blue-50 border border-blue-200 px-3.5 py-2 text-[13px] text-blue-900">
-                    Hozir bepul sinov: {new Date(aiStatus.trial.ends_at).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} gacha,
-                    har bir xodimga kuniga {aiStatus.trial.daily_limit} ta so'rov.
-                  </div>
-                )}
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
-                {aiPkgs.map(renderCard)}
-              </div>
-            </div>
-          )}
-        </>
+          </div>
+          <div className="flex gap-3 flex-wrap">
+            <button type="button" onClick={() => onTopUp(0, 'payme')}
+              className="inline-flex items-center gap-2 px-5 py-3 rounded-xl border-2 border-slate-200 hover:border-emerald-400 bg-white font-bold text-sm text-slate-800">
+              <img src={paymeOfficialImg} alt="Payme" className="h-6 w-auto object-contain rounded-xs" />
+              Payme orqali
+            </button>
+            <button type="button" onClick={() => onTopUp(0, 'uzum')}
+              className="inline-flex items-center gap-2 px-5 py-3 rounded-xl border-2 border-slate-200 hover:border-purple-400 bg-white font-bold text-sm text-slate-800">
+              <span className="w-6 h-6 rounded-md bg-[#7000FF] text-white text-[11px] font-black flex items-center justify-center">U</span>
+              Uzum orqali
+            </button>
+          </div>
+        </div>
       )}
     </div>
   );
@@ -1007,6 +1031,7 @@ export default function Tariflar() {
   const tabParam = searchParams.get('tab');
   const [tabs, setTabs] = useState(
     tabParam === 'paketlar' || tabParam === 'packages' ? 'paketlar' :
+    tabParam === 'ai' ? 'ai' :
     tabParam === 'billing' ? 'billing' :
     tabParam === 'subscription' ? 'subscription' : 'tariflar'
   );
@@ -1014,6 +1039,8 @@ export default function Tariflar() {
   useEffect(() => {
     if (tabParam === 'paketlar' || tabParam === 'packages') {
       setTabs('paketlar');
+    } else if (tabParam === 'ai') {
+      setTabs('ai');
     } else if (tabParam === 'tariflar') {
       setTabs('tariflar');
     }
@@ -1022,6 +1049,13 @@ export default function Tariflar() {
   const switchTab = (tabName) => {
     setTabs(tabName);
     setSearchParams({ tab: tabName });
+  };
+
+  // Balansni to'ldirish oynasi: summa (yetmagan qism, 1000 ga yaxlitlab) va provayder oldindan tanlanadi
+  const openTopUp = (amount, provider) => {
+    if (amount > 0) setTopUpAmount(Math.max(1000, Math.ceil(amount / 1000) * 1000));
+    if (provider) setSelectedProvider(provider);
+    setTopUpModalOpen(true);
   };
 
   // API dan keladigan sozlamalar
@@ -1347,7 +1381,19 @@ export default function Tariflar() {
         >
           <Package className="w-4 h-4" />
           <span>Pullik paketlar</span>
-          <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-gradient-to-r from-blue-600 to-indigo-600 text-white tracking-wide">
+        </button>
+
+        <button
+          onClick={() => switchTab('ai')}
+          className={`flex items-center gap-2 px-5 py-2.5 rounded-xl font-bold text-sm transition-all cursor-pointer relative ${
+            tabs === 'ai'
+              ? 'bg-white text-blue-700 shadow-sm'
+              : 'text-slate-600 hover:text-slate-900 hover:bg-white/50'
+          }`}
+        >
+          <MessageSquare className="w-4 h-4" />
+          <span>AI paketlar</span>
+          <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-blue-600 text-white tracking-wide">
             YANGI
           </span>
         </button>
@@ -1400,7 +1446,16 @@ export default function Tariflar() {
         )
       }
       {
-        tabs === 'paketlar' && <PaketlarTab billing={billing} refreshBilling={async () => { const b = await api.get('/billing/my-company'); setBilling(b.data); }} setToast={setToast} />
+        (tabs === 'paketlar' || tabs === 'ai') && (
+          <PaketlarTab
+            key={tabs}
+            mode={tabs === 'ai' ? 'ai' : 'modules'}
+            billing={billing}
+            refreshBilling={async () => { const b = await api.get('/billing/my-company'); setBilling(b.data); }}
+            setToast={setToast}
+            onTopUp={canBuy ? openTopUp : undefined}
+          />
+        )
       }
       {
         tabs === 'subscription' && <SubscriptionHistoryTab logs={logs} />

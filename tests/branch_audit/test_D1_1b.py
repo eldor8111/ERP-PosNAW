@@ -78,7 +78,7 @@ def test_tariflar_does_not_exclude_pharmacy_and_has_icon():
     # yagona filtr — E-code AI paketlarini alohida bo'limga ajratish (hech bir paket yashirilmaydi)
     filters = re.findall(r"\.filter\(([^\n]*)", body)
     assert filters and all('isAiPkg(p.code)' in f for f in filters), filters
-    assert 'otherPkgs.map(renderCard)' in body and 'aiPkgs.map(renderCard)' in body
+    assert 'list.map(renderCard)' in body and "isAi ? aiPkgs : otherPkgs" in body
     assert 'pkg.price_per_month' in body and 'pkg.bhm_percent' in body
 
 

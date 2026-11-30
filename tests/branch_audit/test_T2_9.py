@@ -528,12 +528,10 @@ def test_chat_manager_tools_see_only_own_branch(client, db, t, monkeypatch):
     _sale(db, t['admin'], t['c'], t['w_main'], 45000)
     fake = FakeClient(reply_tool("get_sales_summary", {"period": "today", "branch": "Asosiy"}), reply_text("ok"))
     monkeypatch.setattr(svc, "_client", fake)
+    # E-code AI faqat rahbar (egasi, direktor) uchun: filial menejeri chatga kirmaydi (boshqa filial ma'lumoti ham ko'rinmaydi)
     r = client.login(t['mgr']).post('/api/ai/copilot/chat', json={"message": "salom"})
-    assert r.status_code == 200, r.text
-    res = fake.calls[1]["messages"][-1]["content"][0]["content"]
-    assert '45 000' not in res and '46 000' not in res
-    ctx = fake.calls[0]["system"][1]["text"]
-    assert 'menejer' in ctx
+    assert r.status_code == 403, r.text
+    assert fake.calls == []
 
 
 # ── Statik tekshiruvlar ──────────────────────────────────────────────────────

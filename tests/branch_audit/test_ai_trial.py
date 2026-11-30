@@ -49,8 +49,11 @@ def test_trial_daily_limit_per_user(db, mk, client, fake, monkeypatch):
     assert _chat(client, admin, "ikkinchi").status_code == 200
     r = _chat(client, admin, "uchinchi")
     assert r.status_code == 429 and "(2 ta)" in r.text
-    other = mk.user(c, role=UserRole.cashier, branch=b)              # boshqa xodimning limiti alohida
+    other = mk.user(c, role=UserRole.director, branch=b)             # ikkinchi rahbarning limiti alohida
     assert ai_packages.check_quota(db, other).code == ai_packages.TRIAL_CODE
+    cashier = mk.user(c, role=UserRole.cashier, branch=b)            # AI faqat rahbar uchun
+    assert _chat(client, cashier, "salom").status_code == 403
+    assert client.login(cashier).get("/api/ai/assistant/status").json()["can_chat"] is False
 
 
 def test_paid_package_wins_and_purchase_not_blocked_by_trial(db, mk, client, monkeypatch):
@@ -68,29 +71,30 @@ def test_paid_package_wins_and_purchase_not_blocked_by_trial(db, mk, client, mon
 
 
 def _migration():
-    path = Path(__file__).resolve().parents[2] / "alembic" / "versions" / "ai_2_tiers.py"
-    spec = importlib.util.spec_from_file_location("ai_2_tiers", path)
+    path = Path(__file__).resolve().parents[2] / "alembic" / "versions" / "ai_3_tiers_monthly.py"
+    spec = importlib.util.spec_from_file_location("ai_3_tiers", path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
 
 
-def test_five_tiers_priced_30k_to_200k_and_cover_api_cost():
+def test_five_tiers_monthly_only_from_80_and_cover_api_cost():
     tiers = _migration().TIERS
     assert len(tiers) == 5
     prices = [t[2] for t in tiers]
+    monthly = [t[3] for t in tiers]
     assert prices == sorted(prices) and prices[0] == 30000 and prices[-1] == 200000
+    assert monthly == sorted(monthly) and monthly[0] == 80
     usd = 12650
-    for code, name, price, monthly, daily, vision, order, desc in tiers:
-        assert code.startswith(ai_packages.AI_PREFIX) and monthly > 0 and daily > 0
-        assert str(monthly) in desc
-        # bir so'rovga ~0.022 $ gacha xarajat ham qoplanadi (o'rtacha ~0.011 $)
-        assert price / monthly >= 0.022 * usd
+    for code, name, price, m, vision, order, desc in tiers:
+        assert code.startswith(ai_packages.AI_PREFIX) and str(m) in desc and "xodim" not in desc
+        # bir so'rovga ~0.022 $ gacha xarajat qoplanadi (o'lchangan o'rtacha ~0.011 $)
+        assert price / m >= 0.022 * usd
 
 
 def test_ai_packages_listed_for_shop_and_restaurant(db, mk, client):
-    for code, name, price, monthly, daily, vision, order, desc in _migration().TIERS:
-        _package(db, code, name=name, price=price, ai_monthly_limit=monthly, ai_daily_user_limit=daily, sort_order=order)
+    for code, name, price, monthly, vision, order, desc in _migration().TIERS:
+        _package(db, code, name=name, price=price, ai_monthly_limit=monthly, ai_daily_user_limit=0, sort_order=order)
     shop = mk.tenant()[3]
     rest_c, rb, rw, rest = mk.tenant()
     rest_c.business_type = "restaurant"
@@ -99,5 +103,5 @@ def test_ai_packages_listed_for_shop_and_restaurant(db, mk, client):
         codes = [p["code"] for p in client.login(u).get("/api/billing/my-company/packages").json()]
         assert sum(1 for x in codes if x.startswith("ai_assistant")) == 5, codes
     p = next(x for x in client.login(shop).get("/api/billing/my-company/packages").json() if x["code"] == "ai_assistant_max")
-    assert p["ai_monthly_limit"] == 700 and float(p["price_per_month"]) == 200000
+    assert p["ai_monthly_limit"] == 700 and p["ai_daily_user_limit"] == 0 and float(p["price_per_month"]) == 200000
     assert db.query(FeaturePackage).count() >= 5

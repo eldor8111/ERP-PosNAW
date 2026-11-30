@@ -380,17 +380,18 @@ def test_role_tool_sets(mk):
     assert not actions & _names(admin, allow=False)
 
 
-def test_cashier_sees_no_cost_and_cannot_chat_tools(db, mk, client, fake):
-    c, b, w, cashier = mk.tenant(role=UserRole.cashier)
+def test_only_leaders_can_chat(db, mk, client, fake):
+    """E-code AI faqat korxona rahbari (egasi, direktor) uchun: boshqa rollar 403, menyu/holat can_chat=False."""
+    c, b, w, admin = mk.tenant()
     _grant(db, c)
-    _product(db, c, w, qty=3, name="Aspirin")
-    f = fake(reply_tool("match_products", {"query": "Aspirin"}),
-             reply_tool("get_profit_today", {"period": "today"}), reply_text("Ruxsat yo'q."))
-    _chat(client, cashier, "aspirin")
-    tr = f.calls[1]["messages"][-1]["content"][0]["content"]
-    assert "Aspirin" in tr and "tannarx" not in tr
-    denied = f.calls[2]["messages"][-1]["content"][0]
-    assert denied["is_error"] is True and "ruxsat" in denied["content"]
+    fake(reply_text("Salom"), reply_text("Salom"))
+    for role in (UserRole.cashier, UserRole.warehouse, UserRole.manager, UserRole.accountant):
+        u = mk.user(c, role=role, branch=b)
+        assert _chat(client, u, "salom").status_code == 403, role
+        assert client.login(u).get("/api/ai/assistant/status").json()["can_chat"] is False
+    assert _chat(client, admin, "salom").status_code == 200
+    director = mk.user(c, role=UserRole.director, branch=b)
+    assert client.login(director).get("/api/ai/assistant/status").json()["can_chat"] is True
 
 
 def test_courier_cannot_chat(mk, client, fake):

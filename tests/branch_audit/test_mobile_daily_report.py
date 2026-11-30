@@ -11,7 +11,12 @@ from app.models.user import UserRole
 from tests.branch_audit.test_T0_29 import _wallet
 
 
-def test_daily_report_data_for_mobile(client, db, mk):
+def test_daily_report_data_for_mobile(client, db, mk, monkeypatch):
+    # SQLite test bazasi vaqtni mintaqasiz (UTC) saqlaydi: Toshkentda yangi kun boshlangan (19:00-24:00 UTC) paytda
+    # "bugun" boshqa kunga tushmasin — kun test bazasi saqlagan sana bilan olinadi (PostgreSQL'da bu muammo yo'q)
+    from datetime import datetime, timezone
+    import app.services.ai_service as ai_service
+    monkeypatch.setattr(ai_service, "local_today", lambda: datetime.now(timezone.utc).date())
     c, b, wh, admin = mk.tenant(UserRole.admin)
     acc = mk.user(c, role=UserRole.accountant)          # filialsiz: butun korxona (qarz bilan)
     cashier = mk.user(c, role=UserRole.cashier, branch=b)

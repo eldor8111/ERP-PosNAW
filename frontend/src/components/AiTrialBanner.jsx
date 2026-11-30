@@ -1,4 +1,4 @@
-// E-code AI e'loni: umumiy bepul sinov davrida (server: AI_TRIAL_*) AI chatiga kira oladigan hamma xodimga
+// E-code AI e'loni: umumiy bepul sinov davrida (server: AI_TRIAL_*) korxona rahbariga
 // sahifa tepasida chiqadi. "X" yoki "Sinab ko'rish" bosilgach shu sinov uchun boshqa ko'rinmaydi.
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -7,23 +7,23 @@ import api from '../api/axios';
 import { refreshCompanyFeatures } from '../hooks/useCompanyFeatures';
 import { useLang } from '../context/LangContext';
 
-const AI_ROLES = ['admin', 'director', 'manager', 'accountant', 'warehouse', 'cashier'];
+const AI_ROLES = ['admin', 'director'];   // E-code AI faqat rahbar uchun
 const RECHECK_MS = 10 * 60 * 1000;   // sahifa ochiq qolsa: sinov boshlanganini 10 daqiqada sezadi
 
 const T = {
   uz: {
     title: "Yangi bo'lim: E-code AI",
-    text: (d, n) => `Savdo, qoldiq va qarzlar bo'yicha savol bering, nakladnoy rasmidan kirim tayyorlatib oling. ${d} gacha bepul: har bir xodimga kuniga ${n} ta so'rov.`,
+    text: (d, n) => `Savdo, qoldiq va qarzlar bo'yicha savol bering, nakladnoy rasmidan kirim tayyorlatib oling. ${d} gacha bepul: kuniga ${n} ta so'rov.`,
     go: "Sinab ko'rish",
   },
   ru: {
     title: 'Новый раздел: E-code AI',
-    text: (d, n) => `Спрашивайте о продажах, остатках и долгах, готовьте приход по фото накладной. Бесплатно до ${d}: каждому сотруднику ${n} запросов в день.`,
+    text: (d, n) => `Спрашивайте о продажах, остатках и долгах, готовьте приход по фото накладной. Бесплатно до ${d}: ${n} запросов в день.`,
     go: 'Попробовать',
   },
   en: {
     title: 'New section: E-code AI',
-    text: (d, n) => `Ask about sales, stock and debts, draft receiving from an invoice photo. Free until ${d}: ${n} requests per employee per day.`,
+    text: (d, n) => `Ask about sales, stock and debts, draft receiving from an invoice photo. Free until ${d}: ${n} requests per day.`,
     go: 'Try it',
   },
 };

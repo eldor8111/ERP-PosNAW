@@ -18,7 +18,7 @@ from app.models.billing import FeaturePackage
 from app.models.user import User, UserRole
 from app.services import ai_assistant as svc
 from app.services import ai_packages
-from app.services.ai_assistant_tools import CHAT_ROLES
+from app.services.ai_assistant_tools import AI_USER_ROLES
 
 router = APIRouter(prefix="/ai/assistant", tags=["E-code AI"])
 
@@ -28,8 +28,8 @@ def _raise(e: svc.AssistantError):
 
 
 def chat_user(user: User = Depends(get_current_user)) -> User:
-    if user.role not in CHAT_ROLES or not user.company_id:
-        raise HTTPException(status_code=403, detail="AI yordamchi sizning lavozimingiz uchun ochilmagan")
+    if user.role not in AI_USER_ROLES or not user.company_id:
+        raise HTTPException(status_code=403, detail="E-code AI faqat korxona rahbari (egasi, direktor) uchun")
     return user
 
 
@@ -43,7 +43,7 @@ def super_admin(user: User = Depends(get_current_user)) -> User:
 def assistant_status(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     """Paket holati va ishlatilish (menyu va ishlatilish qatori uchun). Har qanday xodim so'rashi mumkin."""
     st = ai_packages.status(db, user) if user.company_id else {"active": False}
-    st["can_chat"] = bool(st.get("active")) and user.role in CHAT_ROLES
+    st["can_chat"] = bool(st.get("active")) and user.role in AI_USER_ROLES
     st["can_buy"] = user.role in (UserRole.admin, UserRole.director)
     return st
 

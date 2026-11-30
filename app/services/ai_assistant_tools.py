@@ -28,6 +28,8 @@ CHAT_ROLES = (UserRole.admin, UserRole.director, UserRole.manager, UserRole.acco
 LEADER_ROLES = (UserRole.admin, UserRole.director)                      # pulga oid amallar
 STOCK_ROLES = (UserRole.admin, UserRole.director, UserRole.manager)     # tovar amallari
 SENSITIVE_ROLES = (UserRole.admin, UserRole.director, UserRole.manager, UserRole.accountant)  # foyda/tannarx
+# E-code AI chatiga kirish: faqat korxona rahbari (egasi, direktor). Vositalar ro'yxati rollar bo'yicha (yuqorida) qoladi.
+AI_USER_ROLES = LEADER_ROLES
 
 # Yordamchiga beriladigan vositalar (nomi bo'yicha alifbo tartibida yuboriladi — kesh barqaror bo'lsin)
 ASSISTANT_TOOLS = (
@@ -40,6 +42,8 @@ ASSISTANT_TOOLS = (
     "list_warehouses",
     # amallar (tasdiq bilan)
     "receive_goods", "stock_out", "adjust_customer_debt", "accept_debt_payment", "add_product",
+    "add_customer", "update_product_price", "add_supplier", "pay_supplier_debt", "record_expense",
+    "update_customer",
 )
 
 # Mavjud vositalar uchun yordamchi sozlamalari: sarlavha, sezgirlik va Claude uchun aniqroq tavsif
@@ -1060,3 +1064,475 @@ class AddProductTool(AITool):
         pid = getattr(out, "id", None) if not isinstance(out, dict) else out.get("id")
         return {"reply": f"Mahsulot qo'shildi: {plan['name']} (id={pid}), shtrix-kod {barcode}, "
                          f"narx {_money(plan['sale_price'])}."}
+
+
+# ───────────────────────── qo'shimcha amallar (rahbar buyrug'i bilan) ─────────────────────────
+
+def _phone_digits(v) -> str:
+    return "".join(ch for ch in str(v or "") if ch.isdigit())
+
+
+@AIToolRegistry.register
+class AddCustomerTool(AITool):
+    name = "add_customer"
+    title = "Yangi mijoz tayyorlanmoqda"
+    description = (
+        "Bazaga yangi mijoz qo'shish (Mijozlar sahifasidagi kabi). Avval match_customers bilan bunday mijoz "
+        "yo'qligini tekshiring. Boshlang'ich qarz kerak bo'lsa qo'shilgandan keyin adjust_customer_debt ishlating."
+    )
+    required_permission = "customers.create"
+    risk_level = "LOW"
+    requires_confirmation = True
+    allowed_roles = LEADER_ROLES
+    parameters = {
+        "type": "object",
+        "properties": {
+            "name": {"type": "string", "description": "Mijoz ismi (to'liq)"},
+            "phone": {"type": "string", "description": "Telefon raqami (ixtiyoriy), masalan 933344602"},
+            "address": {"type": "string", "description": "Manzil (ixtiyoriy)"},
+            "price_type": {"type": "string", "enum": ["sale", "wholesale"],
+                           "description": "Narx turi: sale (chakana, standart) yoki wholesale (ulgurji)"},
+        },
+        "required": ["name"],
+    }
+
+    def _plan(self, db: Session, user, kwargs) -> dict:
+        from app.models.customer import Customer
+        name = " ".join(str(kwargs.get("name") or "").split())
+        if len(name) < 2:
+            return {"error": "Mijoz ismi kerak."}
+        phone = str(kwargs.get("phone") or "").strip() or None
+        digits = _phone_digits(phone)
+        if phone and len(digits) < 7:
+            return {"error": f"Telefon raqami noto'g'ri: {phone}."}
+        if digits and len(digits) == 9:
+            phone = "+998" + digits
+        if digits:
+            for c in db.query(Customer).filter(Customer.company_id == user.company_id, Customer.phone.isnot(None)).all():
+                if _phone_digits(c.phone).endswith(digits[-9:]):
+                    return {"error": f"Bu telefon raqami bilan mijoz bor: {c.name} (id={c.id})."}
+        price_type = kwargs.get("price_type") or "sale"
+        if price_type not in ("sale", "wholesale"):
+            price_type = "sale"
+        return {"name": name, "phone": phone, "address": (kwargs.get("address") or "").strip() or None,
+                "price_type": price_type}
+
+    def preview(self, db: Session, company_id: int, user: User, **kwargs) -> dict:
+        plan = self._plan(db, user, kwargs)
+        if plan.get("error"):
+            return plan
+        lines = [f"Ism: {plan['name']}", f"Telefon: {plan['phone'] or 'kiritilmagan'}",
+                 f"Narx turi: {'ulgurji' if plan['price_type'] == 'wholesale' else 'chakana'}"]
+        if plan["address"]:
+            lines.append(f"Manzil: {plan['address']}")
+        return {"summary": f"Yangi mijoz: {plan['name']}", "lines": lines, "total": None, "arguments": dict(plan)}
+
+    def execute(self, db: Session, company_id: int, user: User, **kwargs) -> dict:
+        denied = _check_role(self, user)
+        if denied:
+            return denied
+        plan = self._plan(db, user, kwargs)
+        if plan.get("error"):
+            return {"reply": f"Amal bajarilmadi: {plan['error']}", "error": True}
+        _branch_ctx(db, user)
+        try:
+            from app.routers.customers import CustomerIn, create_customer
+            out = create_customer(data=CustomerIn(name=plan["name"], phone=plan["phone"], address=plan["address"],
+                                                  price_type=plan["price_type"]), db=db, current_user=user)
+        except Exception as e:  # noqa: BLE001
+            return _fail(db, e)
+        cid = getattr(out, "id", None) if not isinstance(out, dict) else out.get("id")
+        return {"reply": f"Mijoz qo'shildi: {plan['name']} (id={cid})"
+                         f"{', tel ' + plan['phone'] if plan['phone'] else ''}."}
+
+
+@AIToolRegistry.register
+class UpdateProductPriceTool(AITool):
+    name = "update_product_price"
+    title = "Narx o'zgarishi tayyorlanmoqda"
+    description = (
+        "Mahsulotning sotuv narxi, tannarxi yoki ulgurji narxini o'zgartirish (Mahsulotlar sahifasidagi tahrir kabi). "
+        "Mahsulot id sini avval match_products bilan aniqlang. Faqat o'zgaradigan narxni bering."
+    )
+    required_permission = "products.edit"
+    risk_level = "MEDIUM"
+    requires_confirmation = True
+    allowed_roles = LEADER_ROLES
+    parameters = {
+        "type": "object",
+        "properties": {
+            "product_id": {"type": "integer"},
+            "sale_price": {"type": "number", "description": "Yangi sotuv narxi, so'm (ixtiyoriy)"},
+            "cost_price": {"type": "number", "description": "Yangi tannarx, so'm (ixtiyoriy)"},
+            "wholesale_price": {"type": "number", "description": "Yangi ulgurji narx, so'm (ixtiyoriy)"},
+        },
+        "required": ["product_id"],
+    }
+    _FIELDS = (("sale_price", "Sotuv narxi"), ("cost_price", "Tannarx"), ("wholesale_price", "Ulgurji narx"))
+
+    def _plan(self, db: Session, user, kwargs) -> dict:
+        p = _company_product(db, user.company_id, kwargs.get("product_id"))
+        if not p:
+            return {"error": "Mahsulot topilmadi (match_products bilan tekshiring)."}
+        changes = {}
+        for f, _label in self._FIELDS:
+            if kwargs.get(f) is None:
+                continue
+            v = _d(kwargs.get(f))
+            if v < 0 or (f == "sale_price" and v == 0):
+                return {"error": "Narx musbat bo'lishi kerak."}
+            if v != _d(getattr(p, f, None)):
+                changes[f] = v
+        if not changes:
+            return {"error": "O'zgaradigan narx berilmagan yoki narx shundoq ham shu."}
+        return {"product": p, "changes": changes}
+
+    def preview(self, db: Session, company_id: int, user: User, **kwargs) -> dict:
+        plan = self._plan(db, user, kwargs)
+        if plan.get("error"):
+            return plan
+        p = plan["product"]
+        cur = getattr(p, "sale_currency", None) or "UZS"
+        lines = [f"{label}: {_money(getattr(p, f, 0), cur)} -> {_money(plan['changes'][f], cur)}"
+                 for f, label in self._FIELDS if f in plan["changes"]]
+        args = {"product_id": p.id, **{k: float(v) for k, v in plan["changes"].items()}}
+        return {"summary": f"Narx o'zgarishi: {p.name}", "lines": lines, "total": None, "arguments": args}
+
+    def execute(self, db: Session, company_id: int, user: User, **kwargs) -> dict:
+        denied = _check_role(self, user)
+        if denied:
+            return denied
+        plan = self._plan(db, user, kwargs)
+        if plan.get("error"):
+            return {"reply": f"Amal bajarilmadi: {plan['error']}", "error": True}
+        _branch_ctx(db, user)
+        try:
+            from starlette.requests import Request
+            from app.routers.products import update_product as ui_update_product
+            from app.schemas.product import ProductUpdate
+            req = Request({"type": "http", "method": "PUT", "path": "/ai/assistant", "headers": [], "query_string": b""})
+            ui_update_product(product_id=plan["product"].id, data=ProductUpdate(**plan["changes"]), request=req,
+                              db=db, current_user=user)
+        except Exception as e:  # noqa: BLE001
+            return _fail(db, e)
+        parts = [f"{label.lower()} {_money(plan['changes'][f])}" for f, label in self._FIELDS if f in plan["changes"]]
+        return {"reply": f"{plan['product'].name}: narx yangilandi ({', '.join(parts)})."}
+
+
+def _company_supplier(db: Session, company_id: int, supplier_id):
+    from app.models.supplier import Supplier
+    try:
+        sid = int(supplier_id)
+    except (TypeError, ValueError):
+        return None
+    return db.query(Supplier).filter(Supplier.id == sid, Supplier.company_id == company_id).first()
+
+
+@AIToolRegistry.register
+class AddSupplierTool(AITool):
+    name = "add_supplier"
+    title = "Yangi ta'minotchi tayyorlanmoqda"
+    description = (
+        "Bazaga yangi ta'minotchi qo'shish (Ta'minotchilar sahifasidagi kabi). Avval match_suppliers bilan "
+        "bunday ta'minotchi yo'qligini tekshiring."
+    )
+    required_permission = "suppliers.create"
+    risk_level = "LOW"
+    requires_confirmation = True
+    allowed_roles = LEADER_ROLES
+    parameters = {
+        "type": "object",
+        "properties": {
+            "name": {"type": "string", "description": "Ta'minotchi nomi"},
+            "phone": {"type": "string", "description": "Telefon (ixtiyoriy)"},
+            "inn": {"type": "string", "description": "INN / STIR (ixtiyoriy)"},
+            "address": {"type": "string", "description": "Manzil (ixtiyoriy)"},
+        },
+        "required": ["name"],
+    }
+
+    def _plan(self, db: Session, user, kwargs) -> dict:
+        from app.models.supplier import Supplier
+        name = " ".join(str(kwargs.get("name") or "").split())
+        if len(name) < 2:
+            return {"error": "Ta'minotchi nomi kerak."}
+        dup = db.query(Supplier).filter(Supplier.company_id == user.company_id,
+                                        func.lower(Supplier.name) == name.lower()).first()
+        if dup:
+            return {"error": f"'{dup.name}' nomli ta'minotchi allaqachon bor (id={dup.id})."}
+        return {"name": name, "phone": (kwargs.get("phone") or "").strip() or None,
+                "inn": (kwargs.get("inn") or "").strip() or None, "address": (kwargs.get("address") or "").strip() or None}
+
+    def preview(self, db: Session, company_id: int, user: User, **kwargs) -> dict:
+        plan = self._plan(db, user, kwargs)
+        if plan.get("error"):
+            return plan
+        lines = [f"Nomi: {plan['name']}", f"Telefon: {plan['phone'] or 'kiritilmagan'}"]
+        if plan["inn"]:
+            lines.append(f"INN: {plan['inn']}")
+        if plan["address"]:
+            lines.append(f"Manzil: {plan['address']}")
+        return {"summary": f"Yangi ta'minotchi: {plan['name']}", "lines": lines, "total": None, "arguments": dict(plan)}
+
+    def execute(self, db: Session, company_id: int, user: User, **kwargs) -> dict:
+        denied = _check_role(self, user)
+        if denied:
+            return denied
+        plan = self._plan(db, user, kwargs)
+        if plan.get("error"):
+            return {"reply": f"Amal bajarilmadi: {plan['error']}", "error": True}
+        try:
+            from app.routers.suppliers import create_supplier
+            from app.schemas.supplier import SupplierCreate
+            out = create_supplier(data=SupplierCreate(**plan), db=db, current_user=user)
+        except Exception as e:  # noqa: BLE001
+            return _fail(db, e)
+        sid = getattr(out, "id", None) if not isinstance(out, dict) else out.get("id")
+        return {"reply": f"Ta'minotchi qo'shildi: {plan['name']} (id={sid})."}
+
+
+@AIToolRegistry.register
+class PaySupplierDebtTool(AITool):
+    name = "pay_supplier_debt"
+    title = "Ta'minotchiga to'lov tayyorlanmoqda"
+    description = (
+        "Ta'minotchiga qarzimizni to'lash (kassadan pul chiqadi, qarz kamayadi) — Ta'minotchilar sahifasidagi "
+        "'Qarzni to'lash' bilan bir xil. Ta'minotchi id sini avval match_suppliers bilan aniqlang."
+    )
+    required_permission = "suppliers.payment"
+    risk_level = "HIGH"
+    requires_confirmation = True
+    allowed_roles = LEADER_ROLES
+    parameters = {
+        "type": "object",
+        "properties": {
+            "supplier_id": {"type": "integer"},
+            "amount": {"type": "number", "description": "To'lov summasi, so'm"},
+            "payment_type": {"type": "string", "enum": ["cash", "card"], "description": "cash (naqd) yoki card"},
+            "note": {"type": "string", "description": "Izoh (ixtiyoriy)"},
+        },
+        "required": ["supplier_id", "amount"],
+    }
+
+    def _plan(self, db: Session, user, kwargs) -> dict:
+        s = _company_supplier(db, user.company_id, kwargs.get("supplier_id"))
+        if not s:
+            return {"error": "Ta'minotchi topilmadi (match_suppliers bilan tekshiring)."}
+        amount = _d(kwargs.get("amount"))
+        if amount <= 0:
+            return {"error": "To'lov summasi musbat bo'lishi kerak."}
+        ptype = kwargs.get("payment_type") or "cash"
+        if ptype not in ("cash", "card"):
+            return {"error": "To'lov turi cash yoki card bo'lishi kerak."}
+        debt = _d((s.debt_balances or {}).get("UZS", s.debt_balance))
+        return {"supplier": s, "amount": amount, "payment_type": ptype, "debt": debt,
+                "note": (kwargs.get("note") or "").strip() or None}
+
+    def preview(self, db: Session, company_id: int, user: User, **kwargs) -> dict:
+        plan = self._plan(db, user, kwargs)
+        if plan.get("error"):
+            return plan
+        s = plan["supplier"]
+        lines = [f"Hozirgi qarzimiz: {_money(plan['debt'])}",
+                 f"To'lov: {_money(plan['amount'])} ({'naqd' if plan['payment_type'] == 'cash' else 'karta'})",
+                 f"Qoladi: {_money(plan['debt'] - plan['amount'])}"]
+        if plan["amount"] > plan["debt"]:
+            lines.append("Diqqat: to'lov qarzdan katta, ortig'i avans bo'ladi")
+        return {"summary": f"Ta'minotchiga to'lov: {s.name}", "lines": lines, "total": _money(plan["amount"]),
+                "arguments": {"supplier_id": s.id, "amount": float(plan["amount"]),
+                              "payment_type": plan["payment_type"], "note": plan["note"]}}
+
+    def execute(self, db: Session, company_id: int, user: User, **kwargs) -> dict:
+        denied = _check_role(self, user)
+        if denied:
+            return denied
+        plan = self._plan(db, user, kwargs)
+        if plan.get("error"):
+            return {"reply": f"Amal bajarilmadi: {plan['error']}", "error": True}
+        _branch_ctx(db, user)
+        try:
+            from app.routers.suppliers import SupplierDebtPayment, pay_supplier_debt
+            out = pay_supplier_debt(supplier_id=plan["supplier"].id, data=SupplierDebtPayment(
+                amount=plan["amount"], payment_type=plan["payment_type"], currency="UZS",
+                reason=plan["note"] or "Qarz to'lovi (E-code AI)"), db=db, current_user=user)
+        except Exception as e:  # noqa: BLE001
+            return _fail(db, e)
+        return {"reply": f"{plan['supplier'].name}: {_money(plan['amount'])} to'landi. "
+                         f"Qolgan qarzimiz: {_debts_text(out.debt_balances, out.debt_balance)}."}
+
+
+@AIToolRegistry.register
+class RecordExpenseTool(AITool):
+    name = "record_expense"
+    title = "Xarajat tayyorlanmoqda"
+    description = (
+        "Kassadan xarajat yozish (ijara, maosh, kommunal, transport va h.k.) — Kassa sahifasidagi 'Xarajat' bilan bir xil. "
+        "category — xarajat turi nomi (masalan 'Ijara'); topilmasa mavjud turlar ro'yxati qaytadi, foydalanuvchidan so'rang. "
+        "Kassa berilmasa rahbarning asosiy kassasi olinadi."
+    )
+    required_permission = "finance.expense"
+    risk_level = "HIGH"
+    requires_confirmation = True
+    allowed_roles = LEADER_ROLES
+    parameters = {
+        "type": "object",
+        "properties": {
+            "amount": {"type": "number", "description": "Summa, so'm"},
+            "category": {"type": "string", "description": "Xarajat turi nomi"},
+            "description": {"type": "string", "description": "Izoh (ixtiyoriy)"},
+            "payment_type": {"type": "string", "enum": ["cash", "card"], "description": "cash (naqd) yoki card"},
+            "wallet_id": {"type": "integer", "description": "Kassa id (ixtiyoriy)"},
+        },
+        "required": ["amount", "category"],
+    }
+
+    def _plan(self, db: Session, user, kwargs) -> dict:
+        from app.models.moliya import ExpenseCategory, Wallet
+        amount = _d(kwargs.get("amount"))
+        if amount <= 0:
+            return {"error": "Xarajat summasi musbat bo'lishi kerak."}
+        name = " ".join(str(kwargs.get("category") or "").split())
+        cats = db.query(ExpenseCategory).filter(
+            (ExpenseCategory.company_id == user.company_id) | (ExpenseCategory.company_id.is_(None))).all()
+        cat = next((c for c in cats if (c.name or "").strip().lower() == name.lower()), None) or next(
+            (c for c in cats if name and name.lower() in (c.name or "").lower()), None)
+        if not cat:
+            names = ", ".join(sorted({c.name for c in cats if c.name})) or "yo'q"
+            return {"error": f"'{name}' xarajat turi topilmadi. Mavjud turlar: {names}."}
+        wallet = None
+        if kwargs.get("wallet_id"):
+            try:
+                wallet = db.query(Wallet).filter(Wallet.id == int(kwargs["wallet_id"]),
+                                                 Wallet.company_id == user.company_id).first()
+            except (TypeError, ValueError):
+                wallet = None
+            if not wallet:
+                return {"error": "Kassa topilmadi."}
+        else:
+            from app.services.wallet_resolver import resolve_wallet
+            try:
+                wallet = resolve_wallet(db, user, branch_id=getattr(user, "branch_id", None), purpose="expense")
+            except HTTPException as e:
+                return {"error": str(e.detail)}
+            if wallet is None:
+                return {"error": "Xarajat yoziladigan kassa topilmadi: kassani ayting."}
+        ptype = kwargs.get("payment_type") or "cash"
+        if ptype not in ("cash", "card"):
+            ptype = "cash"
+        return {"amount": amount, "category": cat, "wallet": wallet, "payment_type": ptype,
+                "description": (kwargs.get("description") or "").strip() or None}
+
+    def preview(self, db: Session, company_id: int, user: User, **kwargs) -> dict:
+        plan = self._plan(db, user, kwargs)
+        if plan.get("error"):
+            return plan
+        lines = [f"Turi: {plan['category'].name}", f"Kassa: {plan['wallet'].name}",
+                 f"To'lov: {'naqd' if plan['payment_type'] == 'cash' else 'karta'}"]
+        if plan["description"]:
+            lines.append(f"Izoh: {plan['description']}")
+        return {"summary": f"Xarajat: {plan['category'].name}", "lines": lines, "total": _money(plan["amount"]),
+                "arguments": {"amount": float(plan["amount"]), "category": plan["category"].name,
+                              "wallet_id": plan["wallet"].id, "payment_type": plan["payment_type"],
+                              "description": plan["description"]}}
+
+    def execute(self, db: Session, company_id: int, user: User, **kwargs) -> dict:
+        denied = _check_role(self, user)
+        if denied:
+            return denied
+        plan = self._plan(db, user, kwargs)
+        if plan.get("error"):
+            return {"reply": f"Amal bajarilmadi: {plan['error']}", "error": True}
+        try:
+            from fastapi import BackgroundTasks, Response
+            from app.routers.kassa import ExpenseCreate, create_expense
+            out = create_expense(
+                data=ExpenseCreate(wallet_id=plan["wallet"].id, category_id=plan["category"].id,
+                                   amount=float(plan["amount"]), payment_type=plan["payment_type"],
+                                   description=(plan["description"] or "") + " (E-code AI)"),
+                background_tasks=BackgroundTasks(), response=Response(), db=db, current_user=user)
+        except Exception as e:  # noqa: BLE001
+            return _fail(db, e)
+        if isinstance(out, dict) and out.get("status") == "pending":
+            return {"reply": f"Xarajat {_money(plan['amount'])} limitdan katta: tasdiqlash uchun so'rov yuborildi."}
+        return {"reply": f"Xarajat yozildi: {plan['category'].name}, {_money(plan['amount'])} ({plan['wallet'].name})."}
+
+
+@AIToolRegistry.register
+class UpdateCustomerTool(AITool):
+    name = "update_customer"
+    title = "Mijoz ma'lumoti tayyorlanmoqda"
+    description = (
+        "Mijozning ismi, telefoni, manzili yoki narx turini o'zgartirish. Mijoz id sini avval match_customers bilan "
+        "aniqlang. Faqat o'zgaradigan maydonni bering. Qarz uchun adjust_customer_debt / accept_debt_payment."
+    )
+    required_permission = "customers.edit"
+    risk_level = "LOW"
+    requires_confirmation = True
+    allowed_roles = LEADER_ROLES
+    parameters = {
+        "type": "object",
+        "properties": {
+            "customer_id": {"type": "integer"},
+            "name": {"type": "string"},
+            "phone": {"type": "string"},
+            "address": {"type": "string"},
+            "price_type": {"type": "string", "enum": ["sale", "wholesale"]},
+        },
+        "required": ["customer_id"],
+    }
+    _LABELS = {"name": "Ism", "phone": "Telefon", "address": "Manzil", "price_type": "Narx turi"}
+
+    def _plan(self, db: Session, user, kwargs) -> dict:
+        c = _company_customer(db, user.company_id, kwargs.get("customer_id"))
+        if not c:
+            return {"error": "Mijoz topilmadi (match_customers bilan tekshiring)."}
+        changes = {}
+        for f in ("name", "phone", "address", "price_type"):
+            v = kwargs.get(f)
+            if v is None:
+                continue
+            v = " ".join(str(v).split())
+            if f == "name" and len(v) < 2:
+                return {"error": "Ism juda qisqa."}
+            if f == "price_type" and v not in ("sale", "wholesale"):
+                continue
+            if f == "phone" and len(_phone_digits(v)) == 9:
+                v = "+998" + _phone_digits(v)
+            if v != (getattr(c, f, None) or ""):
+                changes[f] = v
+        if not changes:
+            return {"error": "O'zgaradigan ma'lumot berilmagan."}
+        digits = _phone_digits(changes.get("phone"))
+        if digits:
+            from app.models.customer import Customer
+            for o in db.query(Customer).filter(Customer.company_id == user.company_id, Customer.id != c.id,
+                                               Customer.phone.isnot(None)).all():
+                if _phone_digits(o.phone).endswith(digits[-9:]):
+                    return {"error": f"Bu telefon raqami boshqa mijozda: {o.name} (id={o.id})."}
+        return {"customer": c, "changes": changes}
+
+    def preview(self, db: Session, company_id: int, user: User, **kwargs) -> dict:
+        plan = self._plan(db, user, kwargs)
+        if plan.get("error"):
+            return plan
+        c = plan["customer"]
+        lines = [f"{self._LABELS[f]}: {getattr(c, f, None) or '-'} -> {v}" for f, v in plan["changes"].items()]
+        return {"summary": f"Mijoz ma'lumoti: {c.name}", "lines": lines, "total": None,
+                "arguments": {"customer_id": c.id, **plan["changes"]}}
+
+    def execute(self, db: Session, company_id: int, user: User, **kwargs) -> dict:
+        denied = _check_role(self, user)
+        if denied:
+            return denied
+        plan = self._plan(db, user, kwargs)
+        if plan.get("error"):
+            return {"reply": f"Amal bajarilmadi: {plan['error']}", "error": True}
+        c = plan["customer"]
+        try:
+            for f, v in plan["changes"].items():
+                setattr(c, f, v)
+            db.commit()
+        except Exception as e:  # noqa: BLE001
+            return _fail(db, e)
+        return {"reply": f"{c.name}: ma'lumot yangilandi ({', '.join(self._LABELS[f].lower() for f in plan['changes'])})."}
+

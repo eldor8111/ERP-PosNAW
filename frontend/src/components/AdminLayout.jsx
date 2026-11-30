@@ -46,8 +46,8 @@ function isNavLinkVisible(user, link, features) {
   return !link.roles || link.roles.includes(user.role);
 }
 
-// E-code AI chatiga kiradigan rollar (backend: ai_assistant_tools.CHAT_ROLES)
-const AI_CHAT_ROLES = ['admin', 'director', 'manager', 'accountant', 'warehouse', 'cashier'];
+// E-code AI faqat korxona rahbari uchun (backend: ai_assistant_tools.AI_USER_ROLES)
+const AI_CHAT_ROLES = ['admin', 'director'];
 
 function buildNavGroups(t, alertsCount = 0, approvalsCount = 0) {
   return [
