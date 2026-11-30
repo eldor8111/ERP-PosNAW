@@ -104,3 +104,23 @@ class Settings(BaseSettings):
 
 
 settings = Settings()
+
+
+def _prefer_dotenv(*keys: str, path: str = ".env") -> None:
+    """Serverda systemd `EnvironmentFile=.env` qiymatlari xizmat ishga tushgan paytda qotib qoladi va .env dan
+    ustun turadi: deploy (gunicorn HUP) .env dagi yangi kalitni ko'rmaydi. Shu kalitlar uchun .env fayli ustun."""
+    import os
+    if not os.path.exists(path):
+        return
+    try:
+        from dotenv import dotenv_values
+        vals = dotenv_values(path)
+    except Exception:
+        return
+    for k in keys:
+        v = (vals.get(k) or "").strip()
+        if v and v != getattr(settings, k, None):
+            setattr(settings, k, v)
+
+
+_prefer_dotenv("ANTHROPIC_API_KEY")
