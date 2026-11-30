@@ -1,12 +1,14 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
-import { Plus, Search, Pencil, Trash2, ClipboardList, X, ListPlus, FileUp, FileDown, FileSpreadsheet } from 'lucide-react';
+import { Plus, Search, Pencil, Trash2, ClipboardList, X, ListPlus, FileUp, FileDown, FileSpreadsheet, ImagePlus } from 'lucide-react';
 import api from '../../../api/axios';
 import { useLang } from '../../../context/LangContext';
 import useCompanyFeatures from '../../../hooks/useCompanyFeatures';
 import { fmtQty } from '../../../utils/qty';
 import { loadXLSX, loadSaveAs } from '../../../utils/excelLazy';
+import { uploadProductImage } from '../products/SharedComponents';
+import { BASE_URL } from '../products/constants';
 
 // R1: restoran menyusi — taomlar, yarim tayyorlar, ingredientlar, tovarlar, sexlar va texnologik kartalar.
 // Backend: app/routers/restaurant_menu.py. Marshrut App.jsx'da FeatureGate feature="restaurant" bilan o'ralgan.
@@ -60,6 +62,51 @@ function Field({ label, children }) {
 
 // ───────────────────────── Mahsulot formasi ─────────────────────────
 
+const imgSrc = u => (u && u.startsWith('/static') ? BASE_URL + u : u);
+
+// Rasm tanlash: yuklaydi (Mahsulotlar sahifasidagi yuklash API), ko'rsatadi, olib tashlaydi. onChange(url | '')
+function ImagePick({ value, onChange, size = 'lg', t }) {
+  const [busy, setBusy] = useState(false);
+  const pick = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) { toast.error(t('restMenu.imageOnly')); return; }
+    setBusy(true);
+    try {
+      const data = await uploadProductImage(file, false);
+      onChange(data.url);
+    } catch (err) {
+      toast.error(err.response?.data?.detail || t('restMenu.imageUploadFailed'));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const box = size === 'lg' ? 'w-24 h-24 rounded-xl' : 'w-10 h-10 rounded-lg';
+  return (
+    <div className="flex items-center gap-3">
+      <label className={`${box} flex-none border border-slate-200 bg-slate-50 overflow-hidden flex items-center justify-center cursor-pointer hover:border-blue-400`}
+             title={t('restMenu.imageUpload')}>
+        {value ? <img src={imgSrc(value)} alt="" className="w-full h-full object-cover" />
+          : <ImagePlus className={size === 'lg' ? 'w-7 h-7 text-slate-400' : 'w-4 h-4 text-slate-400'} />}
+        <input type="file" accept="image/*" className="hidden" onChange={pick} disabled={busy} />
+      </label>
+      {size === 'lg' && (
+        <div className="flex flex-col items-start gap-1 text-sm">
+          <label className="text-blue-600 font-semibold cursor-pointer hover:underline">
+            {busy ? t('restMenu.imageUploading') : (value ? t('restMenu.imageChange') : t('restMenu.imageUpload'))}
+            <input type="file" accept="image/*" className="hidden" onChange={pick} disabled={busy} />
+          </label>
+          {value && !busy && (
+            <button type="button" className="text-slate-500 hover:text-red-600" onClick={() => onChange('')}>{t('restMenu.imageRemove')}</button>
+          )}
+          <span className="text-[11px] text-slate-400">{t('restMenu.imageHint')}</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function ItemModal({ kind, item, categories, stations, onClose, onSaved, t }) {
   const [form, setForm] = useState(() => ({
     name: item?.name || '',
@@ -70,6 +117,7 @@ function ItemModal({ kind, item, categories, stations, onClose, onSaved, t }) {
     cost_price: item ? item.cost_price : '',
     barcode: '',
     is_active: item ? item.is_active : true,
+    image_url: item?.image_url || '',
   }));
   const [saving, setSaving] = useState(false);
   const set = (k, v) => setForm(f => ({ ...f, [k]: v }));
@@ -84,6 +132,7 @@ function ItemModal({ kind, item, categories, stations, onClose, onSaved, t }) {
     };
     if (HAS_STATION.includes(kind)) body.station_id = form.station_id === '' ? null : Number(form.station_id);
     if (HAS_PRICE.includes(kind)) body.sale_price = num(form.sale_price) ?? 0;
+    if (HAS_PRICE.includes(kind) && (item || form.image_url)) body.image_url = form.image_url;
     if (HAS_COST.includes(kind)) body.cost_price = num(form.cost_price) ?? 0;
     if (!item) {
       body.kind = kind;
@@ -105,6 +154,11 @@ function ItemModal({ kind, item, categories, stations, onClose, onSaved, t }) {
   return (
     <Modal title={item ? t('restMenu.editItem') : t(`restMenu.add.${kind}`)} onClose={onClose}>
       <form onSubmit={save} className="space-y-3">
+        {HAS_PRICE.includes(kind) && (
+          <Field label={t('restMenu.image')}>
+            <ImagePick value={form.image_url} onChange={v => set('image_url', v)} t={t} />
+          </Field>
+        )}
         <Field label={t('restMenu.name')}>
           <input className={inputCls} value={form.name} onChange={e => set('name', e.target.value)} autoFocus maxLength={200} />
         </Field>
@@ -378,6 +432,12 @@ function StationsPanel({ stations, categories, reload, t }) {
       reload();
     } catch (err) { toast.error(err.response?.data?.detail || t('restMenu.saveFailed')); }
   };
+  const setCatImage = async (c, url) => {
+    try {
+      await api.put(`/restaurant/menu/categories/${c.id}`, { image_url: url });
+      reload();
+    } catch (err) { toast.error(err.response?.data?.detail || t('restMenu.saveFailed')); }
+  };
   const setCatStation = async (c, val) => {
     try {
       await api.put(`/restaurant/menu/categories/${c.id}`, { station_id: val === '' ? null : Number(val) });
@@ -423,7 +483,13 @@ function StationsPanel({ stations, categories, reload, t }) {
         <div className="divide-y divide-slate-100">
           {categories.map(c => (
             <div key={c.id} className="px-4 py-2 flex items-center gap-3">
+              <ImagePick size="sm" value={c.image_url || ''} onChange={v => setCatImage(c, v)} t={t} />
               <span className="flex-1 text-sm text-slate-800">{c.name}</span>
+              {c.image_url && (
+                <button type="button" className="text-xs text-slate-400 hover:text-red-600" onClick={() => setCatImage(c, '')}>
+                  {t('restMenu.imageRemove')}
+                </button>
+              )}
               <select className="px-2 py-1 border border-slate-200 rounded text-sm" value={c.station_id ?? ''}
                       onChange={e => setCatStation(c, e.target.value)}>
                 <option value="">{t('restMenu.none')}</option>
@@ -960,6 +1026,13 @@ export default function RestaurantMenu({ embedded = false }) {
                 {!loading && shown.map(it => (
                   <tr key={it.id} className={`border-t border-slate-100 ${it.is_active ? '' : 'opacity-50'}`}>
                     <td className="px-4 py-2">
+                      <div className="flex items-center gap-2.5">
+                      {HAS_PRICE.includes(it.kind) && (
+                        <div className="w-9 h-9 flex-none rounded-lg bg-slate-100 overflow-hidden">
+                          {it.image_url && <img src={imgSrc(it.image_url)} alt="" className="w-full h-full object-cover" loading="lazy" />}
+                        </div>
+                      )}
+                      <div className="min-w-0">
                       <div className="font-medium text-slate-800">{it.name}</div>
                       <div className="text-[11px] text-slate-400">
                         {it.unit}
@@ -967,6 +1040,8 @@ export default function RestaurantMenu({ embedded = false }) {
                         {it.kind === 'dish' && it.modifier_group_ids?.length > 0 && (
                           <span className="ml-2">{t('restMod.tab')}: {it.modifier_group_ids.length}</span>
                         )}
+                      </div>
+                      </div>
                       </div>
                     </td>
                     <td className="px-3 py-2 text-slate-600">{it.category_name || ''}</td>

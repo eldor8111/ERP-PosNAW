@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from sqlalchemy import Column, DateTime, ForeignKey, Integer, Numeric, String, Boolean, and_
+from sqlalchemy import Column, DateTime, ForeignKey, Integer, Numeric, String, Boolean, Text, and_
 from sqlalchemy.orm import relationship
 
 from app.database import Base
@@ -18,6 +18,8 @@ class Category(Base):
     markup_pct = Column(Numeric(6, 2), nullable=True)
     # R1.4: restoranda shu kategoriya taomlari yuboriladigan oshxona sexi
     station_id = Column(Integer, ForeignKey("kitchen_stations.id", ondelete="SET NULL"), nullable=True)
+    # restoran: menyu bo'limi rasmi (kassa ilovasida bo'lim kartochkasi)
+    image_url = Column(Text, nullable=True)
     is_deleted = Column(Boolean, default=False, index=True)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
     updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc),

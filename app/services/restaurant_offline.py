@@ -126,7 +126,7 @@ def bootstrap(db: Session, user: User, branch_id: int, settings: dict) -> dict:
         "stations": [{"id": s.id, "name": s.name} for s in
                      db.query(KitchenStation).filter(KitchenStation.company_id == cid).order_by(KitchenStation.sort_order,
                                                                                                 KitchenStation.id)],
-        "categories": [{"id": c.id, "name": c.name, "station_id": cat_station.get(c.id)}
+        "categories": [{"id": c.id, "name": c.name, "station_id": cat_station.get(c.id), "image": c.image_url or None}
                        for c in sorted(cats, key=lambda c: c.name.lower()) if c.id in used_cats],
         "menu": [{"id": p.id, "name": p.name, "kind": p.item_kind, "unit": p.unit, "barcode": p.barcode,
                   "category_id": p.category_id, "image": p.image_url or None,

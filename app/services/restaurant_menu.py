@@ -85,7 +85,34 @@ def check_station(db: Session, company_id: int, station_id):
     return station_id
 
 
+def clean_image_url(value) -> Optional[str]:
+    """Rasm manzili: yuklangan fayl (/static/...) yoki https havola; bo'sh qiymat rasmni olib tashlaydi."""
+    url = (value or "").strip()
+    if not url:
+        return None
+    if len(url) > 1000 or not (url.startswith("/static/") or url.startswith("https://")):
+        raise HTTPException(status_code=400, detail="Rasm manzili noto'g'ri")
+    return url
+
+
+def set_item_image(p: Product, url: Optional[str]) -> None:
+    """Asosiy rasm (birinchi) almashtiriladi; Mahsulotlar oynasida qo'shilgan qolgan rasmlar saqlanadi."""
+    import json
+    try:
+        old = json.loads(p.images) if p.images else []
+    except (TypeError, ValueError):
+        old = []
+    if not isinstance(old, list):
+        old = []
+    rest = [u for u in old if u and u != p.image_url and u != url]
+    imgs = ([url] if url else []) + rest
+    p.image_url = imgs[0] if imgs else None
+    p.images = json.dumps(imgs) if imgs else None
+
+
 def apply_item_fields(db: Session, company_id: int, p: Product, data: dict, creating: bool) -> None:
+    if "image_url" in data:
+        set_item_image(p, clean_image_url(data.get("image_url")))
     if "name" in data or creating:
         name = (data.get("name") or "").strip()
         if not name:

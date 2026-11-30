@@ -21,7 +21,7 @@ from app.models.restaurant import KitchenStation
 from app.models.user import User, UserRole
 from app.services import restaurant_modifiers as mod_svc
 from app.services.restaurant_menu import (
-    CARD_KINDS, ITEM_KINDS, CostCalc, active_card, apply_item_fields, card_out, check_station, create_item,
+    CARD_KINDS, ITEM_KINDS, CostCalc, active_card, apply_item_fields, card_out, check_station, clean_image_url, create_item,
     food_cost_pct, get_item, money, save_card, used_in_cards,
 )
 
@@ -43,6 +43,7 @@ class ItemIn(BaseModel):
     cost_price: Optional[float] = None
     barcode: Optional[str] = None
     is_active: Optional[bool] = None
+    image_url: Optional[str] = None      # bo'sh satr: rasmni olib tashlash
 
 
 class CardRowIn(BaseModel):
@@ -70,6 +71,7 @@ class StationIn(BaseModel):
 
 class CategoryStationIn(BaseModel):
     station_id: Optional[int] = None
+    image_url: Optional[str] = None      # menyu bo'limi rasmi; bo'sh satr: olib tashlash
 
 
 class ModifierIn(BaseModel):
@@ -116,6 +118,7 @@ def _item_out(p: Product, calc: CostCalc, has_card: bool, cat_station: dict, mod
         "food_cost_pct": food_cost_pct(unit_cost, p.sale_price) if p.item_kind == "dish" and has_card else None,
         "has_card": has_card, "is_active": p.status == ProductStatus.active,
         "modifier_group_ids": (mod_groups or {}).get(p.id, []),
+        "image_url": p.image_url or None,
     }
 
 
@@ -248,7 +251,12 @@ def card_versions(item_id: int, db: Session = Depends(get_db), user: User = Depe
 def list_categories(db: Session = Depends(get_db), user: User = Depends(require_roles(*READ_ROLES))):
     rows = (db.query(Category).filter(Category.company_id == user.company_id, Category.is_deleted == False)  # noqa: E712
             .order_by(Category.sort_order, Category.name).all())
-    return [{"id": c.id, "name": c.name, "parent_id": c.parent_id, "station_id": c.station_id} for c in rows]
+    return [_category_out(c) for c in rows]
+
+
+def _category_out(c: Category) -> dict:
+    return {"id": c.id, "name": c.name, "parent_id": c.parent_id, "station_id": c.station_id,
+            "image_url": c.image_url or None}
 
 
 @router.put("/menu/categories/{category_id}")
@@ -258,9 +266,13 @@ def set_category_station(category_id: int, payload: CategoryStationIn, db: Sessi
                                   Category.is_deleted == False).first()  # noqa: E712
     if c is None:
         raise HTTPException(status_code=404, detail="Kategoriya topilmadi")
-    c.station_id = check_station(db, user.company_id, payload.station_id)
+    data = payload.model_dump(exclude_unset=True)
+    if "station_id" in data or not data:          # eski mijozlar faqat station_id yuboradi
+        c.station_id = check_station(db, user.company_id, payload.station_id)
+    if "image_url" in data:
+        c.image_url = clean_image_url(payload.image_url)
     db.commit()
-    return {"id": c.id, "name": c.name, "parent_id": c.parent_id, "station_id": c.station_id}
+    return _category_out(c)
 
 
 def _station_out(s: KitchenStation) -> dict:
