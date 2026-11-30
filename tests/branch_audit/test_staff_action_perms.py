@@ -84,6 +84,26 @@ def test_return_and_debt_payment_permissions(client, db, mk):
     assert r.status_code == 403 and "qarzini" in r.json()["detail"]
 
 
+def test_sale_cash_context(client, db, mk):
+    t = _setup(db, mk)
+    r = client.login(t["cashier"]).get("/api/sales/cash-context")
+    assert r.status_code == 200, r.text
+    j = r.json()
+    assert j["company_has_wallets"] is True and j["wallet_id"] is not None and j["is_open"] is True
+    # biriktirilgan kassa yopilsa — yopiq deb qaytadi (sotuv puli yopiq kassaga yoziladi, qaytarish ishlamaydi)
+    w = db.query(Wallet).filter(Wallet.id == j["wallet_id"]).one()
+    w.is_open = False
+    db.flush()
+    j = client.login(t["cashier"]).get("/api/sales/cash-context").json()
+    assert j["wallet_id"] == w.id and j["is_open"] is False
+    # kassasiz korxona: ogohlantirish kerak emas
+    c2, b2, wh2, admin2 = mk.tenant()
+    j = client.login(admin2).get("/api/sales/cash-context").json()
+    assert j == {"company_has_wallets": False, "wallet_id": None, "wallet_name": None, "is_open": False}
+    # omborchi POS roli emas
+    assert client.login(t["keeper"]).get("/api/sales/cash-context").status_code == 403
+
+
 def test_keeper_stock_permissions(client, db, mk):
     t = _setup(db, mk, keeper_perms={"can_adjust_stock": False, "can_edit_products": False, "can_receive": False,
                                      "can_transfer": False})

@@ -783,6 +783,30 @@ def export_sales_pdf(
     )
 
 
+@router.get("/cash-context")
+def sale_cash_context(
+        db: Session = Depends(get_db),
+        current_user: User = Depends(require_roles(*POS_ROLES)),
+):
+    """Sotuv puli tushadigan kassa (create_sale bilan bir xil qoida: resolve_cashier_wallet_id).
+    Mobil ilova sotuvdan oldin ogohlantiradi: kassa biriktirilmagan va ochiq kassa yo'q yoki kassa yopiq —
+    pul kassaga yozilmaydi / qaytarish ishlamaydi. `company_has_wallets=false` — korxona kassadan foydalanmaydi."""
+    from app.models.moliya import Wallet
+    from app.services.sale_helpers import resolve_cashier_wallet_id
+
+    has_wallets = db.query(Wallet.id).filter(
+        Wallet.company_id == current_user.company_id, Wallet.is_active == True,  # noqa: E712
+    ).first() is not None
+    wid = resolve_cashier_wallet_id(db, current_user)
+    w = db.query(Wallet).filter(Wallet.id == wid, Wallet.company_id == current_user.company_id).first() if wid else None
+    return {
+        "company_has_wallets": has_wallets,
+        "wallet_id": w.id if w else None,
+        "wallet_name": w.name if w else None,
+        "is_open": bool(w.is_open) if w else False,
+    }
+
+
 @router.get("/{sale_id}", response_model=SaleOut)
 def get_sale(
         sale_id: int,
