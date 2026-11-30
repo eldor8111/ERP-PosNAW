@@ -62,6 +62,9 @@ def create_category(
             raise HTTPException(status_code=404, detail="Ota kategoriya topilmadi")
 
     cat = Category(name=data.name, parent_id=data.parent_id, sort_order=data.sort_order, is_perishable=data.is_perishable, markup_pct=data.markup_pct, company_id=current_user.company_id)
+    if data.image_url:
+        from app.services.restaurant_menu import clean_image_url
+        cat.image_url = clean_image_url(data.image_url)
     db.add(cat)
     db.commit()
     db.refresh(cat)
@@ -91,6 +94,9 @@ def update_category(
         cat.is_perishable = data.is_perishable
     if "markup_pct" in data.model_fields_set:  # D1.3: null — ustamani tozalash
         cat.markup_pct = data.markup_pct
+    if "image_url" in data.model_fields_set:   # restoran menyu bo'limi rasmi
+        from app.services.restaurant_menu import clean_image_url
+        cat.image_url = clean_image_url(data.image_url)
 
     db.commit()
     db.refresh(cat)
@@ -185,6 +191,37 @@ def seed_clothing_categories(
         db.commit()
         return {"message": f"{count} ta kategoriya yaratildi"}
     return {"message": "Barcha kategoriyalar allaqachon mavjud"}
+
+
+# Restoran menyusi uchun tayyor bo'limlar (tekis ro'yxat: kassada bo'lim kartochkalari)
+RESTAURANT_SEED = (
+    "Salatlar", "Birinchi taomlar", "Ikkinchi taomlar", "Milliy taomlar", "Gril", "Fast food", "Pitsa",
+    "Garnirlar", "Souslar", "Non", "Desertlar", "Ichimliklar", "Issiq ichimliklar", "Kokteyllar",
+)
+
+
+@router.post("/seed-restaurant")
+def seed_restaurant_categories(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(UserRole.super_admin, UserRole.admin, UserRole.director)),
+):
+    """Restoran uchun tayyor menyu bo'limlari. Bor bo'limlar (nomi bo'yicha) qayta yaratilmaydi."""
+    have = {n.strip().lower() for (n,) in db.query(Category.name).filter(
+        Category.company_id == current_user.company_id, Category.is_deleted == False)}  # noqa: E712
+    top = db.query(Category.sort_order).filter(Category.company_id == current_user.company_id,
+                                               Category.is_deleted == False).all()  # noqa: E712
+    order = max([o for (o,) in top if o is not None] or [0])
+    count = 0
+    for name in RESTAURANT_SEED:
+        if name.lower() in have:
+            continue
+        order += 1
+        db.add(Category(name=name, sort_order=order, company_id=current_user.company_id))
+        count += 1
+    if count:
+        db.commit()
+        return {"message": f"{count} ta bo'lim yaratildi", "count": count}
+    return {"message": "Barcha bo'limlar allaqachon mavjud", "count": 0}
 
 
 @router.post("/sync-mirmaza")

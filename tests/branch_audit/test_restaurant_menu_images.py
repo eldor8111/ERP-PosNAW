@@ -67,3 +67,24 @@ def test_category_image_and_bootstrap(rp, client, db):
     assert r.json()["image_url"] is None
     # kassir o'zgartira olmaydi
     assert client.login(rp.cashier).put(f"{M}/categories/{cat.id}", json={"image_url": IMG}).status_code == 403
+
+
+def test_categories_api_image_and_restaurant_seed(rp, client, db):
+    cl = client.login(rp.admin)
+    r = cl.post("/api/categories", json={"name": "Shirinliklar", "image_url": IMG})
+    assert r.status_code == 201, r.text
+    cid = r.json()["id"]
+    assert r.json()["image_url"] == IMG
+    # boshqa maydon o'zgarsa rasm qoladi; bo'sh satr olib tashlaydi; noto'g'ri manzil rad etiladi
+    assert client.login(rp.admin).put(f"/api/categories/{cid}", json={"sort_order": 3}).json()["image_url"] == IMG
+    assert client.login(rp.admin).put(f"/api/categories/{cid}", json={"image_url": ""}).json()["image_url"] is None
+    assert client.login(rp.admin).put(f"/api/categories/{cid}", json={"image_url": "ftp://x"}).status_code == 400
+    # restoran bo'limlari: bor nomlar takrorlanmaydi, ikkinchi marta hech narsa qo'shilmaydi
+    before = {c.name for c in db.query(Category).filter(Category.company_id == rp.c.id, Category.is_deleted == False)}  # noqa: E712
+    r = client.login(rp.admin).post("/api/categories/seed-restaurant")
+    assert r.status_code == 200, r.text
+    after = [c.name for c in db.query(Category).filter(Category.company_id == rp.c.id, Category.is_deleted == False)]  # noqa: E712
+    assert len(after) == len(set(after)) and {"Pitsa", "Kokteyllar", "Salatlar"} <= set(after)
+    assert r.json()["count"] == len(set(after) - before)
+    assert client.login(rp.admin).post("/api/categories/seed-restaurant").json()["count"] == 0
+    assert client.login(rp.cashier).post("/api/categories/seed-restaurant").status_code == 403

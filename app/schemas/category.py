@@ -16,6 +16,7 @@ class CategoryCreate(BaseModel):
     sort_order: int = 0
     is_perishable: bool = False
     markup_pct: Optional[float] = None
+    image_url: Optional[str] = None      # restoran: menyu bo'limi rasmi (kassada ko'rinadi)
 
     @field_validator("markup_pct")
     @classmethod
@@ -29,6 +30,7 @@ class CategoryUpdate(BaseModel):
     sort_order: Optional[int] = None
     is_perishable: Optional[bool] = None
     markup_pct: Optional[float] = None  # null yuborilsa (model_fields_set da bo'lsa) — ustama tozalanadi
+    image_url: Optional[str] = None     # bo'sh satr yoki null — rasm olib tashlanadi
 
     @field_validator("markup_pct")
     @classmethod
@@ -48,6 +50,7 @@ class CategoryOut(BaseModel):
     sort_order: int
     is_perishable: bool
     markup_pct: Optional[float] = None
+    image_url: Optional[str] = None
     created_at: datetime
     children: List["CategoryOut"] = []
     products_count: int = 0

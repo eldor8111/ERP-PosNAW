@@ -28,6 +28,7 @@ import SizeMatrixModal from './products/SizeMatrixModal';
 import useCompanyFeatures from '../../hooks/useCompanyFeatures';
 // Restoran: taomlar, yarim tayyor, ingredientlar, tex kartalar, qo'shimchalar va sexlar shu sahifadagi "Menyu" tabida
 const RestaurantMenu = lazy(() => import('./restaurant/RestaurantMenu'));
+import { ImagePick, imgSrc } from './restaurant/ImagePick';
 import RecipeEditor from './products/RecipeEditor';
 import PharmacyProductModal, { SubstancePicker, CONTROL_CLASSES, DOSAGE_FORMS, emptyPack, packLevels, packPrices, packToUnits, packSummary } from '../../components/PharmacyProductModal';
 import {
@@ -393,9 +394,10 @@ export default function Products() {
   const [seeding, setSeeding] = useState(false);
   const seedClothingCategories = async () => {
     try {
-      if (!window.confirm(t('product.confirmSeedClothing'))) return;
+      // restoranda kiyim-kechak emas, menyu bo'limlari (Salatlar, Gril, Ichimliklar ...)
+      if (!window.confirm(t(restOn ? 'product.confirmSeedRestaurant' : 'product.confirmSeedClothing'))) return;
       setSeeding(true);
-      const { data } = await api.post('/categories/seed-clothing');
+      const { data } = await api.post(restOn ? '/categories/seed-restaurant' : '/categories/seed-clothing');
       toast.success(data.message);
       loadCategories();
     } catch (e) {
@@ -1002,7 +1004,7 @@ export default function Products() {
   const openAddCat = () => { setCatForm(emptyCategory); setCatError(''); setCatModal('add'); };
   const openEditCat = (c) => {
     setCatSelected(c);
-    setCatForm({ name: c.name, parent_id: c.parent_id || '', sort_order: c.sort_order, is_perishable: c.is_perishable || false });
+    setCatForm({ name: c.name, parent_id: c.parent_id || '', sort_order: c.sort_order, is_perishable: c.is_perishable || false, image_url: c.image_url || '' });
     setCatError('');
     setCatModal('edit');
   };
@@ -1018,6 +1020,7 @@ export default function Products() {
         sort_order: Number(catForm.sort_order),
         is_perishable: catForm.is_perishable || false,
       };
+      if (restOn && (catModal === 'edit' || catForm.image_url)) payload.image_url = catForm.image_url || '';
       if (catModal === 'add') await api.post('/categories', payload);
       else await api.put(`/categories/${catSelected.id}`, payload);
       closeCatModal();
@@ -3022,7 +3025,7 @@ export default function Products() {
                 className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-[13px] sm:text-sm font-bold rounded-xl transition-all shadow-sm active:scale-[0.98] disabled:opacity-50"
               >
                 <Layers size={18} />
-                {seeding ? t('product.syncing') : t('product.loadDefaultCategories')}
+                {seeding ? t('product.syncing') : t(restOn ? 'product.loadRestaurantCategories' : 'product.loadDefaultCategories')}
               </button>
               <button onClick={openAddCat}
                 className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-[13px] sm:text-sm font-bold rounded-xl transition-all shadow-sm active:scale-[0.98]">
@@ -3153,7 +3156,9 @@ export default function Products() {
                               ) : (
                                 <div className="w-5" />
                               )}
-                              <FolderOpen size={17} className="text-blue-600 shrink-0" />
+                              {restOn && c.image_url
+                                ? <img src={imgSrc(c.image_url)} alt="" className="w-8 h-8 rounded-lg object-cover shrink-0" loading="lazy" />
+                                : <FolderOpen size={17} className="text-blue-600 shrink-0" />}
                               <span className="text-[13px] sm:text-sm font-bold text-slate-800">{c.name}</span>
                               {c._childrenCount > 0 && (
                                 <span className="ml-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-100">
@@ -4435,6 +4440,11 @@ export default function Products() {
       {catModal && (
         <Modal title={catModal === 'add' ? t('product.newCategory') : t('product.editCategory')} onClose={closeCatModal} size="sm" z="z-60">
           <form onSubmit={handleSaveCat} className="p-6 space-y-4">
+            {restOn && (
+              <Field label={t('restMenu.categoryImage')}>
+                <ImagePick value={catForm.image_url || ''} onChange={v => setCatForm(f => ({ ...f, image_url: v }))} t={t} />
+              </Field>
+            )}
             <Field label={t('product.categoryName')} required>
               <input required className={inputCls} value={catForm.name}
                 onChange={e => setCatForm({ ...catForm, name: e.target.value })} placeholder={t('product.categoryNamePlaceholder')} />

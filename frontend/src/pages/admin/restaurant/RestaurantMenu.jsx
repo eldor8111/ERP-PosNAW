@@ -1,14 +1,13 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
-import { Plus, Search, Pencil, Trash2, ClipboardList, X, ListPlus, FileUp, FileDown, FileSpreadsheet, ImagePlus } from 'lucide-react';
+import { Plus, Search, Pencil, Trash2, ClipboardList, X, ListPlus, FileUp, FileDown, FileSpreadsheet } from 'lucide-react';
 import api from '../../../api/axios';
 import { useLang } from '../../../context/LangContext';
 import useCompanyFeatures from '../../../hooks/useCompanyFeatures';
 import { fmtQty } from '../../../utils/qty';
 import { loadXLSX, loadSaveAs } from '../../../utils/excelLazy';
-import { uploadProductImage } from '../products/SharedComponents';
-import { BASE_URL } from '../products/constants';
+import { ImagePick, imgSrc } from './ImagePick';
 
 // R1: restoran menyusi — taomlar, yarim tayyorlar, ingredientlar, tovarlar, sexlar va texnologik kartalar.
 // Backend: app/routers/restaurant_menu.py. Marshrut App.jsx'da FeatureGate feature="restaurant" bilan o'ralgan.
@@ -61,51 +60,6 @@ function Field({ label, children }) {
 }
 
 // ───────────────────────── Mahsulot formasi ─────────────────────────
-
-const imgSrc = u => (u && u.startsWith('/static') ? BASE_URL + u : u);
-
-// Rasm tanlash: yuklaydi (Mahsulotlar sahifasidagi yuklash API), ko'rsatadi, olib tashlaydi. onChange(url | '')
-function ImagePick({ value, onChange, size = 'lg', t }) {
-  const [busy, setBusy] = useState(false);
-  const pick = async (e) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    if (!file.type.startsWith('image/')) { toast.error(t('restMenu.imageOnly')); return; }
-    setBusy(true);
-    try {
-      const data = await uploadProductImage(file, false);
-      onChange(data.url);
-    } catch (err) {
-      toast.error(err.response?.data?.detail || t('restMenu.imageUploadFailed'));
-    } finally {
-      setBusy(false);
-    }
-  };
-  const box = size === 'lg' ? 'w-24 h-24 rounded-xl' : 'w-10 h-10 rounded-lg';
-  return (
-    <div className="flex items-center gap-3">
-      <label className={`${box} flex-none border border-slate-200 bg-slate-50 overflow-hidden flex items-center justify-center cursor-pointer hover:border-blue-400`}
-             title={t('restMenu.imageUpload')}>
-        {value ? <img src={imgSrc(value)} alt="" className="w-full h-full object-cover" />
-          : <ImagePlus className={size === 'lg' ? 'w-7 h-7 text-slate-400' : 'w-4 h-4 text-slate-400'} />}
-        <input type="file" accept="image/*" className="hidden" onChange={pick} disabled={busy} />
-      </label>
-      {size === 'lg' && (
-        <div className="flex flex-col items-start gap-1 text-sm">
-          <label className="text-blue-600 font-semibold cursor-pointer hover:underline">
-            {busy ? t('restMenu.imageUploading') : (value ? t('restMenu.imageChange') : t('restMenu.imageUpload'))}
-            <input type="file" accept="image/*" className="hidden" onChange={pick} disabled={busy} />
-          </label>
-          {value && !busy && (
-            <button type="button" className="text-slate-500 hover:text-red-600" onClick={() => onChange('')}>{t('restMenu.imageRemove')}</button>
-          )}
-          <span className="text-[11px] text-slate-400">{t('restMenu.imageHint')}</span>
-        </div>
-      )}
-    </div>
-  );
-}
 
 function ItemModal({ kind, item, categories, stations, onClose, onSaved, t }) {
   const [form, setForm] = useState(() => ({
