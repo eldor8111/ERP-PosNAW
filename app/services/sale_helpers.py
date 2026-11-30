@@ -200,6 +200,27 @@ def _can_change_price(user) -> bool:
 PRICE_CHANGE_FORBIDDEN = "Narxni o'zgartirishga ruxsat yo'q"
 
 
+def is_pack_config_price(product, client_price) -> bool:
+    """Saytdagi "Quti bo'yicha hisoblash" (`attributes` ichidagi `pack_config`) qutisi web kassa va mobil ilovadan
+    asosiy birlikda keladi: narx = quti narxi / nisbat (4 xonagacha). Bu ro'yxat narxi, qo'lda o'zgartirish emas."""
+    try:
+        cp = Decimal(str(client_price))
+    except Exception:
+        return False
+    for a in (getattr(product, "attributes", None) or []):
+        if not (isinstance(a, dict) and a.get("key") == "pack_config"):
+            continue
+        for u in a.get("units") or []:
+            try:
+                ratio = Decimal(str(u.get("ratio") or 0))
+                price = u.get("price", u.get("sale_price"))
+                if ratio > 1 and price is not None and abs(Decimal(str(price)) / ratio - cp) <= Decimal("0.0001"):
+                    return True
+            except Exception:
+                continue
+    return False
+
+
 def resolve_item_pricing(item_data, product, customer_price, customer=None, current_user=None, branch_price=None):
     """Sotuv qatori narxi va chegirmasi (T3.19) -> `(unit_price, discount, source)`.
 
@@ -219,7 +240,7 @@ def resolve_item_pricing(item_data, product, customer_price, customer=None, curr
     if client_price is None or manual is False:
         unit_price = list_price
     elif manual is True:
-        if not _can_change_price(current_user):
+        if not _can_change_price(current_user) and not is_pack_config_price(product, client_price):
             raise HTTPException(status_code=403, detail=PRICE_CHANGE_FORBIDDEN)
         unit_price, source = client_price, "manual"
     elif (customer_price or source == "branch_price") and _is_standard_list_price(item_data, product, client_price):
