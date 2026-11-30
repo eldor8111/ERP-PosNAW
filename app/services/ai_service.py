@@ -255,15 +255,9 @@ def _branch_breakdown_lines(db: Session, company_id: int, day: date, scope: Opti
     return lines
 
 
-def build_daily_report(db: Session, company_id: int, company_name: str, scope: Optional[AIScope] = None,
-                       include_branches: bool = True) -> str:
-    """
-    Kunlik to'liq hisobot matni (Telegram xabar uchun).
-    Hech qanday AI API'siz — faqat matematik tahlil. `scope=None` - butun korxona (scheduler shunday chaqiradi).
-    T3.16: `include_branches=False` (CompanyBot.report_by_branch o'chiq) — `[ FILIALLAR KESIMI ]` chiqmaydi;
-    filial doirasidagi (`scope`) hisobotda qarz bo'limi YO'Q (filial kesimidagi qarz — T2.6); `Company.low_stock_alert`
-    o'chiq bo'lsa zaxira bo'limi chiqmaydi.
-    """
+def daily_report_data(db: Session, company_id: int, scope: Optional[AIScope] = None) -> dict:
+    """Kunlik hisobot ko'rsatkichlari (Telegram matni va mobil ilova bildirishnomasi uchun yagona manba).
+    Filial doirasida (`scope`) qarz bo'limi hisoblanmaydi (`debt_included=False`)."""
     today = local_today()
     yesterday = today - timedelta(days=1)
     sale_flt = scope_sale_filter(scope)
@@ -322,6 +316,38 @@ def build_daily_report(db: Session, company_id: int, company_name: str, scope: O
             overdue_count = debt_data.get("overdue_count", 0)
         except Exception:
             total_debtors = total_debt_all = overdue_count = 0
+
+    peak = _get_peak_hour(db, company_id, today, sale_flt)
+    return {
+        "date": today, "sales_count": sales_count, "gross": total, "cash": cash, "card": card,
+        "discount": discount, "debt": debt_amount, "refunds": refunds, "refunds_amount": refunds_amount,
+        "net": s["net"], "yesterday_net": yest_net, "diff_pct": diff_pct,
+        "top_products": [{"name": n, "qty": _sf(q), "revenue": _sf(r)} for n, q, r in top_products],
+        "stock_alert": stock_alert, "low_stock": low_stock,
+        "debt_included": scope is None, "debtors": total_debtors, "total_debt": total_debt_all,
+        "overdue": overdue_count, "peak_hour": peak,
+        "tip": _generate_tip(diff_pct, low_stock, overdue_count, total, peak),
+    }
+
+
+def build_daily_report(db: Session, company_id: int, company_name: str, scope: Optional[AIScope] = None,
+                       include_branches: bool = True) -> str:
+    """
+    Kunlik to'liq hisobot matni (Telegram xabar uchun).
+    Hech qanday AI API'siz — faqat matematik tahlil. `scope=None` - butun korxona (scheduler shunday chaqiradi).
+    T3.16: `include_branches=False` (CompanyBot.report_by_branch o'chiq) — `[ FILIALLAR KESIMI ]` chiqmaydi;
+    filial doirasidagi (`scope`) hisobotda qarz bo'limi YO'Q (filial kesimidagi qarz — T2.6); `Company.low_stock_alert`
+    o'chiq bo'lsa zaxira bo'limi chiqmaydi.
+    """
+    d = daily_report_data(db, company_id, scope)
+    today = d["date"]
+    s = {"net": d["net"]}
+    sales_count, total, cash, card = d["sales_count"], d["gross"], d["cash"], d["card"]
+    discount, debt_amount, refunds, refunds_amount = d["discount"], d["debt"], d["refunds"], d["refunds_amount"]
+    yest_net, diff_pct = d["yesterday_net"], d["diff_pct"]
+    top_products = [(t["name"], t["qty"], t["revenue"]) for t in d["top_products"]]
+    stock_alert, low_stock = d["stock_alert"], d["low_stock"]
+    total_debtors, total_debt_all, overdue_count = d["debtors"], d["total_debt"], d["overdue"]
 
     # ── Matn yig'ish ──
     day_names = ["Dushanba", "Seshanba", "Chorshanba", "Payshanba", "Juma", "Shanba", "Yakshanba"]
@@ -389,8 +415,7 @@ def build_daily_report(db: Session, company_id: int, company_name: str, scope: O
 
     # Umumiy baho va maslahat
     lines += ["", "➖➖➖➖➖➖➖➖➖➖➖➖➖", "<b>[ AI-TAHLIL VA TAVSIYALAR ]</b>"]
-    tip = _generate_tip(diff_pct, low_stock, overdue_count, total, _get_peak_hour(db, company_id, today, sale_flt))
-    lines.append(f"💡 <i>{tip}</i>")
+    lines.append(f"💡 <i>{d['tip']}</i>")
 
     lines += ["", "➖➖➖➖➖➖➖➖➖➖➖➖➖",
               "💼 <i>E-Code ERP tizimi orqali avtomatlashtirilgan</i>"]

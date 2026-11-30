@@ -89,6 +89,13 @@ def db():
         conn.close()
 
 
+@pytest.fixture(autouse=True)
+def _no_ai_trial(monkeypatch):
+    """Umumiy E-code AI bepul sinovi (sanaga bog'liq) boshqa testlarga ta'sir qilmasin; test_ai_trial o'zi yoqadi."""
+    from app.config import settings
+    monkeypatch.setattr(settings, "AI_TRIAL_START", "")
+
+
 class Maker:
     """Test ma'lumotlarini tez yaratish: ikki korxona, filiallar, omborlar, xodimlar."""
 

@@ -22,6 +22,7 @@ import {
   X,
   AlertTriangle,
   Pill,
+  MessageSquare,
 } from 'lucide-react';
 import PaymeLogo, { PaymeIcon } from '../../components/PaymeLogo';
 
@@ -759,12 +760,20 @@ function BillingHistoryTab({ logs }) {
   )
 }
 
+// E-code AI darajalari (kodi "ai_assistant" bilan boshlanadi): alohida bo'limda
+const isAiPkg = (code) => String(code || '').startsWith('ai_assistant');
+
 function PaketlarTab({ billing, refreshBilling, setToast }) {
   const { t } = useLang();
   const [packages, setPackages] = useState([]);
   const [loading, setLoading] = useState(true);
   const [selectedMonths, setSelectedMonths] = useState({});
   const [subscribing, setSubscribing] = useState(null);
+  const [aiStatus, setAiStatus] = useState(null);
+
+  useEffect(() => {
+    api.get('/ai/assistant/status', { _suppressToast: true }).then((r) => setAiStatus(r.data)).catch(() => {});
+  }, []);
 
   const loadPackages = async () => {
     try {
@@ -816,29 +825,13 @@ function PaketlarTab({ billing, refreshBilling, setToast }) {
     if (code === 'manufacturing') return Factory;
     if (code === 'distribution') return Truck;
     if (code === 'pharmacy') return Pill;
+    if (isAiPkg(code)) return MessageSquare;
     return Zap;
   };
 
-  return (
-    <div className="max-w-7xl mx-auto px-2 sm:px-4 py-8">
-      <div className="mb-6">
-        <h1 className="text-3xl font-black text-slate-900 tracking-tight leading-tight">Qo'shimcha pullik paketlar</h1>
-        <p className="text-sm text-slate-500 mt-1">
-          Istalgan tarifingizga kerakli modullarni alohida ulab oling. Narxlar BHM (bazaviy hisoblash miqdori) asosida hisoblanadi.
-        </p>
-      </div>
-
-      {loading ? (
-        <div className="flex items-center justify-center h-48">
-          <div className="w-8 h-8 border-4 border-blue-600 border-t-transparent rounded-full animate-spin" />
-        </div>
-      ) : packages.length === 0 ? (
-        <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center text-sm text-slate-500">
-          Korxonangiz uchun qo'shimcha pullik paketlar hozircha yo'q. Kerakli imkoniyatlar tarifingizga kiradi.
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-          {packages.map((pkg) => {
+  const aiPkgs = packages.filter((p) => isAiPkg(p.code));
+  const otherPkgs = packages.filter((p) => !isAiPkg(p.code));
+  const renderCard = (pkg) => {
             const Icon = getPackageIcon(pkg.code);
             const months = selectedMonths[pkg.code] || 1;
             const totalPrice = (pkg.price_per_month || 0) * months;
@@ -881,6 +874,11 @@ function PaketlarTab({ billing, refreshBilling, setToast }) {
                     <div className="text-2xl font-black text-slate-900 mt-0.5">
                       {fmtMoney(pkg.price_per_month)} <span className="text-sm font-semibold text-slate-500">so'm / oy</span>
                     </div>
+                    {isAiPkg(pkg.code) && (
+                      <div className="text-[13px] text-blue-700 font-bold mt-1">
+                        {pkg.ai_monthly_limit ? `${fmtMoney(pkg.ai_monthly_limit)} ta so'rov / oy` : "Cheklanmagan so'rov"}
+                      </div>
+                    )}
                     {pkg.bhm_percent && (
                       <div className="text-[11px] text-blue-600 font-semibold mt-0.5">
                         BHMning {pkg.bhm_percent}% i
@@ -888,6 +886,13 @@ function PaketlarTab({ billing, refreshBilling, setToast }) {
                     )}
                   </div>
 
+                  {isAiPkg(pkg.code) && (
+                    <ul className="mb-4 space-y-1 text-xs text-slate-600">
+                      <li>Har bir xodimga kuniga <b className="text-slate-900">{pkg.ai_daily_user_limit || 'cheklanmagan'}</b>{pkg.ai_daily_user_limit ? ' ta' : ''}</li>
+                      <li>Nakladnoy rasmidan kirim: <b className="text-slate-900">{pkg.ai_allow_vision === false ? "yo'q" : 'bor'}</b></li>
+                      <li>Tasdiqli amallar: <b className="text-slate-900">{pkg.ai_allow_actions === false ? "yo'q" : 'bor'}</b></li>
+                    </ul>
+                  )}
                   {/* Oylar tanlash */}
                   <div className="mb-4">
                     <label className="text-xs font-bold text-slate-600 block mb-1.5">Muddati:</label>
@@ -929,8 +934,53 @@ function PaketlarTab({ billing, refreshBilling, setToast }) {
                 </div>
               </div>
             );
-          })}
+  };
+
+  return (
+    <div className="max-w-7xl mx-auto px-2 sm:px-4 py-8">
+      <div className="mb-6">
+        <h1 className="text-3xl font-black text-slate-900 tracking-tight leading-tight">Qo'shimcha pullik paketlar</h1>
+        <p className="text-sm text-slate-500 mt-1">
+          Istalgan tarifingizga kerakli modullarni alohida ulab oling. Narxlar BHM (bazaviy hisoblash miqdori) asosida hisoblanadi.
+        </p>
+      </div>
+
+      {loading ? (
+        <div className="flex items-center justify-center h-48">
+          <div className="w-8 h-8 border-4 border-blue-600 border-t-transparent rounded-full animate-spin" />
         </div>
+      ) : packages.length === 0 ? (
+        <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center text-sm text-slate-500">
+          Korxonangiz uchun qo'shimcha pullik paketlar hozircha yo'q. Kerakli imkoniyatlar tarifingizga kiradi.
+        </div>
+      ) : (
+        <>
+          {otherPkgs.length > 0 && (
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+              {otherPkgs.map(renderCard)}
+            </div>
+          )}
+          {aiPkgs.length > 0 && (
+            <div className="mt-10">
+              <div className="mb-4">
+                <h2 className="text-2xl font-black text-slate-900 tracking-tight">E-code AI paketlari</h2>
+                <p className="text-sm text-slate-500 mt-1">
+                  Sun'iy intellekt yordamchisi: savdo, qoldiq, qarz va foyda bo'yicha savollarga javob beradi, nakladnoy rasmidan
+                  kirim tayyorlaydi. Narx savollar soniga qarab. So'rov = xodimning bitta savoli. Bir vaqtda bitta AI paketi faol bo'ladi.
+                </p>
+                {aiStatus?.trial?.active && (
+                  <div className="mt-3 inline-block rounded-xl bg-blue-50 border border-blue-200 px-3.5 py-2 text-[13px] text-blue-900">
+                    Hozir bepul sinov: {new Date(aiStatus.trial.ends_at).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} gacha,
+                    har bir xodimga kuniga {aiStatus.trial.daily_limit} ta so'rov.
+                  </div>
+                )}
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
+                {aiPkgs.map(renderCard)}
+              </div>
+            </div>
+          )}
+        </>
       )}
     </div>
   );

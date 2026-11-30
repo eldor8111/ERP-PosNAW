@@ -3,8 +3,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  ArrowUp, Check, ImagePlus, Loader2, Menu, MessageSquare, Pencil, Plus, Trash2, X,
+  ArrowUp, Check, CircleHelp, ImagePlus, Loader2, Menu, MessageSquare, Pencil, Plus, Trash2, X,
 } from 'lucide-react';
+import AiIntroModal from '../../components/AiIntroModal';
+import { useAuth } from '../../context/AuthContext';
 import api, { getCurrentBranchId } from '../../api/axios';
 import { toast } from '../../utils/toast';
 import { useLang } from '../../context/LangContext';
@@ -46,6 +48,7 @@ const LABELS = {
     connFail: 'Ulanishda xatolik. Qayta urinib ko\'ring.',
     intro: 'Korxonangiz ma\'lumotlari bo\'yicha savol bering yoki nakladnoy rasmini yuboring.',
     images: 'rasm',
+    help: 'AI imkoniyatlari',
   },
   ru: {
     title: 'E-code AI',
@@ -81,6 +84,7 @@ const LABELS = {
     connFail: 'Ошибка соединения. Попробуйте ещё раз.',
     intro: 'Задайте вопрос по данным вашей компании или отправьте фото накладной.',
     images: 'фото',
+    help: 'Возможности AI',
   },
 };
 
@@ -261,8 +265,20 @@ async function errorText(res, fallback) {
 
 export default function EcodeAI() {
   const { lang } = useLang();
+  const { user } = useAuth();
   const L = LABELS[lang] || LABELS.uz;
   const [status, setStatus] = useState(null);
+  // Bir martalik tushuntirish: AI bo'limiga birinchi kirganda (har foydalanuvchiga bir marta)
+  const introKey = `ai_intro_seen_v1_${user?.id || ''}`;
+  const [introOpen, setIntroOpen] = useState(false);
+  useEffect(() => {
+    if (!status?.can_chat) return;
+    try { if (!localStorage.getItem(introKey)) setIntroOpen(true); } catch { /* e'tiborsiz */ }
+  }, [status?.can_chat, introKey]);
+  const closeIntro = () => {
+    try { localStorage.setItem(introKey, '1'); } catch { /* e'tiborsiz */ }
+    setIntroOpen(false);
+  };
   const [convs, setConvs] = useState([]);
   const [activeId, setActiveId] = useState(null);
   const [messages, setMessages] = useState([]);
@@ -519,7 +535,10 @@ export default function EcodeAI() {
             {activeId ? (convs.find((c) => c.id === activeId)?.title || L.title) : L.title}
           </div>
           {usage && <div className="ml-auto hidden sm:block text-[12px] text-slate-500 truncate">{usage}</div>}
+          <button type="button" title={L.help} onClick={() => setIntroOpen(true)}
+            className={`${usage ? '' : 'ml-auto '}p-1.5 rounded-lg text-slate-500 hover:bg-slate-100`}><CircleHelp className="w-4 h-4" /></button>
         </header>
+        {introOpen && <AiIntroModal lang={lang} status={status} onClose={closeIntro} />}
 
         <div ref={scrollRef} className="flex-1 overflow-y-auto">
           <div className="max-w-3xl mx-auto px-3 sm:px-4 py-4 space-y-4">

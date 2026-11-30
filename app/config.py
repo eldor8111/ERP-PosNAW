@@ -69,6 +69,11 @@ class Settings(BaseSettings):
     AI_EFFORT: str = "medium"           # low | medium | high
     AI_MAX_TURNS: int = 60              # bitta suhbatdagi foydalanuvchi xabarlari chegarasi
     AI_DAILY_LIMIT_COMPANY: int = 0     # korxona bo'yicha kunlik so'rov chegarasi (0 = cheklanmagan)
+    # Hamma korxonalar uchun bepul sinov (paket sotib olmaganlar): boshlanishi Toshkent vaqti, kunlar, xodimga kunlik limit.
+    # Bo'sh AI_TRIAL_START = sinov yo'q.
+    AI_TRIAL_START: str = "2026-12-01 08:00"
+    AI_TRIAL_DAYS: int = 3
+    AI_TRIAL_DAILY_LIMIT: int = 10
     AI_SERVER_FALLBACK: bool = True     # rad etilgan javobni server tomonida qayta urinish (beta)
     # Marketplace (mir-maza.uz) — kategoriyalar manbai. API manzili .env da beriladi.
     MARKETPLACE_CATEGORIES_URL: str = "https://mir-maza.uz/api/v1/categories"

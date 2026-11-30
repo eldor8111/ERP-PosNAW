@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import AnnouncementModal from './AnnouncementModal';
 import AnnouncementBanner from './AnnouncementBanner';
+import AiTrialBanner from './AiTrialBanner';
 import BranchSwitcher from './BranchSwitcher';
 import { getPendingPosCount, flushPosQueue } from '../utils/posQueue';
 import { isPageAllowed } from '../utils/permissions';
@@ -1102,6 +1103,7 @@ export default function AdminLayout() {
 
       {/* MAIN CONTENT AREA */}
       <div className="flex-1 flex flex-col overflow-hidden w-full relative">
+        <AiTrialBanner user={user} features={features} />
         <AnnouncementBanner announcements={announcements} />
         <AnnouncementModal announcements={announcements} />
 

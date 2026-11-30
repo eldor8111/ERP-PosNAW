@@ -238,10 +238,13 @@ def get_debt_analytics(
 def get_daily_report(
     branch_id: Optional[int] = None,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(UserRole.admin, UserRole.director, UserRole.manager, UserRole.super_admin))
+    current_user: User = Depends(require_roles(UserRole.admin, UserRole.director, UserRole.manager,
+                                               UserRole.accountant, UserRole.super_admin))
 ):
-    """Kunlik to'liq hisobotni ko'rish (Telegram ga yuborilgani bilan bir xil matn)."""
+    """Kunlik to'liq hisobotni ko'rish (Telegram ga yuborilgani bilan bir xil matn).
+    `data` — shu ko'rsatkichlar alohida (mobil ilova bildirishnomani o'z tilida tuzadi)."""
     from app.models.company import Company
+    from app.services.ai_service import daily_report_data
     scope = resolve_ai_scope(db, current_user, branch_id)
     company = db.query(Company).filter(Company.id == current_user.company_id).first()
     company_name = company.name if company else "Do'kon"
@@ -249,7 +252,8 @@ def get_daily_report(
     # HTML taglarini olib tashlash (API response uchun toza matn)
     import re
     clean = re.sub(r"<[^>]+>", "", report)
-    return {"report": clean, "html": report, "scope": scope_info(scope)}
+    return {"report": clean, "html": report, "scope": scope_info(scope), "company": company_name,
+            "data": daily_report_data(db, current_user.company_id, scope)}
 
 
 # ─── Copilot Chat ─────────────────────────────────────────────────────────

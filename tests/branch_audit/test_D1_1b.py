@@ -75,8 +75,11 @@ def test_tariflar_does_not_exclude_pharmacy_and_has_icon():
     # paketlar serverdan keladi, kod bo'yicha filtr yo'q (narx serverdan: BHM 25%)
     body = src[src.index('function PaketlarTab'):]
     body = body[:body.index('export default function Tariflar')]
-    assert '.filter(' not in body
-    assert 'packages.map(' in body and 'pkg.price_per_month' in body and 'pkg.bhm_percent' in body
+    # yagona filtr — E-code AI paketlarini alohida bo'limga ajratish (hech bir paket yashirilmaydi)
+    filters = re.findall(r"\.filter\(([^\n]*)", body)
+    assert filters and all('isAiPkg(p.code)' in f for f in filters), filters
+    assert 'otherPkgs.map(renderCard)' in body and 'aiPkgs.map(renderCard)' in body
+    assert 'pkg.price_per_month' in body and 'pkg.bhm_percent' in body
 
 
 def test_superadmin_packages_know_pharmacy():

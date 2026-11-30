@@ -22,6 +22,8 @@ from app.models.billing import CompanyPackage, FeaturePackage
 from app.utils.report_utils import LOCAL_TZ, local_day_start, local_today
 
 AI_PREFIX = "ai_assistant"
+TRIAL_CODE = "ai_trial"          # umumiy bepul sinov (paket emas; sozlamada: AI_TRIAL_*)
+TRIAL_NAME = "Bepul sinov"
 
 
 def is_ai_code(code: Optional[str]) -> bool:
@@ -64,8 +66,35 @@ class Access:
     is_trial: bool = False
 
 
-def access_for(db: Session, company_id: Optional[int]) -> Access:
-    """Korxonaning hozir faol AI paketi (muddati tugamagan). Bir nechta bo'lsa — eng kech tugaydigani."""
+def trial_window():
+    """Umumiy bepul sinov oynasi (UTC aware): (boshlanishi, tugashi) yoki None (sozlanmagan)."""
+    raw = (getattr(settings, "AI_TRIAL_START", "") or "").strip()
+    days = int(getattr(settings, "AI_TRIAL_DAYS", 0) or 0)
+    if not raw or days <= 0:
+        return None
+    try:
+        start = datetime.fromisoformat(raw.replace("T", " "))
+    except ValueError:
+        return None
+    if start.tzinfo is None:
+        start = start.replace(tzinfo=LOCAL_TZ)
+    return start.astimezone(timezone.utc), (start + timedelta(days=days)).astimezone(timezone.utc)
+
+
+def trial_access(now: Optional[datetime] = None) -> Optional[Access]:
+    """Sinov oynasi ichida bo'lsa — hamma korxona uchun cheklangan (xodimga kunlik limit) bepul kirish."""
+    w = trial_window()
+    now = now or datetime.now(timezone.utc)
+    if not w or not (w[0] <= now < w[1]):
+        return None
+    return Access(active=True, code=TRIAL_CODE, name=TRIAL_NAME, ends_at=w[1], monthly_limit=0,
+                  daily_user_limit=int(getattr(settings, "AI_TRIAL_DAILY_LIMIT", 10) or 10),
+                  allow_actions=True, allow_vision=True, is_trial=True)
+
+
+def access_for(db: Session, company_id: Optional[int], include_trial: bool = True) -> Access:
+    """Korxonaning hozir faol AI paketi (muddati tugamagan). Bir nechta bo'lsa — eng kech tugaydigani.
+    Paket yo'q bo'lsa va umumiy bepul sinov davri bo'lsa — sinov (`include_trial`)."""
     if not company_id:
         return Access()
     now = datetime.now(timezone.utc)
@@ -81,7 +110,7 @@ def access_for(db: Session, company_id: Optional[int]) -> Access:
         if best is None or ends > _aware(best.ends_at):
             best = cp
     if best is None:
-        return Access()
+        return (trial_access(now) if include_trial else None) or Access()
     pkg = db.query(FeaturePackage).filter(FeaturePackage.code == best.package_code).first()
     return Access(
         active=True,
@@ -153,6 +182,19 @@ def status(db: Session, user) -> dict:
         "allow_actions": acc.allow_actions,
         "allow_vision": acc.allow_vision,
         "configured": bool(settings.ANTHROPIC_API_KEY),
+        "trial": _trial_info(acc),
+    }
+
+
+def _trial_info(acc: Access) -> dict:
+    w = trial_window()
+    now = datetime.now(timezone.utc)
+    return {
+        "active": acc.code == TRIAL_CODE,
+        "starts_at": w[0].isoformat() if w else None,
+        "ends_at": w[1].isoformat() if w else None,
+        "upcoming": bool(w and now < w[0]),
+        "daily_limit": int(getattr(settings, "AI_TRIAL_DAILY_LIMIT", 10) or 10),
     }
 
 
@@ -160,7 +202,7 @@ def check_switch(db: Session, company_id: int, package_code: str) -> None:
     """Boshqa AI darajasi faol bo'lsa yangi darajani sotib olish/uzaytirish rad etiladi (bir vaqtda bitta daraja)."""
     if not is_ai_code(package_code):
         return
-    acc = access_for(db, company_id)
+    acc = access_for(db, company_id, include_trial=False)
     if acc.active and acc.code != package_code:
         raise HTTPException(
             status_code=409,
