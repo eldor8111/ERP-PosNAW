@@ -29,6 +29,18 @@ export default function Privacy() {
       icon: <FileText className="w-8 h-8 text-blue-500" />,
       title: "4. Ma'lumotlarni himoya qilish",
       content: "Biz shaxsiy ma'lumotlaringizni xavfsiz saqlash uchun zamonaviy shifrlash va xavfsizlik choralarini qo'llaymiz. Sizning ma'lumotlaringiz uchinchi shaxslarga sotilmaydi yoki ularga ruxsatsiz oshkor etilmaydi, qonun hujjatlarida nazarda tutilgan hollar bundan mustasno."
+    },
+    {
+      id: "mobil",
+      icon: <ShieldCheck className="w-8 h-8 text-blue-500" />,
+      title: "5. Mobil ilovalar (E-Code Do'kon va boshqalar)",
+      content: "E-Code mobil ilovalari Tizim hisobingiz bilan ishlaydi: kirish uchun telefon raqam va parol, ishlash uchun korxona ma'lumotlari (tovarlar, qoldiq, sotuvlar, mijozlar) serverimizga shifrlangan (HTTPS) ulanish orqali uzatiladi. Kamera faqat shtrix-kodni skanerlash uchun ishlatiladi: rasm va video saqlanmaydi va hech qayerga yuborilmaydi. Qurilmada faqat kirish tokeni va ixtiyoriy PIN kodning shifrlangan izi (hash) saqlanadi. Ilovada reklama, joylashuvni kuzatish va uchinchi tomon analitikasi yo'q; ma'lumotlar uchinchi shaxslarga berilmaydi."
+    },
+    {
+      id: "ochirish",
+      icon: <FileText className="w-8 h-8 text-blue-500" />,
+      title: "6. Hisob va ma'lumotlarni o'chirish",
+      content: "Hisobingizni va unga tegishli ma'lumotlarni o'chirish uchun biz bilan bog'laning: telefon +998 88 911 81 71, Telegram t.me/ecode_uz yoki «Aloqa» sahifasi orqali. So'rov telefon raqamingiz orqali tasdiqlanadi va 30 kun ichida bajariladi. Xodim hisobini korxona rahbari ham o'chira yoki bloklay oladi. Qonun bo'yicha saqlanishi shart bo'lgan moliyaviy hujjatlar (cheklar, to'lovlar) belgilangan muddat davomida saqlanadi."
     }
   ];
 
@@ -57,6 +69,7 @@ export default function Privacy() {
             {sections.map((section, index) => (
               <div 
                 key={index}
+                id={section.id}
                 className="bg-white rounded-3xl p-8 md:p-10 shadow-[0_8px_30px_rgb(0,0,0,0.04)] border border-slate-100 hover:shadow-[0_8px_30px_rgba(37,99,235,0.08)] transition-all duration-300 relative overflow-hidden group"
               >
                 <div className="absolute top-0 left-0 w-1.5 h-0 bg-blue-500 transition-all duration-300 group-hover:h-full" />
