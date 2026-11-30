@@ -13,11 +13,21 @@ from app.models.bot_session import BotSession  # type: ignore
 from app.models.company import Company  # type: ignore
 from app.models.customer import Customer  # type: ignore
 from app.models.sale import Sale, PaymentType  # type: ignore
+from app.services.restaurant import is_restaurant_company  # type: ignore
 from app.services.shop_branch import default_branch_for_new_customer  # type: ignore
 
 router = APIRouter(prefix="/telegram", tags=["Telegram"])
 
 FMT = lambda v: f"{float(v or 0):,.0f}".replace(",", " ")
+
+
+def _rest(company) -> bool:
+    """Restoran korxonasi: bot matnlari va tugmalari restoranga mos (do'kon matnlari o'zgarmaydi)."""
+    return is_restaurant_company(company)
+
+
+def _w(company, rest_word: str, shop_word: str) -> str:
+    return rest_word if _rest(company) else shop_word
 
 PAY_EMOJI = {
     PaymentType.cash: "💵",
@@ -90,7 +100,7 @@ async def send_loyalty_card(token: str, chat_id: str, customer_name: str, card_n
     caption = (
         f"🎫 <b>{customer_name}</b>\n\n"
         f"💳 Karta raqami: <code>{card_number}</code>\n"
-        f"🔄 Keshbek: <b>{cashback_percent}%</b> har xariddan\n\n"
+        f"🔄 Keshbek: <b>{cashback_percent}%</b> har {_w(company, 'buyurtmadan', 'xariddan')}\n\n"
         f"ℹ️ Shtrix-kodni kassirga ko'rsating — naqd pul yig'asiz!"
     )
     try:
@@ -190,11 +200,15 @@ def _generate_shop_token(chat_id: str, bot_token: str) -> str:
 
 
 def _build_main_keyboard(company=None, chat_id=None):
-    dokon_button = {"text": "🏪 Dokon"}
+    label = _w(company, "🍽 Menyu", "🏪 Dokon")
+    dokon_button = {"text": label}
     if company is not None and getattr(company, "id", None) and chat_id and getattr(company, "tg_bot_token", None):
         token = _generate_shop_token(str(chat_id), company.tg_bot_token)
         url = f"{SHOP_BASE_URL}?c={company.id}&u={chat_id}&t={token}"
-        dokon_button = {"text": "🏪 Dokon", "web_app": {"url": url}}
+        dokon_button = {"text": label, "web_app": {"url": url}}
+    if _rest(company):
+        # restoran: Mini App restoran menyusini ochadi; chek faqat matnda, shuning uchun "Sozlamalar" yo'q
+        return {"keyboard": [[dokon_button], [{"text": "🎫 Mening kartam"}]], "resize_keyboard": True}
 
     # Barcha funksiyalar (Balans, Kartam, Buyurtmalarim, Xaridlar tarixi)
     # endi Mini App ichida (hamburger menyu) — pastki klaviaturada faqat
@@ -280,9 +294,9 @@ async def _handle_sotuvlar(db: Session, token: str, chat_id: str, company, custo
         .all()
     )
     if not sales:
-        msg = f"📦 <b>{customer.name}</b>\n\nHozircha xarid tarixi mavjud emas."
+        msg = f"📦 <b>{customer.name}</b>\n\nHozircha {_w(company, 'buyurtmalar', 'xarid')} tarixi mavjud emas."
     else:
-        lines = [f"📦 <b>{customer.name}</b> — oxirgi xaridlar:\n"]
+        lines = [f"📦 <b>{customer.name}</b> — oxirgi {_w(company, 'buyurtmalar', 'xaridlar')}:\n"]
         for s in sales:
             d = s.created_at.strftime("%d.%m.%Y")
             emoji = PAY_EMOJI.get(s.payment_type, "💰")
@@ -313,6 +327,19 @@ async def _handle_karta(db: Session, token: str, chat_id: str, company, customer
 
 
 async def _handle_yordam(db, token, chat_id, company, customer, bg):
+    if _rest(company):
+        msg = (
+            "📋 <b>Botdan foydalanish yo'riqnomasi:</b>\n\n"
+            "🍽 <b>Menyu</b> tugmasini bosing: taomlar, yetkazib berish yoki olib ketish uchun buyurtma, "
+            "buyurtmalaringiz holati va loyallik kartangiz bir oynada ochiladi.\n\n"
+            "<b>Buyruqlar:</b>\n"
+            "/karta — Loyallik kartam\n"
+            "/balans — Balans va qarz\n"
+            "/start — Qayta ro'yxatdan o'tish\n\n"
+            "❓ Savollar bo'lsa restoran bilan bog'laning."
+        )
+        bg.add_task(send_telegram_message, token, chat_id, msg, _build_main_keyboard(company, chat_id))
+        return
     msg = (
         "📋 <b>Botdan foydalanish yo'riqnomasi:</b>\n\n"
         "🏪 <b>Dokon</b> tugmasini bosing — mahsulotlar katalogi, "
@@ -329,6 +356,10 @@ async def _handle_yordam(db, token, chat_id, company, customer, bg):
 
 async def _handle_settings(db: Session, token: str, chat_id: str, company, customer, bg: BackgroundTasks):
     protect = bool(getattr(company, "tg_protect_content", False))
+    if _rest(company):
+        bg.add_task(send_telegram_message, token, chat_id,
+            "🧾 Restoran cheklari shu chatga matn ko'rinishida yuboriladi.", _build_main_keyboard(company, chat_id))
+        return
     if not customer:
         cur_fmt = getattr(company, "receipt_format", "text") or "text"
         fmt_labels = {
@@ -400,11 +431,15 @@ async def _handle_dokon(db: Session, token: str, chat_id: str, company, customer
     T3.13: ombor/qoldiq so'rovlari yo'q (avval barcha omborlar bo'yicha takroriy ro'yxat chiqardi)."""
     if not customer:
         bg.add_task(send_telegram_message, token, chat_id,
-            "🏪 Profilingiz topilmadi. /start buyrug'i bilan ro'yxatdan o'ting.",
+            f"{_w(company, '🍽', '🏪')} Profilingiz topilmadi. /start buyrug'i bilan ro'yxatdan o'ting.",
             _build_main_keyboard(company, chat_id))
         return
 
     msg = (
+        "🍽 <b>Menyu</b>\n\n"
+        "Taomlarni ko'rish, yetkazib berish yoki olib ketish uchun buyurtma berish uchun "
+        "pastdagi <b>🍽 Menyu</b> tugmasini bosing."
+    ) if _rest(company) else (
         "🏪 <b>Dokon</b>\n\n"
         "Mahsulotlar katalogi, filial tanlash va buyurtma berish uchun "
         "pastdagi <b>🏪 Dokon</b> tugmasini bosing."
@@ -450,6 +485,9 @@ COMMAND_MAP = {
     "🎫 kartam": _handle_karta,
     "/karta": _handle_karta,
     "🏪 dokon": _handle_dokon,
+    "🍽 menyu": _handle_dokon,
+    "/menyu": _handle_dokon,
+    "menyu": _handle_dokon,
     "/dokon": _handle_dokon,
     "⚙️ sozlamalar": _handle_settings,
     "sozlamalar": _handle_settings,
@@ -529,10 +567,10 @@ async def _process_phone_auth(db: Session, token: str, chat_id: str, phone: str,
             _delete_session(db, chat_id, token)
             cashback = float(new_customer.cashback_percent or 0)
             welcome = (
-                f"✅ <b>Siz <u>{_h(company.name)}</u> do'konidan muvaffaqiyatli ro'yxatdan o'tdingiz!</b> 🎉\n\n"
+                f"✅ <b>Siz <u>{_h(company.name)}</u> {_w(company, 'restoranida', "do'konidan")} muvaffaqiyatli ro'yxatdan o'tdingiz!</b> 🎉\n\n"
                 f"👤 Ism: <b>{_h(temp_name)}</b>\n"
                 f"📞 Telefon: <b>{phone}</b>\n\n"
-                f"🎫 Loyallik kartangiz tayyor! Har bir xaridingizda keshbek to'planadi."
+                f"🎫 Loyallik kartangiz tayyor! Har bir {_w(company, 'buyurtmangizda', 'xaridingizda')} keshbek to'planadi."
             )
             background_tasks.add_task(send_telegram_message, token, chat_id, welcome, _build_main_keyboard(company, chat_id))
             background_tasks.add_task(send_loyalty_card, token, chat_id,
@@ -543,7 +581,7 @@ async def _process_phone_auth(db: Session, token: str, chat_id: str, phone: str,
             _delete_session(db, chat_id, token)
             background_tasks.add_task(
                 send_telegram_message, token, chat_id,
-                f"✅ <b>Siz <u>{_h(company.name)}</u> do'konidan ro'yxatdan o'tdingiz!</b> 🎉\n\n"
+                f"✅ <b>Siz <u>{_h(company.name)}</u> {_w(company, 'restoranida', "do'konidan")} ro'yxatdan o'tdingiz!</b> 🎉\n\n"
                 f"👤 Ism: <b>{_h(temp_name)}</b>\n"
                 f"📞 Telefon: <b>{phone}</b>",
                 _build_main_keyboard(company, chat_id),
@@ -662,7 +700,7 @@ async def telegram_webhook(
                 background_tasks.add_task(
                     send_telegram_message, token, chat_id,
                     f"👋 <b>Assalomu alaykum!</b>\n\n"
-                    f"<b>{_h(company.name)}</b> do'konining loyallik tizimiga xush kelibsiz!\n\n"
+                    f"<b>{_h(company.name)}</b> {_w(company, 'restoranining', "do'konining")} loyallik tizimiga xush kelibsiz!\n\n"
                     f"Profilingizni aniqlash va loyallik kartangizni olish uchun pastdagi <b>📞 Telefon raqamni yuborish</b> tugmasini bosing yoki telefon raqamingizni yozib yuboring (masalan: +998901234567):",
                     _build_phone_keyboard(),
                 )
@@ -752,7 +790,7 @@ async def telegram_webhook(
                     welcome = (
                         f"✅ <b>Assalomu alaykum, {_h(clean_name)}!</b> 🎉\n\n"
                         f"Siz <u>{_h(company.name)}</u> tizimidan muvaffaqiyatli ro'yxatdan o'tdingiz!\n\n"
-                        f"🎫 Loyallik kartangiz tayyor! Har bir xaridingizda keshbek to'planadi."
+                        f"🎫 Loyallik kartangiz tayyor! Har bir {_w(company, 'buyurtmangizda', 'xaridingizda')} keshbek to'planadi."
                     )
                     background_tasks.add_task(send_telegram_message, token, chat_id, welcome, _build_main_keyboard(company, chat_id))
                     background_tasks.add_task(send_loyalty_card, token, chat_id, clean_name, card_number, cashback, company)
@@ -801,7 +839,18 @@ async def telegram_webhook(
             return {"ok": True}
 
         # ── Noma'lum buyruq ───────────────────────────────────────
-        if text.startswith("/"):
+        if text.startswith("/") and _rest(company):
+            help_msg = (
+                "📋 <b>Mavjud buyruqlar:</b>\n\n"
+                "/menyu — 🍽 Menyu va buyurtma\n"
+                "/karta — 🎫 Loyallik kartam\n"
+                "/balans — 💰 Balans va qarz\n"
+                "/sotuvlar — 📦 Oxirgi buyurtmalar\n"
+                "/yordam — ❓ Yordam\n"
+                "/start — 🔄 Qayta ro'yxatdan o'tish"
+            )
+            background_tasks.add_task(send_telegram_message, token, chat_id, help_msg, _build_main_keyboard(company, chat_id))
+        elif text.startswith("/"):
             help_msg = (
                 "📋 <b>Mavjud buyruqlar:</b>\n\n"
                 "/balans — 💰 Qarz va balans\n"

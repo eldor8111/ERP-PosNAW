@@ -538,12 +538,15 @@ def change_waiter(order_id: int, payload: WaiterIn, version: Optional[int] = Non
 # ───────────────────────── to'lov (R5) ─────────────────────────
 
 @router.post("/orders/{order_id}/pay")
-def pay(order_id: int, payload: PayIn, request: Request, version: Optional[int] = None, db: Session = Depends(get_db),
+def pay(order_id: int, payload: PayIn, request: Request, background_tasks: BackgroundTasks,
+        version: Optional[int] = None, db: Session = Depends(get_db),
         user: User = Depends(get_current_user), ctx: BranchContext = Depends(get_branch_context)):
+    from app.admin_tg_bot.notifications import notify_new_sale
     from app.services.restaurant_payment import pay_order
     o, settings = _ctx_order(db, user, ctx, order_id, version)
     sale, change = pay_order(db, user, o, settings, [p.model_dump() for p in payload.payments], payload.tips,
                              ip=request.client.host if request.client else None, debt=payload.debt)
+    background_tasks.add_task(notify_new_sale, sale.id)   # admin botga: stol, ofitsiant, summa
     db.refresh(o)
     out = _order_out(db, o, settings)
     out["sale"] = {"id": sale.id, "number": sale.number}

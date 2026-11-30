@@ -75,9 +75,14 @@ def db():
     # To'g'ridan-to'g'ri SessionLocal() ochadigan kod ham shu ulanishga tushsin
     orig_local = app_database.SessionLocal
     app_database.SessionLocal = sessionmaker(bind=conn, join_transaction_mode='create_savepoint', expire_on_commit=False)
+    # admin bot xabarnomalari (fon vazifasi) SessionLocal'ni import paytida olgan: ular ham test bazasiga
+    from app.admin_tg_bot import notifications as _notif
+    orig_notif_local = _notif.SessionLocal
+    _notif.SessionLocal = app_database.SessionLocal
     try:
         yield session
     finally:
+        _notif.SessionLocal = orig_notif_local
         app_database.SessionLocal = orig_local
         session.close()
         trans.rollback()

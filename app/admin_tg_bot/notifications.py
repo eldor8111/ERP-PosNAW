@@ -114,6 +114,97 @@ async def send_instant_notification(company_id: int, message_text: str, notif_ty
         await bot.session.close()
 
 
+_ORDER_TYPES = {"dine_in": "Zalda", "takeaway": "Olib ketish", "delivery": "Yetkazish"}
+_SOURCES = {"telegram": "Telegram", "qr": "QR menyu", "kiosk": "Kiosk"}
+
+
+def _money(v) -> str:
+    return f"{float(v or 0):,.0f}".replace(",", " ")
+
+
+def _restaurant_sale_text(db, sale, cashier, cust_name, location):
+    """Restoran cheki to'langan bo'lsa: stol, ofitsiant, mehmonlar, xizmat haqi bilan xabar. Do'kon sotuvi uchun None."""
+    from app.models.restaurant import RestaurantTable
+    from app.models.restaurant_order import RestaurantOrder
+    from app.models.user import User
+
+    o = db.query(RestaurantOrder).filter(RestaurantOrder.sale_id == sale.id).first()
+    if o is None:
+        return None
+    msg = "🍽 <b>Chek to'landi</b>\n"
+    if location:
+        msg += f"{location}\n"
+    head = f"🧾 Chek: #{o.daily_no} ({_ORDER_TYPES.get(o.order_type, o.order_type)}"
+    if o.source in _SOURCES:
+        head += f", {_SOURCES[o.source]}"
+    msg += head + ")\n"
+    if o.table_id:
+        t = db.get(RestaurantTable, o.table_id)
+        if t is not None:
+            msg += f"🪑 Stol: {esc(t.name)}, mehmonlar: {o.guests}\n"
+    if o.waiter_id:
+        w = db.get(User, o.waiter_id)
+        if w is not None:
+            msg += f"🧑‍🍳 Ofitsiant: {esc(w.name)}\n"
+    msg += f"👤 Kassir: {esc(cashier.name if cashier else '—')}\n"
+    if cust_name:
+        msg += f"🤝 Mijoz: {esc(cust_name)}\n"
+    if float(o.discount_amount or 0) > 0:
+        msg += f"🏷 Chegirma: {_money(o.discount_amount)} UZS\n"
+    if float(o.service_amount or 0) > 0:
+        msg += f"🛎 Xizmat haqi: {_money(o.service_amount)} UZS\n"
+    if float(o.tips_amount or 0) > 0:
+        msg += f"💝 Choy puli: {_money(o.tips_amount)} UZS\n"
+    msg += f"💰 Summa: {_money(sale.total_amount)} UZS"
+    return msg
+
+
+def _build_online_order_notification(order_id: int):
+    """Telegram'dan kelgan yetkazish/olib ketish buyurtmasi: (company_id, branch_id, matn) yoki None."""
+    from app.models.restaurant_order import RestaurantOrder
+
+    db = SessionLocal()
+    try:
+        o = db.get(RestaurantOrder, order_id)
+        if o is None:
+            return None
+        location = describe_location(db, branch_id=o.branch_id)
+        msg = "🛵 <b>Yangi onlayn buyurtma</b>\n"
+        if location:
+            msg += f"{location}\n"
+        msg += f"🧾 #{o.daily_no} ({_ORDER_TYPES.get(o.order_type, o.order_type)})\n"
+        if o.contact_phone:
+            msg += f"📞 {esc(o.contact_phone)}\n"
+        if o.order_type == "delivery" and o.delivery_address:
+            msg += f"📍 {esc(o.delivery_address)}\n"
+        items = [it for it in o.items if it.status != "cancelled"]
+        for it in items[:10]:
+            q = float(it.quantity)
+            msg += f"• {esc(it.name)} x {int(q) if q == int(q) else q:g}\n"
+        if len(items) > 10:
+            msg += f"• ... yana {len(items) - 10} ta\n"
+        if float(o.delivery_fee or 0) > 0:
+            msg += f"🚚 Yetkazish: {_money(o.delivery_fee)} UZS\n"
+        msg += f"💰 Jami: {_money(o.total)} UZS\n"
+        msg += ("✅ Oshxonaga yuborildi" if o.delivery_status == "accepted"
+                else "⏳ Qabul qilish kerak: Restoran > Yetkazish")
+        return o.company_id, o.branch_id, msg
+    finally:
+        db.close()
+
+
+async def notify_online_order(order_id: int):
+    """Yangi onlayn buyurtma xabari (sotuv xabarnomasi turida: "sale" yoqilgan rahbarlarga)."""
+    try:
+        built = await asyncio.to_thread(_build_online_order_notification, order_id)
+        if not built:
+            return
+        company_id, branch_id, msg = built
+        await send_instant_notification(company_id, msg, "sale", branch_id)
+    except Exception as e:
+        logger.error("Onlayn buyurtma xabarini yuborib bo'lmadi (buyurtma %s): %s", order_id, e)
+
+
 def _build_sale_notification(sale_id: int):
     """DB qismi (sinxron): (company_id, branch_id, matn) yoki None. O'z sessiyasida ishlaydi."""
     from app.models.customer import Customer
@@ -132,6 +223,10 @@ def _build_sale_notification(sale_id: int):
                 Customer.id == sale.customer_id, Customer.company_id == sale.company_id,
             ).scalar()
         location = describe_location(db, warehouse_id=sale.warehouse_id, branch_id=sale.branch_id)
+
+        rest = _restaurant_sale_text(db, sale, cashier, cust_name, location)
+        if rest:
+            return sale.company_id, sale.branch_id, rest
 
         msg = "🛒 <b>Yangi Sotuv!</b>\n"
         if location:

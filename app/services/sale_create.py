@@ -1085,6 +1085,10 @@ def create_sale(
                                 pt = str(_sale.payment_type.value if hasattr(_sale.payment_type, "value") else _sale.payment_type)
                                 pay_lines = f"{pay_labels.get(pt, pt)}: som {FMT(_sale.total_amount)}"
 
+                            # restoran: chek faqat matnda, "dona"/"Sotuvchi" o'rniga restoran so'zlari (do'kon cheki o'zgarmaydi)
+                            from app.services.restaurant import is_restaurant as _is_rest_co
+                            _rest = _is_rest_co(_db, _sale.company_id)
+
                             item_lines = []
                             total_qty = 0
                             for it in _sale.items:
@@ -1092,7 +1096,8 @@ def create_sale(
                                 qty = float(it.quantity)
                                 total_qty += qty
                                 qty_str = str(int(qty)) if qty == int(qty) else f"{qty:g}"
-                                item_lines.append(f"{pname}\n{qty_str} dona x som {FMT(it.unit_price)} = som {FMT(it.subtotal)}")
+                                unit = "x" if _rest else "dona x"
+                                item_lines.append(f"{pname}\n{qty_str} {unit} som {FMT(it.unit_price)} = som {FMT(it.subtotal)}")
 
                             status_map = {
                                 "completed": "Bajarildi", "pending": "Kutilmoqda",
@@ -1128,6 +1133,27 @@ def create_sale(
                                 f"Jami miqdor: {tqty_str}\n"
                                 f"🏷 Jami chegirma: som {FMT(_sale.discount_amount)}"
                             )
+
+                            if _rest:
+                                # restoran: qisqa matnli chek (A4 nakladnoy rasm/PDF do'kon uchun), sozlama tugmasisiz
+                                debt_lines = ""
+                                if abs(float(prev_debt or 0)) > 0.01 or abs(float(new_debt or 0)) > 0.01:
+                                    debt_lines = f"💴 Oldingi balans: som {FMT(prev_debt)}\n💰 Hozirgi balans: som {FMT(new_debt)}\n"
+                                disc_line = (f"🏷 Chegirma: som {FMT(_sale.discount_amount)}\n"
+                                             if float(_sale.discount_amount or 0) > 0 else "")
+                                receipt = (
+                                    f"🧾 <b>Chek #{_sale.number}</b>\n"
+                                    f"🍽 {_esc(comp_name)}\n{branch_lines}\n"
+                                    + "\n".join(item_lines)
+                                    + f"\n\nTo'lov:\n{pay_lines}\n{disc_line}"
+                                    f"<b>Jami: som {FMT(_sale.total_amount)}</b>\n{debt_lines}"
+                                    f"Kassir: {_esc(seller)}\n📅 {sale_date}\n\nYoqimli ishtaha!"
+                                )
+                                from app.models.company import Company as _RComp
+                                _rc = _db.get(_RComp, _sale.company_id)
+                                send_tg_sync(token, chat_id, receipt,
+                                             protect_content=bool(getattr(_rc, "tg_protect_content", False)))
+                                return
 
                             # Tizim mijozining chek formati (rasm, pdf, matn) sozlamasiga asosan yuborish
                             _sent = False

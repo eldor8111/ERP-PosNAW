@@ -662,6 +662,8 @@ def shop_restaurant_order(
     db.commit()
     db.refresh(o)
     bg.add_task(dlv.notify_customer, db, o.id, "new" if o.delivery_status == "new" else "accepted")
+    from app.admin_tg_bot.notifications import notify_online_order
+    bg.add_task(notify_online_order, o.id)                  # admin botga: yangi onlayn buyurtma
     return dlv.customer_order_out(o)
 
 
