@@ -512,6 +512,11 @@ def create_sale(
 
     # T4.6: umumiy (chek) chegirmasi ham chegirma limitiga kiradi; so'ng qaror: block -> 403 limit_exceeded,
     # require_approval -> approval_id yo'q bo'lsa 403 approval_required, bor bo'lsa tasdiq bir marta ishlatiladi
+    # Xodim ruxsati (mobil ilova "Ruxsatlar"): qo'lda chegirma — chek yoki qator bo'yicha
+    from app.core.action_perms import require_action as _require_action
+    if Decimal(str(data.discount_amount or 0)) > 0 or any(
+            Decimal(str(getattr(i, "discount", 0) or 0)) > 0 for i in (data.items or [])):
+        _require_action(current_user, "can_discount")
     if Decimal(str(data.discount_amount or 0)) > 0:
         _approval_violations.extend(approval_service.evaluate_discount(
             db, current_user, None, _gross_total, data.discount_amount, 1, branch_id=sale_branch_id,
@@ -627,6 +632,7 @@ def create_sale(
         if paid_amount_uzs < total_amount:
             debt_amount_uzs = total_amount - paid_amount_uzs
             if debt_amount_uzs > Decimal("0.01"):
+                _require_action(current_user, "can_debt_sale")   # xodim ruxsati: qarzga sotish
                 # Kredit limit (T2.12): yagona yordamchi, mijoz qatori yuqorida qulflangan (0 = cheklanmagan)
                 check_credit_limit(db, customer, debt_amount_uzs)
                 customer.debt_balance += debt_amount_uzs

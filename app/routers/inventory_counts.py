@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.core.audit import log_action_for
 from app.core.dependencies import require_roles
+from app.core.action_perms import require_action
 from app.database import get_db
 from app.models.inventory_count import CountStatus, InventoryCount, InventoryCountItem
 from app.models.user import User, UserRole
@@ -221,6 +222,7 @@ def finalize_count(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(*ALLOWED)),
 ):
+    require_action(current_user, "can_adjust_stock")   # xodim ruxsati (mobil ilova "Ruxsatlar")
     cid = _write_cid(current_user)
     finalize_inventory_count(db, count_id, current_user.id, cid)
     db.commit()

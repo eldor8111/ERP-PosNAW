@@ -19,6 +19,7 @@ from app.models.customer import Customer  # type: ignore
 from app.models.customer_prices import CustomerPrice  # type: ignore
 from app.core.audit import log_action  # type: ignore
 from app.core.dependencies import get_current_user, require_roles  # type: ignore
+from app.core.action_perms import require_action
 from app.models.user import User, UserRole  # type: ignore
 from app.services.customer_service import lock_customer  # type: ignore
 from app.services import customer_ledger as ledger  # type: ignore  # T2.6: yagona qarz servisi/jurnali
@@ -1750,6 +1751,7 @@ def pay_debt(customer_id: int, data: DebtUpdate, db: Session = Depends(get_db),
              current_user: User = Depends(require_roles(*CUSTOMER_PAY_ROLES))):
     """Mijoz qarzini to'lash — ingichka wrapper: butun mantiq `customer_ledger.pay_debt` da (T2.6).
     `finance/customer-debts/{id}/pay`, AI va agent ilovasi ham xuddi shu servisni chaqiradi."""
+    require_action(current_user, "can_take_debt_payment")   # xodim ruxsati (mobil ilova "Ruxsatlar")
     # Qulf tartibi: mijoz -> hamyon (ombor qoldig'iga tegmaydi)
     cust = lock_customer(db, customer_id, current_user.company_id)
     if data.payments and len(data.payments) > 0:

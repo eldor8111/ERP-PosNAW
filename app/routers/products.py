@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session, joinedload
 from app.core.audit import log_action
 from app.core.branch_context import BranchContext, get_branch_context, warehouse_ids_for_ctx
 from app.core.dependencies import get_current_user, require_roles
+from app.core.action_perms import require_action
 from app.database import get_db
 from app.models.inventory import StockLevel
 from app.models.product import Product, ProductConversion, ProductStatus
@@ -778,6 +779,7 @@ def create_product(
         current_user: User = Depends(require_roles(*WRITE_ROLES)),
         ctx: BranchContext = Depends(get_branch_context),  # T1.5: X-Branch-Id -> boshlang'ich qoldiq filiali (db.info)
 ):
+    require_action(current_user, "can_edit_products")   # xodim ruxsati (mobil ilova "Ruxsatlar")
     # D2.1: dorixonada MXIK kodi yaratishda ixtiyoriy ("Ko'p mahsulot qo'shish", import) — chek uchun keyin
     # "MXIK sinxronlash" to'ldiradi; bitta-bitta qo'shish oynalari MXIKni frontendda so'raydi
     pharmacy_on, _ph_settings = pharmacy_context(db, current_user.company_id)
@@ -1046,6 +1048,7 @@ def update_product(
         db: Session = Depends(get_db),
         current_user: User = Depends(require_roles(*WRITE_ROLES)),
 ):
+    require_action(current_user, "can_edit_products")   # xodim ruxsati (mobil ilova "Ruxsatlar")
     q = db.query(Product).filter(Product.id == product_id, Product.is_deleted == False)
     q = q.filter(Product.company_id == current_user.company_id)
     product = q.first()

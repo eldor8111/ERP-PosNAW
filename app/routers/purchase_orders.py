@@ -8,6 +8,7 @@ from app.core.branch_context import (
     BRANCH_FORBIDDEN, BranchContext, apply_warehouse_scope, get_branch_context,
 )
 from app.core.dependencies import require_roles
+from app.core.action_perms import require_action
 from app.core.report_scope import effective_ctx
 from app.database import get_db
 from app.models.purchase_order import POItem, POStatus, PurchaseOrder
@@ -226,6 +227,7 @@ def receive_po(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(UserRole.admin, UserRole.director, UserRole.warehouse, UserRole.manager)),
 ):
+    require_action(current_user, "can_receive")   # xodim ruxsati (mobil ilova "Ruxsatlar")
     po = receive_purchase_order(db, po_id, data, current_user)
     warnings = list(getattr(po, "receive_warnings", None) or [])  # D1.3: dorixona ogohlantirishlari
     db.commit()

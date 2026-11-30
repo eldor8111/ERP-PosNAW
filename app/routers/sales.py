@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session, joinedload, aliased, object_session
 
 from app.core.branch_context import BranchContext, apply_branch_scope, get_branch_context
 from app.core.dependencies import get_current_user, require_roles
+from app.core.action_perms import require_action
 from app.config import settings
 from app.database import get_db
 from app.models.company import Company
@@ -286,6 +287,7 @@ def make_sale(
         if existing:
             return _build_sale_list_out(existing)
 
+    require_action(current_user, "can_sell")   # xodim ruxsati (mobil ilova "Ruxsatlar")
     # T3.18: terminal korxona/filialga tegishliligi va majburiy tranzaksiya raqami (sotuv yaratilishidan oldin)
     validate_sale_payment_terminals(db, current_user, data, _presale_branch_id(db, current_user, ctx, data))
     _apply_header_approval(request, data)  # C4.1 (T4.6): X-Approval-Id -> data.approval_id
@@ -504,6 +506,7 @@ def partial_return(
     current_user: User = Depends(require_roles(*POS_ROLES)),
 ):
     ip = request.client.host if request.client else None
+    require_action(current_user, "can_return")   # xodim ruxsati
 
     # Takroriy qaytarishdan himoya (make_sale dagi kabi): shu kalit bilan hujjat bor bo'lsa — mavjudini qaytaramiz
     idem_key = _read_idempotency_key(request)
@@ -541,6 +544,7 @@ def make_return_sale(
 ):
     """POS — qaytarish (vazvrat) amalga oshirish"""
     ip = request.client.host if request.client else None
+    require_action(current_user, "can_return")   # xodim ruxsati
 
     # Takroriy qaytarishdan himoya (make_sale dagi kabi): shu kalit bilan hujjat bor bo'lsa — mavjudini qaytaramiz
     idem_key = _read_idempotency_key(request)

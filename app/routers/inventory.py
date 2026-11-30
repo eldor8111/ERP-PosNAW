@@ -11,6 +11,7 @@ from sqlalchemy.orm.attributes import flag_modified
 from app.core.audit import log_action_for
 from app.core.branch_context import BranchContext, apply_branch_scope, apply_warehouse_scope, get_branch_context
 from app.core.dependencies import get_current_user, require_roles
+from app.core.action_perms import require_action
 from app.database import get_db
 from app.models.inventory import StockLevel, StockMovement, MovementType
 from app.models.product import Product
@@ -932,6 +933,7 @@ def receive_goods(
     """Qo'lda kirim (xarid buyurtmasisiz). Tovar tanlangan omborga tushadi, partiya (FIFO tannarx)
     yaratiladi va mahsulot tannarxi yangilanadi. Ta'minotchi qarzi o'zgarmaydi — qarzli xarid
     uchun "Xarid buyurtmasi" ishlatiladi."""
+    require_action(current_user, "can_receive")   # xodim ruxsati (mobil ilova "Ruxsatlar")
     from app.models.batch import Batch
     from app.models.supplier import Supplier
     from app.services import supplier_ledger as ledger
@@ -1340,6 +1342,7 @@ def create_chiqim(
         db: Session = Depends(get_db),
         current_user: User = Depends(require_roles(*WAREHOUSE_ROLES)),
 ):
+    require_action(current_user, "can_adjust_stock")   # xodim ruxsati (mobil ilova "Ruxsatlar")
     # T1.8: ombor majburiy (ko'rsatilmasa — foydalanuvchi ko'lamidagi yagona ombor, aks holda 400)
     wh_id = resolve_chiqim_warehouse(db, current_user, data.warehouse_id)
     ref_id = create_chiqim_batch(db, data.items, current_user.id, company_id=current_user.company_id,
@@ -1578,6 +1581,7 @@ def adjust_stock_level(
         db: Session = Depends(get_db),
         current_user: User = Depends(require_roles(*WAREHOUSE_ROLES)),
 ):
+    require_action(current_user, "can_adjust_stock")   # xodim ruxsati (mobil ilova "Ruxsatlar")
     cid = current_user.company_id
     # Ombor va mahsulot korxonaga tekshiriladi (begona bo'lsa 404, boshqa filial ombori — 403)
     warehouse = get_company_warehouse(db, current_user, data.warehouse_id)

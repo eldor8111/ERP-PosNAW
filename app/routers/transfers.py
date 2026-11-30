@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.core.branch_context import BranchContext, get_branch_context
 from app.core.dependencies import get_current_user, require_roles
+from app.core.action_perms import require_action
 from app.database import get_db
 from app.models.transfer import StockTransfer, StockTransferItem, TransferStatus
 from app.models.user import User, UserRole
@@ -247,6 +248,7 @@ def create_new_transfer(
     current_user: User = Depends(require_roles(*ALLOWED)),
     ctx: BranchContext = Depends(get_branch_context),
 ):
+    require_action(current_user, "can_transfer")   # xodim ruxsati (mobil ilova "Ruxsatlar")
     cid = _company_scope(current_user)
     # Korxona va filial (manba ombor) tekshiruvi servis ichida, commitdan OLDIN bajariladi
     transfer = create_transfer(db, data, current_user.id, cid, user=current_user, ctx=ctx)
