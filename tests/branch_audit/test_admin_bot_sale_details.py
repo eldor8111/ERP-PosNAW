@@ -57,3 +57,24 @@ def test_env_flag_prefers_dotenv_over_frozen_environment(tmp_path, monkeypatch):
     (tmp_path / ".env").write_text("ENABLE_SCHEDULER=1\n", encoding="utf-8")
     assert env_flag("ENABLE_SCHEDULER") == "1"                       # .env ustun
     assert env_flag("ENABLE_ADMIN_BOT", "1") == "1"                   # hech qayerda yo'q: standart
+
+
+def test_customer_shop_shows_products_when_only_main_warehouse(client, db, mk):
+    """Nomida "do'kon" bo'lmagan yagona ombor ("Asosiy ombor"): mijoz botidagi do'kon bo'sh chiqmasin, rasm bilan."""
+    c, b, wh, admin = mk.tenant(UserRole.admin)
+    wh.name = "Asosiy ombor"
+    c.tg_bot_token = "123:shop"
+    p = Product(name="Kraska oq", sku="K1", barcode="KR-1", company_id=c.id, cost_price=Decimal("1"),
+                sale_price=Decimal("85000"), image_url="/static/products/kraska.jpg")
+    db.add(p)
+    db.flush()
+    db.add(StockLevel(product_id=p.id, warehouse_id=wh.id, quantity=Decimal(7)))
+    db.flush()
+    from app.routers.telegram import _generate_shop_token
+    cust = Customer(name="Mijoz", company_id=c.id, phone="998905556677", tg_chat_id="555", debt_balance=0, debt_balances={})
+    db.add(cust)
+    db.flush()
+    r = client.get(f"/api/shop/{c.id}/products", params={"u": "555", "t": _generate_shop_token("555", c.tg_bot_token)})
+    assert r.status_code == 200, r.text
+    items = r.json()
+    assert [(x["name"], x["available"], x["image_url"]) for x in items] == [("Kraska oq", 7, "/static/products/kraska.jpg")]

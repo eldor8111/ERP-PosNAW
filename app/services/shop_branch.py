@@ -48,7 +48,9 @@ def shop_warehouses(db: Session, company_id: int, branch_id: Optional[int] = Non
             Warehouse.is_active == True,  # noqa: E712
             Warehouse.type.notin_(NON_SELLABLE_TYPES),
         ).order_by(Warehouse.id).all()
-        rows = [w for w in all_active if _looks_like_shop(w.name)]
+        # Nomida "do'kon" yo'q bo'lsa (masalan, yagona "Asosiy ombor") — barcha sotuv omborlari: aks holda
+        # mijoz botidagi do'kon bo'sh ("0 ta mahsulot") chiqardi
+        rows = [w for w in all_active if _looks_like_shop(w.name)] or all_active
     if branch_id is not None:
         sole = _sole_active_branch_id(db, company_id)
         rows = [w for w in rows if _warehouse_branch(w, sole) == branch_id]
