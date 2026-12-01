@@ -31,6 +31,19 @@ def process_holder() -> str:
     return _PROCESS_HOLDER
 
 
+def env_flag(name: str, default: str = "1") -> str:
+    """Sozlama qiymati: avval .env fayli, keyin muhit. Serverda systemd EnvironmentFile qiymatlari xizmat ishga
+    tushgandagi holatda qotib qoladi va deploy (gunicorn HUP) .env dagi o'zgarishni ko'rmaydi."""
+    try:
+        from dotenv import dotenv_values
+        v = dotenv_values(".env").get(name)
+        if v is not None and str(v).strip() != "":
+            return str(v).strip()
+    except Exception:
+        pass
+    return os.environ.get(name, default).strip()
+
+
 def background_jobs_enabled() -> bool:
     """RUN_BACKGROUND_JOBS=0 bo'lsa web jarayon scheduler/botni ishga tushirmaydi (alohida worker rejimi)."""
     return os.environ.get("RUN_BACKGROUND_JOBS", "1").strip() != "0"

@@ -43,7 +43,7 @@ from app.models import order  # noqa: F401 — ensure orders table exists
 from app.models import marketplace  # noqa: F401 — ensure marketplace tables exist
 from dotenv import load_dotenv
 from app.services.scheduler import start_scheduler
-from app.services.background_jobs import run_as_leader, background_jobs_enabled
+from app.services.background_jobs import run_as_leader, background_jobs_enabled, env_flag
 
 
 load_dotenv()
@@ -701,9 +701,9 @@ async def lifespan(app: FastAPI):
     scheduler_task = admin_bot_task = None
     # ENABLE_SCHEDULER / ENABLE_ADMIN_BOT (=0) alohida o'chirish uchun saqlangan (jamoa sozlamasi)
     if background_jobs_enabled():
-        if os.environ.get("ENABLE_SCHEDULER", "1") == "1":
+        if env_flag("ENABLE_SCHEDULER") == "1":
             scheduler_task = asyncio.create_task(run_as_leader("scheduler", start_scheduler))
-        if os.environ.get("ENABLE_ADMIN_BOT", "1") == "1":
+        if env_flag("ENABLE_ADMIN_BOT") == "1":
             admin_bot_task = asyncio.create_task(run_as_leader("admin_bot", run_admin_bot_polling))
     yield
     # Clean shutdown

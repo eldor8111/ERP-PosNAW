@@ -46,3 +46,14 @@ def test_shop_sale_notification_lists_every_item(client, db, mk):
     assert "Jami: 107 000 so'm" in text
     assert "To'lov: Naqd 50 000, Karta 30 000" in text
     assert "Qarzga: 27 000 so'm" in text
+
+
+def test_env_flag_prefers_dotenv_over_frozen_environment(tmp_path, monkeypatch):
+    """Serverda systemd muhiti eski ENABLE_SCHEDULER=0 ni ushlab qoladi: deploy (HUP) .env dagi 1 ni ko'rishi kerak."""
+    from app.services.background_jobs import env_flag
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("ENABLE_SCHEDULER", "0")
+    assert env_flag("ENABLE_SCHEDULER") == "0"                       # .env yo'q: muhit
+    (tmp_path / ".env").write_text("ENABLE_SCHEDULER=1\n", encoding="utf-8")
+    assert env_flag("ENABLE_SCHEDULER") == "1"                       # .env ustun
+    assert env_flag("ENABLE_ADMIN_BOT", "1") == "1"                   # hech qayerda yo'q: standart
