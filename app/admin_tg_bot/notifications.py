@@ -228,16 +228,88 @@ def _build_sale_notification(sale_id: int):
         if rest:
             return sale.company_id, sale.branch_id, rest
 
-        msg = "🛒 <b>Yangi Sotuv!</b>\n"
-        if location:
-            msg += f"{location}\n"
-        msg += f"🧾 Chek: #{esc(sale.number)}\n👤 Kassir: {esc(cashier.name if cashier else '—')}\n"
-        if cust_name:
-            msg += f"🤝 Mijoz: {esc(cust_name)}\n"
-        msg += f"💰 Summa: {float(sale.total_amount or 0):,.0f} UZS"
-        return sale.company_id, sale.branch_id, msg
+        return sale.company_id, sale.branch_id, _shop_sale_text(db, sale, cashier, cust_name, location)
     finally:
         db.close()
+
+
+_PAY_NAMES = {"cash": "Naqd", "card": "Karta", "uzcard": "Uzcard", "humo": "Humo", "click": "Click", "payme": "Payme",
+              "uzum": "Uzum", "cashback": "Keshbek", "transfer": "O'tkazma", "bank": "Bank", "visa": "Visa",
+              "debt": "Qarz"}
+SOM = "so'm"
+MAX_SALE_LINES = 60  # juda katta chekda qolgan qatorlar soni bilan ko'rsatiladi (xabar baribir bo'laklanadi)
+
+
+def _sum(v) -> str:
+    return f"{float(v or 0):,.0f}".replace(",", " ")
+
+
+def _qty(v) -> str:
+    q = float(v or 0)
+    return f"{q:,.3f}".rstrip("0").rstrip(".").replace(",", " ")
+
+
+def _shop_sale_text(db, sale, cashier, cust_name, location) -> str:
+    """Do'kon sotuvi: kim, qachon, har bir tovar (nomi, soni, narxi, summasi), chegirma, to'lov turlari, qarz."""
+    from app.models.product import Product
+    from app.models.product_units import SaleItemUnit
+    from app.models.sale import SaleItem, SalePayment
+    from app.utils.report_utils import LOCAL_TZ
+    from datetime import timezone as _tz
+
+    items = db.query(SaleItem).filter(SaleItem.sale_id == sale.id).order_by(SaleItem.id).all()
+    names = {pid: n for pid, n in db.query(Product.id, Product.name).filter(
+        Product.id.in_([i.product_id for i in items] or [0])).all()}
+    units = {u.sale_item_id: u for u in db.query(SaleItemUnit).filter(
+        SaleItemUnit.sale_item_id.in_([i.id for i in items] or [0])).all()}
+
+    created = sale.created_at
+    if created is not None and created.tzinfo is None:
+        created = created.replace(tzinfo=_tz.utc)
+    when = created.astimezone(LOCAL_TZ).strftime("%d.%m.%Y %H:%M") if created else ""
+
+    msg = "🛒 <b>Yangi sotuv</b>\n"
+    if location:
+        msg += f"{location}\n"
+    msg += f"🧾 Chek: #{esc(sale.number)}\n"
+    if when:
+        msg += f"🕒 Vaqt: {when}\n"
+    msg += f"👤 Kassir: {esc(cashier.name if cashier else '-')}\n"
+    if cust_name:
+        msg += f"🤝 Mijoz: {esc(cust_name)}\n"
+
+    msg += f"\n<b>Tovarlar ({len(items)}):</b>\n"
+    for n, it in enumerate(items[:MAX_SALE_LINES], 1):
+        cur = (it.currency_code or "UZS").upper()
+        cur_s = "" if cur == "UZS" else f" {esc(cur)}"
+        su = units.get(it.id)
+        if su is not None and su.unit_price is not None:
+            qty_txt = f"{_qty(su.unit_qty)} {esc(su.unit_name)} ({_qty(it.quantity)} {esc(it.unit or 'dona')})"
+            price_txt = _sum(su.unit_price)
+        else:
+            qty_txt = f"{_qty(it.quantity)} {esc(it.unit or 'dona')}"
+            price_txt = _sum(it.unit_price)
+        line = f"{n}. {esc(names.get(it.product_id, '#' + str(it.product_id)))}: {qty_txt} x {price_txt}{cur_s} = " \
+               f"<b>{_sum(it.subtotal)}{cur_s}</b>"
+        if float(it.discount or 0) > 0:
+            line += f" (chegirma {_sum(it.discount)})"
+        msg += line + "\n"
+    if len(items) > MAX_SALE_LINES:
+        msg += f"... va yana {len(items) - MAX_SALE_LINES} ta tovar\n"
+
+    msg += "\n"
+    if float(sale.discount_amount or 0) > 0:
+        msg += f"🏷 Chegirma: {_sum(sale.discount_amount)} so'm\n"
+    msg += f"💰 <b>Jami: {_sum(sale.total_amount)} so'm</b>\n"
+    pays = db.query(SalePayment.payment_type, SalePayment.amount).filter(SalePayment.sale_id == sale.id).all()
+    pay_parts = [f"{_PAY_NAMES.get(str(t), str(t))} {_sum(a)}" for t, a in pays if float(a or 0) > 0 and str(t) != "debt"]
+    if pay_parts:
+        msg += f"💳 To'lov: {esc(', '.join(pay_parts))}\n"
+    debts = {k: v for k, v in (sale.debt_amounts or {}).items() if float(v or 0) > 0.009}
+    if debts:
+        msg += "📒 Qarzga: " + ", ".join(f"{_sum(v)} {SOM if k == 'UZS' else esc(k)}" for k, v in debts.items()) + "\n"
+    return msg.rstrip("\n")
+
 
 
 async def notify_new_sale(sale_id: int):

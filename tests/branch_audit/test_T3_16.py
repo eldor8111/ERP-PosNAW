@@ -574,7 +574,7 @@ def test_notify_new_sale_has_branch_line_and_goes_to_branch_manager(db, three, f
     by_chat = dict(fakebot.sent)
     text = by_chat[t['admin'].tg_chat_id]
     assert "🏬 Filial: Chilonzor · Ombor: Ombor Chilonzor" in text
-    assert "Yangi Sotuv" in text and "250,000 UZS" in text and "Mijoz &lt;1&gt;" in text
+    assert "Yangi sotuv" in text and "Jami: 250 000 so'm" in text and "Mijoz &lt;1&gt;" in text
     # oluvchilar: admin, direktor, Chilonzor menejeri — boshqa filial menejerlari emas
     assert set(by_chat) == {t['admin'].tg_chat_id, t['director'].tg_chat_id, t['mgrs'][0].tg_chat_id}
     # bot sessiyasiga timeout berilgan (10 soniya)
