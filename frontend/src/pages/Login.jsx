@@ -25,6 +25,7 @@ import {
   Pill,
   Headphones,
   Printer,
+  Smartphone,
   X
 } from 'lucide-react'
 
@@ -397,6 +398,22 @@ function ForgotPasswordModal({ onClose, t }) {
 
 const DOWNLOAD_APPS = [
   {
+    id: 'android-dokon',
+    name: "E-Code Do'kon (Android)",
+    nameRu: "E-Code Do'kon (Android)",
+    nameEn: "E-Code Do'kon (Android)",
+    version: 'v1.3.1',
+    size: '71.2 MB',
+    desc: "Telefon uchun ilova: savdo, ombor, hisobotlar, kunlik hisobot bildirishnomasi va E-code AI",
+    descRu: 'Приложение для телефона: продажи, склад, отчёты, ежедневный отчёт и E-code AI',
+    descEn: 'Phone app: sales, stock, reports, daily report notifications and E-code AI',
+    filename: 'E-Code-Dokon-1.3.1.apk',
+    url: '/pos-updates/apps/E-Code-Dokon-1.3.1.apk',
+    icon: Smartphone,
+    accent: 'bg-sky-50 text-sky-600 border-sky-200',
+    badge: 'bg-sky-600 text-white',
+  },
+  {
     id: 'pos-dokon',
     name: "E-Code POS — Do'kon",
     nameRu: 'E-Code POS — Магазин',
@@ -497,7 +514,7 @@ const DOWNLOAD_APPS = [
 function AppsDownloadModal({ onClose, lang }) {
   const title = lang === 'ru' ? 'Программы для загрузки' : lang === 'en' ? 'Downloadable Apps' : 'Dasturlar yuklab olish'
   const subtitle = lang === 'ru'
-    ? 'Выберите нужную программу для Windows и нажмите «Скачать»'
+    ? 'Выберите нужную программу и нажмите «Скачать»'
     : lang === 'en'
       ? 'Select any app below to download directly'
       : 'Kerakli dasturni tanlab to‘g‘ridan-to‘g‘ri yuklab oling'

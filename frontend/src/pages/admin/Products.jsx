@@ -359,7 +359,9 @@ export default function Products() {
   }, [restOn]);
   // P.2: "Dori qo'shish" / "Dorini tahrirlash" alohida oynasi: null | { product: null | {...} }
   const [pharmModal, setPharmModal] = useState(null);
-  const packRound = Number(features?.pharmacy_settings?.price_round) || 0;
+  // Narxni yaxlitlash qadami (masalan 100 so'm) — faqat dorixona sozlamasi. Server pharmacy_settings ni oddiy do'konga
+  // ham standart (price_round=100) bilan qaytaradi: do'konda 36 000 / 50 = 720 bo'lishi kerak, 800 emas.
+  const packRound = pharmacyOn ? (Number(features?.pharmacy_settings?.price_round) || 0) : 0;
   const [filterSubstance, setFilterSubstance] = useState(null);   // {id, name_uz}
   const [filterManufacturer, setFilterManufacturer] = useState('');
   const [manufacturerInput, setManufacturerInput] = useState('');
