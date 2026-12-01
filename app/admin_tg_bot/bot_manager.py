@@ -14,7 +14,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.types import (
-    CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup,
+    BufferedInputFile, CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup,
     Message, ReplyKeyboardMarkup, KeyboardButton, ReplyKeyboardRemove,
 )
 from aiogram import BaseMiddleware
@@ -377,11 +377,32 @@ def _build_report(kind: str, company_id: int, branch_id: int | None) -> dict:
     return fn(company_id, branch_id=branch_id) if branch_id else fn(company_id)
 
 
+def _build_report_pdf(kind: str, company_id: int, branch_id: int | None):
+    """To'liq hisobot PDF: (fayl nomi, bayt, ma'lumot) yoki None (xato bo'lsa matnli hisobot baribir boradi)."""
+    from app.admin_tg_bot.report_pdf import make_report_pdf
+    db = SessionLocal()
+    try:
+        return make_report_pdf(db, company_id, kind, branch_id)
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception("Hisobot PDF tayyorlanmadi (korxona %s)", company_id)
+        return None
+    finally:
+        db.close()
+
+
 async def _send_report(message: Message, kind: str, company_id: int, branch_id: int | None,
                        all_branches: bool = False) -> None:
+    from app.admin_tg_bot.report_pdf import cashier_lines
     report = await asyncio.to_thread(_build_report, kind, company_id, branch_id)
+    pdf = await asyncio.to_thread(_build_report_pdf, kind, company_id, branch_id)
     text = _daily_report_text(report, all_branches) if kind == "daily" else _monthly_report_text(report, all_branches)
+    if pdf:
+        text += cashier_lines(pdf[2]) + "\n\n📎 To'liq hisobot (kim, kimga, nima sotdi) PDF faylda."
     await message.answer(text, reply_markup=main_menu_keyboard())
+    if pdf:
+        await message.answer_document(BufferedInputFile(pdf[1], filename=pdf[0]),
+                                      caption="To'liq hisobot: har bir sotuv, kassirlar, mijozlar, tovarlar")
 
 
 def branch_picker_keyboard(kind: str, branches: list) -> InlineKeyboardMarkup:

@@ -97,6 +97,38 @@ async def send_tg_chunks(token: str, chat_id: str, text: str,
     return all_ok
 
 
+async def send_tg_document(token: str, chat_id: str, filename: str, data: bytes, caption: str = "",
+                           errors: list = None) -> bool:
+    """Telegram'ga fayl (PDF) yuboradi. True = muvaffaqiyatli; xato `errors` ga yoziladi."""
+    url = f"https://api.telegram.org/bot{token}/sendDocument"
+    try:
+        async with httpx.AsyncClient(timeout=60) as client:
+            resp = await client.post(url, data={"chat_id": chat_id, "caption": caption},
+                                     files={"document": (filename, data, "application/pdf")})
+        if resp.status_code == 200:
+            return True
+        msg = f"PDF HTTP {resp.status_code}: {_short(resp.text or '')}"
+    except Exception as e:
+        msg = f"PDF {type(e).__name__}: {_short(str(e))}"
+    logger.error("[TG] PDF yuborilmadi (chat %s): %s", chat_id, msg)
+    if errors is not None:
+        errors.append(msg)
+    return False
+
+
+def _report_pdf(db, company_id: int, branch_id=None):
+    """Kunlik to'liq hisobot PDF yoki None (PDF xatosi matnli hisobotni to'xtatmaydi)."""
+    try:
+        from app.admin_tg_bot.report_pdf import make_report_pdf
+        return make_report_pdf(db, company_id, "daily", branch_id)
+    except Exception:
+        logger.exception("[Scheduler] Hisobot PDF tayyorlanmadi (korxona %s)", company_id)
+        return None
+
+
+_PDF_CAPTION = "To'liq kunlik hisobot: har bir sotuv, kassirlar, mijozlar, tovarlar"
+
+
 def _open_debt_sales_filter():
     """Qarzi ochiq qolgan sotuvlar: qisman qaytarilganlari ham (to'liq qaytarilgan va
     qaytarish hujjatlari emas). paid_amount sotuv valyutasida, total_amount UZS da."""
@@ -699,20 +731,27 @@ async def _send_company_tg_report(db, company: Company, admin_bot) -> tuple:
     errs: list = []
     sent = 0
     total = len(managers)
+    pdf = _report_pdf(db, company.id) if managers else None
     for manager in managers:
         if await send_tg_chunks(admin_bot.bot_token, manager.tg_chat_id, report_text, errors=errs):
             sent += 1
             print(f"[Scheduler][TG] Hisobot: {company.name} -> {manager.name}")
+            if pdf:
+                await send_tg_document(admin_bot.bot_token, manager.tg_chat_id, pdf[0], pdf[1], _PDF_CAPTION, errors=errs)
 
     for br_id, mgrs in branch_groups:
         scope = _make_scope(db, company.id, [br_id], True)
         br_text, br_err = _daily_report_text(db, company, scope=scope, include_branches=False)
         build_err = build_err or br_err
+        br_pdf = _report_pdf(db, company.id, br_id)
         for manager in mgrs:
             total += 1
             if await send_tg_chunks(admin_bot.bot_token, manager.tg_chat_id, br_text, errors=errs):
                 sent += 1
                 print(f"[Scheduler][TG] Filial hisoboti: {company.name} -> {manager.name}")
+                if br_pdf:
+                    await send_tg_document(admin_bot.bot_token, manager.tg_chat_id, br_pdf[0], br_pdf[1], _PDF_CAPTION,
+                                           errors=errs)
 
     parts = [f"{sent}/{total} yuborildi"]
     if build_err:

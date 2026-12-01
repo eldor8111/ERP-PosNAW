@@ -38,6 +38,7 @@ def fake_message(tg_id=777, text=None, phone=None, full_name="TG Ismi"):
     m.from_user.full_name = full_name
     m.text = text
     m.answer = AsyncMock()
+    m.answer_document = AsyncMock()   # to'liq hisobot PDF
     if phone is not None:
         m.contact.user_id = tg_id
         m.contact.phone_number = phone

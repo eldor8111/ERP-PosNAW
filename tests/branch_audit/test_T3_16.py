@@ -352,6 +352,7 @@ def _fake_message(tg_id, text=None):
     m.from_user.full_name = "TG"
     m.text = text
     m.answer = AsyncMock()
+    m.answer_document = AsyncMock()   # to'liq hisobot PDF
     return m
 
 
@@ -408,6 +409,7 @@ def test_admin_with_multiple_branches_gets_branch_picker_and_callback(bot_db, th
     cb.from_user.id = 8001
     cb.answer = AsyncMock()
     cb.message.answer = AsyncMock()
+    cb.message.answer_document = AsyncMock()
     asyncio.run(bot_manager.handle_report_callback(cb, t['ca'].id))
     out = str(cb.message.answer.await_args.args[0])
     assert "Filial: <b>Yunusobod</b>" in out and "2,000.0 UZS" in out and "1,000" not in out
@@ -431,6 +433,7 @@ def test_report_callback_forged_requests_rejected(bot_db, mk, three):
         cb.from_user.id = tg_id
         cb.answer = AsyncMock()
         cb.message.answer = AsyncMock()
+        cb.message.answer_document = AsyncMock()
         asyncio.run(bot_manager.handle_report_callback(cb, company_id))
         return cb
 
