@@ -504,6 +504,11 @@ def open_shift(
         if wallet.branch_id is not None and wallet.branch_id != branch_id:
             raise HTTPException(status_code=400, detail=WALLET_OTHER_BRANCH)
         assert_wallet_access(user, wallet, db)
+        wallet_reason = "requested"
+    else:
+        # Xodimga biriktirilgan kassa, bo'lmasa filialning asosiy kassasi (yopiq bo'lsa ham)
+        from app.services.wallet_resolver import shift_wallet_for_open
+        wallet, wallet_reason = shift_wallet_for_open(db, user, branch_id)
 
     shift = Shift(
         cashier_id=user.id, branch_id=branch_id, opening_cash=data.opening_cash, company_id=user.company_id,
@@ -516,6 +521,17 @@ def open_shift(
         # Parallel ikki ochish: bazadagi "bir kassirda bitta ochiq smena" indeksi ikkinchisini rad etadi
         db.rollback()
         raise HTTPException(status_code=400, detail=SHIFT_ALREADY_OPEN)
+    # Smena bilan birga kassa ham ochiladi (ochiq bo'lsa tegilmaydi). Boshlang'ich naqd kassaga qo'shilmaydi:
+    # kassa balansi avvalgi kundan davom etadi, smena boshlang'ich summasi smena hisobida qoladi.
+    kassa_info = None
+    if wallet is not None:
+        opened_now = False
+        if not wallet.is_open:
+            from app.routers.kassa import open_wallet_session
+            open_wallet_session(db, user, wallet, 0, "UZS", f"Smena #{shift.id} bilan ochildi", source="shift")
+            opened_now = True
+        kassa_info = {"id": wallet.id, "name": wallet.name, "opened_now": opened_now,
+                      "assigned": wallet_reason == "assigned", "reason": wallet_reason}
     from app.core.audit import log_action
     log_action(
         db, "SHIFT_OPEN", "shift", shift.id, user_id=user.id,
@@ -536,7 +552,19 @@ def open_shift(
         "wallet_id": shift.wallet_id,
         "opened_at": shift.opened_at,
         "status": shift.status,
+        "kassa": kassa_info,
+        "kassa_message": _kassa_message(kassa_info),
     }
+
+
+def _kassa_message(info) -> Optional[str]:
+    """Smena ochilganda kassa haqida xabar (kassada va ilovada ko'rsatiladi)."""
+    if not info:
+        return None
+    who = "sizga biriktirilgan" if info.get("assigned") else "asosiy"
+    if info.get("opened_now"):
+        return f"Smena ochildi. {who.capitalize()} kassa \"{info['name']}\" ham ochildi."
+    return f"Smena ochildi. {who.capitalize()} kassa \"{info['name']}\" allaqachon ochiq."
 
 
 def _do_close_shift(db: Session, shift: Shift, data: ShiftClose, user: "User") -> dict:

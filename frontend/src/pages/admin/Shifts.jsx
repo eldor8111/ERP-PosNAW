@@ -7,6 +7,7 @@ import { useBranches } from '../../hooks/useBranches';
 import toast from 'react-hot-toast';
 import ShiftCloseModal from '../../components/ShiftCloseModal';
 import { tOr } from '../../utils/shiftBalances';
+import { shiftKassaMessage } from '../../utils/shiftKassa';
 
 // C4.3: sana/son formati interfeys tiliga qarab (hardkod 'uz-UZ' emas)
 const localeOf = (lang) => (lang === 'ru' ? 'ru-RU' : lang === 'en' ? 'en-GB' : 'uz-UZ');
@@ -215,9 +216,9 @@ export default function Shifts() {
       const payload = { opening_cash: Number(openingCash) || 0 };
       if (openBranch) payload.branch_id = Number(openBranch);
       if (openWallet) payload.wallet_id = Number(openWallet);
-      await api.post('/shifts/open', payload);
+      const { data: opened } = await api.post('/shifts/open', payload);
       setModal(null); setOpeningCash(''); load();
-      toast.success(t('shift.openSuccess'));
+      toast.success(shiftKassaMessage(opened, lang) || t('shift.openSuccess'), { duration: 5000 });
     } catch (err) { setError(err.response?.data?.detail || t('auth.errGeneral')); }
     finally { setSaving(false); }
   };

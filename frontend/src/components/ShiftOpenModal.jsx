@@ -4,10 +4,11 @@ import { useAuth } from '../context/AuthContext';
 import toast from 'react-hot-toast';
 import { openZReport } from '../api/hippoLocal';
 import { useLang } from '../context/LangContext';
+import { shiftKassaMessage } from '../utils/shiftKassa';
 
 export default function ShiftOpenModal({ onOpened, onCancel }) {
   const { user } = useAuth();
-  const { t } = useLang();
+  const { t, lang } = useLang();
   const [cash, setCash] = useState('');
   const [saving, setSaving] = useState(false);
   // Filiali biriktirilmagan xodim (masalan, admin) uchun filial tanlash (T1.11)
@@ -30,8 +31,9 @@ export default function ShiftOpenModal({ onOpened, onCancel }) {
     try {
       const payload = { opening_cash: Number(cash) || 0 };
       if (branchId) payload.branch_id = Number(branchId);
-      await api.post('/shifts/open', payload);
-      toast.success(t('shift.openSuccess'));
+      const { data: opened } = await api.post('/shifts/open', payload);
+      // smena bilan birga ochilgan kassa (biriktirilgan yoki asosiy) haqida xabar
+      toast.success(shiftKassaMessage(opened, lang) || t('shift.openSuccess'), { duration: 5000 });
 
       // ── Hippo Z-report ochish (BEVOSITA localhost:8081) ────────────────
       try {

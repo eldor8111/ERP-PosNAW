@@ -75,9 +75,11 @@ const Shift = (() => {
     const cash = parseFloat(document.getElementById('sh-opening-cash')?.value || 0) || 0;
     if (cash < 0) { _err('sh-open-err', "Summa manfiy bo'lmasin"); return; }
     try {
-      set(await API.shifts.open({ opening_cash: cash }));
+      const res = await API.shifts.open({ opening_cash: cash });
+      set(res);
       Modal.close();
-      Toast.success('Smena ochildi');
+      // server smena bilan birga kassani ham ochadi (biriktirilgan yoki asosiy) va qaysi kassa ekanini aytadi
+      Toast.success((res && res.kassa_message) || 'Smena ochildi');
     } catch (e) {
       // Shu kassirning smenasi boshqa joyda (web) allaqachon ochilgan bo'lsa — o'shani olamiz
       if (await load()) { Modal.close(); Toast.success('Smena ochiq'); return; }

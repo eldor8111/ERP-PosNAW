@@ -1241,15 +1241,10 @@ def set_wallet_users(
 
 # ─── Kassa ochish/yopish ─────────────────────────────────────────────────────
 
-@router.post("/{wallet_id}/open")
-def open_kassa(wallet_id: int, data: OpenKassaIn, db: Session = Depends(get_db), current_user=Depends(get_current_user)):
-    w = db.query(Wallet).filter(Wallet.id == wallet_id, Wallet.company_id == current_user.company_id).first()
-    if not w:
-        raise HTTPException(404, "Kassa topilmadi")
-    assert_wallet_access(current_user, w, db)
-    if w.is_open:
-        raise HTTPException(400, "Kassa allaqachon ochiq")
-
+def open_wallet_session(db: Session, current_user, w, opening_balance: float = 0, currency: str = "UZS",
+                        note: Optional[str] = None, source: str = "kassa"):
+    """Kassani ochadi (commit qilmaydi): Wallet.is_open, KassaSession, boshlang'ich naqd (bo'lsa) va audit.
+    `source="shift"` — smena ochilganda avtomatik."""
     now = datetime.now(timezone.utc)
     w.is_open = True
     w.opened_at = now
@@ -1261,28 +1256,40 @@ def open_kassa(wallet_id: int, data: OpenKassaIn, db: Session = Depends(get_db),
         company_id=current_user.company_id,
         branch_id=w.branch_id,
         opened_by=current_user.id,
-        opening_balance=data.opening_balance,
-        note=data.note,
+        opening_balance=opening_balance,
+        note=note,
         status="open",
     )
     db.add(session)
     db.flush()
 
-    if data.opening_balance > 0:
+    if opening_balance and opening_balance > 0:
         # Yopilishdagi inkasso (close_kassa) bu pulni balansdan ayiradi — simmetriya uchun ochilishda qo'shamiz
         # (T2.8: `post_cash` — kassa jurnali yangi sessiya bilan, Wallet.balance faqat UZS)
         cash_service.post_cash(
-            db, user=current_user, wallet=w, direction="in", amount=data.opening_balance, currency=data.currency,
+            db, user=current_user, wallet=w, direction="in", amount=opening_balance, currency=currency,
             payment_type="cash", reference_type="opening", description="Kassa ochilishi — boshlang'ich balans",
             with_transaction=False,
         )
 
     log_action_for(
         db, current_user, "KASSA_OPEN", "wallet", w.id,
-        new_values={"session_id": session.id, "opening_balance": float(data.opening_balance or 0),
-                    "currency": data.currency, "note": data.note},
+        new_values={"session_id": session.id, "opening_balance": float(opening_balance or 0),
+                    "currency": currency, "note": note, "source": source},
         branch_id=w.branch_id,
     )
+    return session, now
+
+
+@router.post("/{wallet_id}/open")
+def open_kassa(wallet_id: int, data: OpenKassaIn, db: Session = Depends(get_db), current_user=Depends(get_current_user)):
+    w = db.query(Wallet).filter(Wallet.id == wallet_id, Wallet.company_id == current_user.company_id).first()
+    if not w:
+        raise HTTPException(404, "Kassa topilmadi")
+    assert_wallet_access(current_user, w, db)
+    if w.is_open:
+        raise HTTPException(400, "Kassa allaqachon ochiq")
+    session, now = open_wallet_session(db, current_user, w, data.opening_balance, data.currency, data.note)
     db.commit()
     return {"ok": True, "session_id": session.id, "opened_at": now}
 

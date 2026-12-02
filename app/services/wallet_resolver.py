@@ -222,6 +222,46 @@ def _branch_chain(db: Session, user, branch_id, *, for_update: bool):
     return _branch_open(db, user, branch_id, null_branch=True, for_update=for_update)
 
 
+def shift_wallet_for_open(db: Session, user, branch_id: Optional[int]):
+    """Smena ochilganda ochiladigan kassa (yopiq bo'lsa ham topiladi): `(Wallet, "assigned" | "main")` yoki `(None, None)`.
+
+    1. xodimga biriktirilgan faol kassa (default birinchi; smena filialidan yoki filialsiz);
+    2. biriktirilmagan bo'lsa — asosiy kassa: filialning default kassasi, so'ng filialning naqd (cash) kassasi,
+       so'ng filialning istalgan kassasi, so'ng filialsiz (umumiy) kassa; bir filialli korxonada — korxona kassasi.
+    Shaxsiy ("qo'l kassasi") kassa asosiy kassa bo'lib tanlanmaydi."""
+    for wid in user_wallet_ids(db, user):
+        w = db.query(Wallet).filter(Wallet.id == wid, Wallet.company_id == user.company_id).first()
+        if w is not None and (w.branch_id is None or branch_id is None or w.branch_id == branch_id):
+            return w, "assigned"
+
+    from app.models.branch import Branch
+    col = getattr(Branch, "default_wallet_id", None)
+    if col is not None and branch_id is not None:
+        wid = db.query(col).filter(Branch.id == branch_id, Branch.company_id == user.company_id).scalar()
+        if wid:
+            w = db.query(Wallet).filter(Wallet.id == wid, Wallet.company_id == user.company_id,
+                                        Wallet.is_active == True, Wallet.is_personal == False).first()  # noqa: E712
+            if w is not None:
+                return w, "main"
+
+    base = db.query(Wallet).filter(
+        Wallet.company_id == user.company_id,
+        Wallet.is_active == True,  # noqa: E712
+        Wallet.is_personal == False,  # noqa: E712
+    )
+    scopes = []
+    if branch_id is not None:
+        scopes.append(base.filter(Wallet.branch_id == branch_id))
+    scopes.append(base.filter(Wallet.branch_id.is_(None)))
+    if _count_active_branches(db, user.company_id) <= 1:
+        scopes.append(base)
+    for q in scopes:
+        w = q.filter(Wallet.type == "cash").order_by(Wallet.id.asc()).first() or q.order_by(Wallet.id.asc()).first()
+        if w is not None:
+            return w, "main"
+    return None, None
+
+
 def original_sale_wallet_id(db: Session, original_sale) -> Optional[int]:
     """Asl sotuv kassasi: `sales.wallet_id`, bo'lmasa asl `KassaMovement`/`Transaction` (eski sotuvlar)."""
     if original_sale is None:
