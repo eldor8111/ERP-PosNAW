@@ -126,6 +126,7 @@ const Shift = (() => {
           <select id="sh-wallet" style="width:100%">${opt(wallets.filter(w => !w.type || w.type === 'cash'))}</select></div>
         <div class="form-row"><label>Terminal pulini topshirish</label>
           <select id="sh-wallet-card" style="width:100%">${opt(wallets)}</select></div>` : ''}
+      <label style="display:flex;align-items:center;gap:8px;margin:8px 0 2px;font-size:13px;cursor:pointer"><input id="sh-close-kassa" type="checkbox" checked style="width:auto"/> Smena bilan birga kassani ham yopish</label>
       <div id="sh-close-err" class="sh-err" style="display:none"></div>`,
       [{ label: 'Smenani yopish', cls: 'btn-danger', fn: submitClose },
        { label: 'Bekor', cls: 'btn-secondary', fn: Modal.close }]);
@@ -151,7 +152,7 @@ const Shift = (() => {
     const wc = document.getElementById('sh-wallet-card')?.value;
     if (w) body.wallet_id = Number(w);
     if (wc) body.wallet_card_id = Number(wc);
-    body.close_kassa = window.confirm('Smena bilan birga kassani ham yopasizmi?');   // kassani ham yopish so'raladi
+    body.close_kassa = document.getElementById('sh-close-kassa')?.checked !== false;   // kassani ham yopish (oynada belgi)
     try {
       const res = await API.shifts.close(body);
       set(null);

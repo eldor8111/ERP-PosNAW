@@ -61,13 +61,19 @@
         <div id="login-step-1">
           <h2>Kirish</h2>
           <p class="lc-hint">Telefon raqami va parolingizni kiriting.</p>
-          <div class="lf-group">
+          <div class="lf-group" id="login-staff" style="display:none">
+            <label class="lf-label">Xodimni tanlang</label>
+            <div id="login-staff-list" class="lc-staff-list"></div>
+            <button type="button" class="lc-link" onclick="App.loginOtherPhone(true)">Boshqa raqam bilan kirish</button>
+          </div>
+          <div class="lf-group" id="login-phone-group">
             <label class="lf-label" for="l-phone">Telefon raqami</label>
             <div class="lf-phone-wrap">
               <span class="lf-prefix">+998</span>
               <input id="l-phone" type="text" inputmode="numeric" placeholder="90 123 45 67" autocomplete="off"
                 onkeydown="if(event.key==='Enter') document.getElementById('l-pass').focus()"/>
             </div>
+            <button type="button" class="lc-link" id="login-staff-back" style="display:none" onclick="App.loginOtherPhone(false)">Xodimlar ro&#39;yxatiga qaytish</button>
           </div>
           <div class="lf-group">
             <label class="lf-label" for="l-pass">Parol</label>

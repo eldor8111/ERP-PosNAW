@@ -197,6 +197,7 @@ const Settings = (() => {
             <div style="font-size:12px;color:var(--text2)">Boshlang'ich naqd: ${fmtNum(shift.opening_cash)} so'm</div>
           </div>
           <div class="form-row"><label>Yakuniy naqd (so'm)</label><input id="s-closing-cash" type="number" min="0" placeholder="0" style="width:200px"/></div>
+          <label style="display:flex;align-items:center;gap:8px;margin:8px 0 2px;font-size:13px;cursor:pointer"><input id="s-close-kassa" type="checkbox" checked style="width:auto"/> Smena bilan birga kassani ham yopish</label>
           <button class="btn btn-danger btn-sm" onclick="Settings.closeShift()">Smenani yopish</button>` : `
           <div style="background:rgba(239,68,68,.1);border:1px solid rgba(239,68,68,.3);border-radius:8px;padding:14px;margin-bottom:14px">
             <div style="font-weight:700;color:var(--red)">❌ Smena yopiq</div>
@@ -704,7 +705,7 @@ const Settings = (() => {
   async function closeShift() {
     const cash = parseFloat(document.getElementById('s-closing-cash')?.value || 0);
     try {
-      const closeKassa = window.confirm('Smena bilan birga kassani ham yopasizmi?');
+      const closeKassa = document.getElementById('s-close-kassa')?.checked !== false;
       const shift = await API.shifts.close({ closing_cash: cash, close_kassa: closeKassa });
       DB.set('currentShift', null);
       App.updateShiftUI(null);

@@ -197,6 +197,9 @@ const API = (() => {
       // Fiskal chek ma'lumotini sotuvga yozish (faqat fiskal maydonlar yangilanadi; boshqa qiymat bilan takror -> 409)
       fiscal:  (id, b) => req('PATCH', `/sales/${id}/fiscal`, b),
     },
+    users: {
+      list: () => req('GET', '/users/'),
+    },
     shifts: {
       current: ()  => req('GET',  '/shifts/current'),
       open:    (b) => req('POST', '/shifts/open', b),

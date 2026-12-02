@@ -12,5 +12,6 @@ app.whenReady().then(async () => {
   });
   win.webContents.on('render-process-gone', () => app.exit(3));
   setTimeout(() => { process.stdout.write('VAQT TUGADI\n'); app.exit(4); }, 120000);
-  await win.loadFile(path.join(__dirname, 'page.html'));
+  const page = process.argv.find(a => /\.html$/.test(a)) || 'page.html';   // npm test: page.html, keyin login.html
+  await win.loadFile(path.join(__dirname, page));
 });

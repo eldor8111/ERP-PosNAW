@@ -64,13 +64,19 @@
         <div id="login-step-1">
           <h2 data-i18n="login.step1_h2">Kirish</h2>
           <p class="lc-hint" data-i18n="login.step1_hint">Telefon raqami va parolingizni kiriting.</p>
-          <div class="lf-group">
+          <div class="lf-group" id="login-staff" style="display:none">
+            <label class="lf-label" data-i18n="login.staff_lbl">Xodimni tanlang</label>
+            <div id="login-staff-list" class="lc-staff-list"></div>
+            <button type="button" class="lc-link" onclick="App.loginOtherPhone(true)" data-i18n="login.staff_other">Boshqa raqam bilan kirish</button>
+          </div>
+          <div class="lf-group" id="login-phone-group">
             <label class="lf-label" for="l-phone" data-i18n="login.phone_lbl">Telefon raqami</label>
             <div class="lf-phone-wrap">
               <span class="lf-prefix">+998</span>
               <input id="l-phone" type="text" inputmode="numeric" placeholder="90 123 45 67" autocomplete="off"
                 onkeydown="if(event.key==='Enter') document.getElementById('l-pass').focus()"/>
             </div>
+            <button type="button" class="lc-link" id="login-staff-back" style="display:none" onclick="App.loginOtherPhone(false)" data-i18n="login.staff_back">Xodimlar ro&#39;yxatiga qaytish</button>
           </div>
           <div class="lf-group">
             <label class="lf-label" for="l-pass" data-i18n="login.pass_lbl">Parol</label>
@@ -305,6 +311,10 @@
                   <span>🔢</span><span data-i18n="pos.plu_open_pad">Tarozi klaviaturasi</span> <kbd>F4</kbd>
                 </button>
               </div>
+              <button type="button" id="sec-collapse-btn" class="soft-sec-collapse" onclick="POS.toggleBottomPanel()" aria-expanded="true">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+                <span id="sec-collapse-lbl">Yashirish</span>
+              </button>
             </div>
             <div id="pos-fav-bar" class="soft-fav-list"></div>
             <div id="pos-plu-bar" class="soft-fav-list soft-plu-list" style="display:none"></div>

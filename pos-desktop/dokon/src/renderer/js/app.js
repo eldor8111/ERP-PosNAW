@@ -50,7 +50,8 @@ const App = (() => {
     // Token yo'q — login ekranini ko'rsatish oldidan DB ni boshlash
     try { await DB.initDB(); } catch (e) { console.error('Baza xatosi', e); }
     document.getElementById('login-screen').style.display = 'flex';
-    setTimeout(() => document.getElementById('l-phone')?.focus(), 300);
+    renderStaffPicker();
+    setTimeout(_focusLogin, 300);
   }
 
   // ── Oflayn kirish ────────────────────────────────────────────────────────
@@ -58,6 +59,81 @@ const App = (() => {
   // Keyin internet bo'lmasa shu hisob bilan kirish mumkin; cheklar internet kelganda avtomatik yuboriladi.
   const OFFLINE_KEY = 'ecode_offline_profiles';
   const ACTIVE_KEY  = 'ecode_active_phone';
+
+  // ── Xodimlar ro'yxati bilan kirish ───────────────────────────────────────
+  // Rahbar (admin/director) kirganda korxona xodimlari (ism, telefon, rol) shu kompyuterda saqlanadi.
+  // Keyingi safar kirish oynasida ro'yxat chiqadi: xodim tanlanadi va faqat paroli teriladi.
+  const STAFF_KEY = 'ecode_login_staff';
+  const _STAFF_ROLES = { admin: 'Administrator', director: 'Rahbar', manager: 'Menejer', accountant: 'Buxgalter',
+                         warehouse: 'Omborchi', cashier: 'Kassir' };
+  let _staffOther = false;   // "Boshqa raqam bilan kirish" tanlangan
+
+  function _staffList() {
+    try { const d = JSON.parse(localStorage.getItem(STAFF_KEY)); return d && Array.isArray(d.users) ? d.users : []; }
+    catch { return []; }
+  }
+  function _last9(p) { return String(p || '').replace(/\D/g, '').slice(-9); }
+
+  const _rank = x => (x.role === 'director' || x.role === 'admin') ? 0 : 1;
+
+  async function _refreshStaffList() {
+    const u = DB.get('user', {}) || {};
+    if (!['admin', 'director'].includes(u.role) || !navigator.onLine) return;
+    try {
+      const list = await API.users.list();
+      const users = (Array.isArray(list) ? list : [])
+        .filter(x => x && x.phone && x.status === 'active' && _STAFF_ROLES[x.role])
+        .map(x => ({ phone: x.phone, name: x.name || x.phone, role: x.role }))
+        .sort((a, b) => _rank(a) - _rank(b) || a.name.localeCompare(b.name));   // rahbarlar oldin, keyin ism bo'yicha
+      if (users.length) localStorage.setItem(STAFF_KEY, JSON.stringify({ company_id: u.company_id || null, saved_at: Date.now(), users }));
+    } catch (e) { console.warn('Xodimlar ro\'yxati olinmadi:', e && e.message); }
+  }
+
+  function renderStaffPicker() {
+    const box = document.getElementById('login-staff');
+    const listEl = document.getElementById('login-staff-list');
+    const phoneGroup = document.getElementById('login-phone-group');
+    if (!box || !listEl || !phoneGroup) return;
+    const users = _staffList();
+    if (!users.length || _staffOther) {
+      box.style.display = 'none';
+      phoneGroup.style.display = '';
+      const back = document.getElementById('login-staff-back');
+      if (back) back.style.display = users.length ? '' : 'none';
+      return;
+    }
+    const cur = _last9(document.getElementById('l-phone')?.value);
+    box.style.display = '';
+    phoneGroup.style.display = 'none';
+    listEl.innerHTML = users.map(x => {
+      const p9 = _last9(x.phone);
+      return `<button type="button" class="lc-staff${p9 === cur ? ' active' : ''}" onclick="App.pickStaff('${p9}')">
+        <b>${esc(x.name)}</b><span>${esc(_STAFF_ROLES[x.role] || x.role)} · ${esc(p9.slice(0, 2))} *** ${esc(p9.slice(-2))}</span></button>`;
+    }).join('');
+  }
+
+  function pickStaff(p9) {
+    const ph = document.getElementById('l-phone');
+    if (ph) ph.value = p9;
+    document.getElementById('login-error').textContent = '';
+    renderStaffPicker();
+    setTimeout(() => document.getElementById('l-pass')?.focus(), 30);
+  }
+
+  function loginOtherPhone(on = true) {
+    _staffOther = !!on;
+    const ph = document.getElementById('l-phone');
+    if (ph && on) ph.value = '';
+    renderStaffPicker();
+    setTimeout(() => document.getElementById(on ? 'l-phone' : 'l-pass')?.focus(), 30);
+  }
+
+  // Login oynasi ochilganda fokus: ro'yxatda xodim tanlangan bo'lsa parolga, aks holda telefonga
+  function _focusLogin() {
+    const staffShown = document.getElementById('login-staff')?.style.display !== 'none' && _staffList().length && !_staffOther;
+    if (staffShown && !_last9(document.getElementById('l-phone')?.value)) return;   // avval xodim tanlanadi
+    document.getElementById(staffShown ? 'l-pass' : 'l-phone')?.focus();
+  }
   let _creds = null; // login jarayonida (OTP / korxona tanlash bosqichlari uchun)
 
   function _profiles() { try { return JSON.parse(localStorage.getItem(OFFLINE_KEY)) || {}; } catch { return {}; } }
@@ -127,6 +203,7 @@ const App = (() => {
     const btn      = document.getElementById('login-btn');
 
     // Bo'sh tekshiruv
+    if (!rawPhone && _staffList().length && !_staffOther) { errEl.textContent = 'Xodimni tanlang'; return; }
     if (!rawPhone) { errEl.textContent = _t('app.need_phone', 'Telefon raqamini kiriting'); return; }
     if (!password) { errEl.textContent = _t('app.need_pass', 'Parolni kiriting'); return; }
 
@@ -274,6 +351,7 @@ const App = (() => {
     document.getElementById('app').style.display = 'flex';
 
     const user = DB.get('user', {});
+    _refreshStaffList();   // fon rejimida: rahbar kirsa xodimlar ro'yxati yangilanadi
     document.getElementById('user-name').textContent = user.name || _t('app.default_user', 'Foydalanuvchi');
 
     // Smena: offline — oxirgi ma'lum holat qoladi, u ham bo'lmasa noma'lum (sotuv to'xtamaydi)
@@ -363,6 +441,8 @@ const App = (() => {
     // Telefon va parol maydonlarini tozalash
     const phoneEl = document.getElementById('l-phone');
     if (phoneEl) phoneEl.value = '';
+    _staffOther = false;
+    renderStaffPicker();
     const passEl = document.getElementById('l-pass');
     if (passEl) passEl.value = '';
     const topbar = document.getElementById('topbar');
@@ -392,7 +472,8 @@ const App = (() => {
     // Login inputiga fokus — modal yopilgandan keyin ishonchli ishlashi uchun kechiktiriladi
     setTimeout(() => {
       const ph = document.getElementById('l-phone');
-      if (ph) { ph.removeAttribute('disabled'); ph.readOnly = false; ph.focus(); }
+      if (ph) { ph.removeAttribute('disabled'); ph.readOnly = false; }
+      _focusLogin();
     }, 150);
   }
 
@@ -486,7 +567,7 @@ const App = (() => {
   });
 
   return { boot, login, logout, nav, updateShiftUI, toggleShift, updateOnlineStatus,
-           submitOtp, submitCompanySelect, backToLogin };
+           submitOtp, submitCompanySelect, backToLogin, pickStaff, loginOtherPhone };
 })();
 
 // Start

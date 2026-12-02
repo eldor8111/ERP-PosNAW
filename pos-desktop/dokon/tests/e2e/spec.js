@@ -725,6 +725,18 @@
   ok(pluBadges[0] === '2' && pluBadges[1] === '25' && pluBadges[2] === '108',
     'pastki PLU kartochkalari PLU raqami bo\'yicha tartiblangan (#2, #25, #108)');
 
+  // Yashirish / Ko'rsatish tugmasi: panel yig'iladi, tanlov saqlanadi, bo'lim bosilsa ochiladi
+  byId('sec-collapse-btn').click();
+  ok(byId('pos-plu-bar').style.display === 'none' && byId('pos-fav-bar').style.display === 'none' &&
+     byId('sec-collapse-lbl').textContent === "Ko'rsatish" && DB.get('pos_bottom_collapsed') === true,
+    "Yashirish tugmasi tarozili panelni yig'adi va tanlovni eslab qoladi");
+  byId('sec-collapse-btn').click();
+  ok(byId('pos-plu-bar').style.display === 'grid' && byId('sec-collapse-lbl').textContent === 'Yashirish',
+    "Ko'rsatish tugmasi panelni qayta ochadi");
+  byId('sec-collapse-btn').click(); POS.setBottomTab('plu');
+  ok(byId('pos-plu-bar').style.display === 'grid' && DB.get('pos_bottom_collapsed') === false,
+    "yig'ilgan panelda Tarozili bo'limi bosilsa panel ochiladi");
+
   // Kartochkani bosganda to'g'ridan-to'g'ri 2. Vazn bosqichida ochiladi va <input> fokuslanmaydi
   document.querySelector('#pos-plu-bar .soft-plu-card').click();
   await sleep(30);

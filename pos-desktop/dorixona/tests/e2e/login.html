@@ -1,0 +1,49 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><link rel="stylesheet" href="../../src/renderer/css/main.css"></head>
+<body>
+<!-- Kirish ekrani sinovi: haqiqiy app.js, server o'rniga login_stubs (tarmoqqa chiqmaydi) -->
+<div id="login-screen" style="display:none">
+  <div id="login-step-1">
+    <div class="lf-group" id="login-staff" style="display:none">
+      <label class="lf-label">Xodimni tanlang</label>
+      <div id="login-staff-list" class="lc-staff-list"></div>
+      <button type="button" class="lc-link" id="staff-other" onclick="App.loginOtherPhone(true)">Boshqa raqam bilan kirish</button>
+    </div>
+    <div class="lf-group" id="login-phone-group">
+      <input id="l-phone"/>
+      <button type="button" class="lc-link" id="login-staff-back" style="display:none" onclick="App.loginOtherPhone(false)">Qaytish</button>
+    </div>
+    <input id="l-pass" type="password"/>
+    <button id="login-btn" onclick="App.login()">Kirish</button>
+  </div>
+  <div id="login-step-otp" style="display:none"><input id="otp-input"/></div>
+  <div id="login-step-company" style="display:none"><div id="company-list"></div></div>
+  <div class="login-error" id="login-error"></div>
+</div>
+<div id="topbar"></div><div id="app" style="display:none"><span id="user-name"></span></div>
+<div id="toast-container"></div>
+<div id="modal-overlay" class="hidden"><div id="modal-box"><button id="modal-x"></button>
+  <div id="modal-title"></div><div id="modal-body"></div><div id="modal-actions"></div></div></div>
+<script>
+  localStorage.clear();
+  const Login = { store: {}, calls: { login: [], users: 0 }, loginImpl: null, users: [] };
+  const DB = {
+    get(k, d) { return k in Login.store ? Login.store[k] : d; }, set(k, v) { Login.store[k] = v; }, remove(k) { delete Login.store[k]; },
+    setCompany() {}, async initDB() {}, async idbGetAll() { return []; }, enc: (x) => x, dec: (x) => x,
+  };
+  const API = {
+    auth: { login: async (phone, password) => { Login.calls.login.push({ phone, password }); return Login.loginImpl(phone, password); }, me: async () => ({}) },
+    users: { list: async () => { Login.calls.users++; return JSON.parse(JSON.stringify(Login.users)); } },
+  };
+  const noop = () => {}; const anoop = async () => {};
+  const Shift = { load: anoop, needsOpen: () => false, openDialog: noop, reset: noop };
+  const POS = { init: anoop, cancelEdit: noop };
+  const Settings = { init: noop }; const Reports = { initDates: noop };
+  const Sync = { start: noop, stop: noop, downloadData: anoop };
+</script>
+<script src="../../src/renderer/js/utils.js"></script>
+<script src="../../src/renderer/js/app.js"></script>
+<script src="login_spec.js"></script>
+</body>
+</html>

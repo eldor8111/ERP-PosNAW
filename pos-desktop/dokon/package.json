@@ -1,13 +1,13 @@
 {
   "name": "e-code-pos",
-  "version": "1.1.31",
+  "version": "1.1.32",
   "description": "E-Code ERP — POS Desktop (do'kon)",
   "main": "src/main/main.js",
   "author": "E-Code",
   "scripts": {
     "start": "electron .",
     "dist": "electron-builder --win nsis --x64 --publish never",
-    "test": "electron tests/e2e/main.js"
+    "test": "electron tests/e2e/main.js && electron tests/e2e/main.js login.html"
   },
   "dependencies": {
     "cheerio": "1.2.0",

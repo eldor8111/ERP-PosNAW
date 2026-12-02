@@ -706,6 +706,13 @@ const POS = (() => {
   function setBottomTab(tab) {
     _bottomTab = (tab === 'plu') ? 'plu' : 'fav';
     DB.set('pos_bottom_tab', _bottomTab);
+    DB.set('pos_bottom_collapsed', false);   // yig'ilgan panelda bo'lim tanlansa — ochiladi
+    renderFavBar();
+  }
+
+  // Pastki panel (Sevimli / Tarozili): yashirish yoki ko'rsatish, tanlov eslab qolinadi
+  function toggleBottomPanel() {
+    DB.set('pos_bottom_collapsed', !DB.get('pos_bottom_collapsed', false));
     renderFavBar();
   }
 
@@ -765,8 +772,18 @@ const POS = (() => {
       tabPlu.setAttribute('aria-selected', effectiveTab === 'plu' ? 'true' : 'false');
     }
 
-    bar.style.display = effectiveTab === 'fav' ? 'grid' : 'none';
-    if (pluBar) pluBar.style.display = effectiveTab === 'plu' ? 'grid' : 'none';
+    const collapsed = !!DB.get('pos_bottom_collapsed', false);
+    if (parentSection) parentSection.classList.toggle('is-collapsed', collapsed);
+    const colBtn = document.getElementById('sec-collapse-btn');
+    if (colBtn) {
+      colBtn.classList.toggle('collapsed', collapsed);
+      colBtn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+      const lbl = document.getElementById('sec-collapse-lbl');
+      if (lbl) lbl.textContent = collapsed ? _t('pos.panel_show', "Ko'rsatish") : _t('pos.panel_hide', 'Yashirish');
+    }
+
+    bar.style.display = !collapsed && effectiveTab === 'fav' ? 'grid' : 'none';
+    if (pluBar) pluBar.style.display = !collapsed && effectiveTab === 'plu' ? 'grid' : 'none';
 
     if (favs.length) {
       // To'rtburchak kartochka: do'konda tovar qutisi belgisi, dorixonada dori shakli stikeri
@@ -5638,7 +5655,7 @@ ${fiscalSection}
     enterReturnMode, exitReturnMode, submitReturnFromPOS,
     openAddProductModal, pfGenBarcode, pfBarcodeInput, pfAddRow, pfRemoveRow, pfToggleBoxCalc, pfBoxCalcInput,
     changeWarehouse, cycleWarehouse,
-    openKgDialog, openCartWeightModal, openPluModal, setBottomTab,
+    openKgDialog, openCartWeightModal, openPluModal, setBottomTab, toggleBottomPanel,
     switchUnit, openAnalogs,   // dorixona: savatda birlik almashtirish, analoglar
     openRx: () => _openRxModal('', null),   // dorixona: retsept ma'lumoti (ixtiyoriy)
     _genBarcodePublic: _genEAN13,
