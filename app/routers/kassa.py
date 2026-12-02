@@ -1294,6 +1294,33 @@ def open_kassa(wallet_id: int, data: OpenKassaIn, db: Session = Depends(get_db),
     return {"ok": True, "session_id": session.id, "opened_at": now}
 
 
+def close_wallet_session_after_shift(db: Session, current_user, w, note: Optional[str] = None):
+    """Smena bilan birga kassani yopadi (commit qilmaydi). Pulga tegilmaydi: sanash, kamomad/ortiqcha va
+    inkassatsiya smena yopilishida allaqachon yozilgan. Sessiya yopiladi, kutilgan qoldiq saqlanadi."""
+    calculated = get_kassa_balances(w.id, db)
+    now = datetime.now(timezone.utc)
+    session = db.query(KassaSession).filter(KassaSession.wallet_id == w.id, KassaSession.status == "open").first()
+    if session:
+        session.closed_at = now
+        session.closed_by = current_user.id
+        session.status = "closed"
+        if session.branch_id is None:
+            session.branch_id = w.branch_id
+        session.expected_summary = calculated
+        session.difference_summary = {}
+        session.closing_summary = {"calculated": calculated, "actual": None, "note": note, "source": "shift"}
+    w.is_open = False
+    w.closed_at = now
+    w.closed_by = current_user.id
+    log_action_for(
+        db, current_user, "KASSA_CLOSE", "wallet", w.id,
+        old_values={"calculated": calculated},
+        new_values={"session_id": session.id if session else None, "note": note, "source": "shift"},
+        branch_id=w.branch_id,
+    )
+    return now
+
+
 @router.post("/{wallet_id}/close")
 def close_kassa(wallet_id: int, data: CloseKassaIn, db: Session = Depends(get_db), current_user=Depends(get_current_user)):
     w = db.query(Wallet).filter(Wallet.id == wallet_id, Wallet.company_id == current_user.company_id).first()

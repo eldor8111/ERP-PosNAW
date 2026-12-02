@@ -151,6 +151,7 @@ const Shift = (() => {
     const wc = document.getElementById('sh-wallet-card')?.value;
     if (w) body.wallet_id = Number(w);
     if (wc) body.wallet_card_id = Number(wc);
+    body.close_kassa = window.confirm('Smena bilan birga kassani ham yopasizmi?');   // kassani ham yopish so'raladi
     try {
       const res = await API.shifts.close(body);
       set(null);
@@ -159,8 +160,9 @@ const Shift = (() => {
       const d = Number(res && res.difference);
       const extra = [Number.isFinite(d) && d !== 0 ? `${d < 0 ? 'Kamomad' : 'Ortiqcha'}: ${fmtNum(Math.abs(d))} so'm` : '',
         ...((res && res.warnings) || [])].filter(Boolean);
-      if (extra.length) Toast.warning(['Smena yopildi', ...extra].join('. '));
-      else Toast.success('Smena yopildi');
+      const closedMsg = (res && res.kassa_message) || 'Smena yopildi';
+      if (extra.length) Toast.warning([closedMsg, ...extra].join('. '));
+      else Toast.success(closedMsg);
     } catch (e) { _err('sh-close-err', e.message || 'Smena yopilmadi'); }
   }
 

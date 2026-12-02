@@ -70,3 +70,42 @@ def test_no_wallets_shift_still_opens(client, db, mk):
     cashier = mk.user(c, role=UserRole.cashier, branch=b)
     res = _open(client, cashier)
     assert res["kassa"] is None and res["kassa_message"] is None
+
+
+def _close(client, user, **body):
+    r = client.login(user).post("/api/shifts/close", json={"closing_cash": 0, **body})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_close_shift_closes_kassa_only_when_asked(client, db, mk):
+    c, b, wh, admin = mk.tenant()
+    cashier = mk.user(c, role=UserRole.cashier, branch=b)
+    main = _wallet(db, c, b, "Asosiy kassa")
+    _open(client, cashier)
+    res = _close(client, cashier)                                   # so'ralmadi: kassa ochiq qoladi
+    assert res["kassa"] is None and res["kassa_message"] is None
+    db.expire_all()
+    assert db.get(Wallet, main.id).is_open is True
+    _open(client, cashier)
+    res = _close(client, cashier, close_kassa=True)
+    assert res["kassa"]["closed_now"] is True
+    assert res["kassa_message"] == 'Smena yopildi. Kassa "Asosiy kassa" ham yopildi.'
+    db.expire_all()
+    assert db.get(Wallet, main.id).is_open is False
+    s = db.query(KassaSession).filter_by(wallet_id=main.id).order_by(KassaSession.id.desc()).first()
+    assert s.status == "closed" and s.closing_summary["source"] == "shift"
+
+
+def test_kassa_stays_open_when_other_cashier_shift_open(client, db, mk):
+    c, b, wh, admin = mk.tenant()
+    a1 = mk.user(c, role=UserRole.cashier, branch=b)
+    a2 = mk.user(c, role=UserRole.cashier, branch=b)
+    main = _wallet(db, c, b, "Asosiy kassa")
+    _open(client, a1)
+    _open(client, a2)                                                # ikkalasi bitta asosiy kassada
+    res = _close(client, a1, close_kassa=True)
+    assert res["kassa"]["closed_now"] is False and res["kassa"]["reason"] == "other_shifts"
+    assert "boshqa xodimning smenasi ochiq" in res["kassa_message"]
+    db.expire_all()
+    assert db.get(Wallet, main.id).is_open is True

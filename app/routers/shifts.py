@@ -112,6 +112,7 @@ class ShiftOpen(BaseModel):
 
 class ShiftClose(BaseModel):
     closing_cash: Optional[Decimal] = Field(default=None, ge=0)   # Kassir sanagan naqd pul
+    close_kassa: bool = False                # smena bilan birga kassa ham yopilsin (kassir tasdiqlagan bo'lsa)
     wallet_id: Optional[int] = None          # Naqd tushadigan hamyon
     wallet_card_id: Optional[int] = None     # Plastik/Terminal tushadigan hamyon
     note: Optional[str] = None
@@ -736,6 +737,7 @@ def _do_close_shift(db: Session, shift: Shift, data: ShiftClose, user: "User") -
             company_id=shift.company_id, branch_id=shift.branch_id,
         )
 
+        kassa_info = _close_shift_kassa(db, shift, user) if data.close_kassa else None
         db.commit()
     except Exception:
         db.rollback()
@@ -753,7 +755,41 @@ def _do_close_shift(db: Session, shift: Shift, data: ShiftClose, user: "User") -
         "difference": cash_difference, "cash_difference": cash_difference,
         "handed_over_cash": handover_cash_amount, "handed_over_other": handed_over_other,
         "handover": handover, "warnings": warnings,
+        "kassa": kassa_info, "kassa_message": _kassa_close_message(kassa_info),
     }
+
+
+def _close_shift_kassa(db: Session, shift: Shift, user: "User") -> Optional[dict]:
+    """Smena kassasini yopadi (smena bilan ochilgan yoki kassir ishlatgan kassa). Shu kassada boshqa xodimning
+    ochiq smenasi bo'lsa yopilmaydi (u sotishda davom etadi)."""
+    from app.models.moliya import Wallet
+    wid = shift.wallet_id or _shift_source_wallet_id(db, shift.cashier or user, shift)
+    w = db.query(Wallet).filter(Wallet.id == wid, Wallet.company_id == shift.company_id).first() if wid else None
+    if w is None:
+        return None
+    info = {"id": w.id, "name": w.name, "closed_now": False, "reason": None}
+    if not w.is_open:
+        info["reason"] = "already_closed"
+        return info
+    others = db.query(Shift.id).filter(Shift.status == "open", Shift.id != shift.id,
+                                      Shift.company_id == shift.company_id, Shift.wallet_id == w.id).count()
+    if others:
+        info["reason"] = "other_shifts"
+        return info
+    from app.routers.kassa import close_wallet_session_after_shift
+    close_wallet_session_after_shift(db, user, w, f"Smena #{shift.id} bilan yopildi")
+    info["closed_now"] = True
+    return info
+
+
+def _kassa_close_message(info) -> Optional[str]:
+    if not info:
+        return None
+    if info.get("closed_now"):
+        return f"Smena yopildi. Kassa \"{info['name']}\" ham yopildi."
+    if info.get("reason") == "other_shifts":
+        return f"Smena yopildi. Kassa \"{info['name']}\" ochiq qoldi: unda boshqa xodimning smenasi ochiq."
+    return f"Smena yopildi. Kassa \"{info['name']}\" allaqachon yopiq."
 
 
 def _lock_shift(db: Session, shift_id: int) -> Shift:

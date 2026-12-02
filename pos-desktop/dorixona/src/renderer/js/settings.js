@@ -686,11 +686,12 @@ const Settings = (() => {
   async function closeShift() {
     const cash = parseFloat(document.getElementById('s-closing-cash')?.value || 0);
     try {
-      const shift = await API.shifts.close({ closing_cash: cash });
+      const closeKassa = window.confirm('Smena bilan birga kassani ham yopasizmi?');
+      const shift = await API.shifts.close({ closing_cash: cash, close_kassa: closeKassa });
       DB.set('currentShift', null);
       App.updateShiftUI(null);
       renderPanel();
-      Toast.success('Smena yopildi');
+      Toast.success((shift && shift.kassa_message) || 'Smena yopildi');
     } catch (e) { Toast.error(e.message); }
   }
 

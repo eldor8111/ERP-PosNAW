@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import api from '../api/axios';
 import useCompanyFeatures from '../hooks/useCompanyFeatures';
 import { useLang } from '../context/LangContext';
+import { closeKassaLabel, shiftKassaCloseMessage } from '../utils/shiftKassa';
 import toast from 'react-hot-toast';
 import { uzs, terminalUzs, foreignEntries, tOr } from '../utils/shiftBalances';
 
@@ -19,7 +20,8 @@ const fmtDt = (dt) => {
 // `shift` — GET /shifts/current javobi (balances, expected_cash, handover_wallets bilan).
 // Muvaffaqiyatli yopilgach `onClosed(data)`, bekor qilinsa `onCancel()` chaqiriladi.
 export default function ShiftCloseModal({ shift, onClosed, onCancel }) {
-  const { t } = useLang();
+  const { t, lang } = useLang();
+  const [closeKassa, setCloseKassa] = useState(true);   // smena bilan birga kassa ham yopilsinmi
   const [closingCash, setClosingCash] = useState('');
   const [selectedWallet, setSelectedWallet] = useState('');
   const [selectedCardWallet, setSelectedCardWallet] = useState('');
@@ -50,9 +52,10 @@ export default function ShiftCloseModal({ shift, onClosed, onCancel }) {
       if (closingCash !== '') payload.closing_cash = Number(closingCash);
       if (selectedWallet) payload.wallet_id = Number(selectedWallet);
       if (selectedCardWallet) payload.wallet_card_id = Number(selectedCardWallet);
+      payload.close_kassa = closeKassa;
 
       const { data } = await api.post(`/shifts/${shift.id}/close`, payload);
-      toast.success(t('shift.closeSuccess'));
+      toast.success(shiftKassaCloseMessage(data, lang) || t('shift.closeSuccess'), { duration: 5000 });
       // Yopilgandan keyin farq ko'rsatiladi: kamomad (manfiy) yoki ortiqcha (musbat)
       const diff = Number(data?.difference);
       if (Number.isFinite(diff) && diff !== 0) {
@@ -213,6 +216,11 @@ export default function ShiftCloseModal({ shift, onClosed, onCancel }) {
           {openOrders.length > 0 && (
             <OpenOrdersWarning orders={openOrders} total={rest.open_total} ack={ackOpen} onAck={setAckOpen} t={t} />
           )}
+
+          <label className="flex items-center gap-2.5 p-3 border border-slate-200 rounded-xl cursor-pointer select-none">
+            <input type="checkbox" checked={closeKassa} onChange={e => setCloseKassa(e.target.checked)} className="w-4 h-4 accent-red-500" />
+            <span className="text-sm font-semibold text-slate-700">{closeKassaLabel(lang)}</span>
+          </label>
 
           {error && <div className="px-4 py-3 bg-red-50 border border-red-200 text-red-600 text-sm rounded-xl">{error}</div>}
 
