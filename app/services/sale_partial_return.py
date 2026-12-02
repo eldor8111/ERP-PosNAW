@@ -175,30 +175,21 @@ def process_partial_return(
 
     # debt bo'lmagan har qanday to'lov turi (cash, card, uzcard, humo, bank,
     # click, payme, visa, uzum) uchun pul kassadan/hisobdan qaytariladi.
-    amount_to_return_money = total_refund_amount if data.payment_type != PaymentType.debt else Decimal("0")
-    amount_to_reduce_debt = total_refund_amount if data.payment_type == PaymentType.debt else Decimal("0")
-    money_payment_type = data.payment_type
-
-    # "Qarzdan chegirish" tanlangan bo'lsa-yu, lekin original sotuvda
-    # shuncha qarz qolmagan bo'lsa (masalan allaqachon pay_debt orqali
-    # tolangan), ortiqcha summani mijozning boshqa sotuvlaridagi qarzidan
-    # emas, naqd sifatida qaytaramiz - aks holda boshqa sotuvning qonuniy
-    # qarzi notogri kamayib ketishi mumkin (2.6 dagi kabi).
-    if amount_to_reduce_debt > 0:
-        # original_sale.total_amount/paid_amount larga solishtirish uchun
-        # amount_to_reduce_debt ni xuddi pastdagi "new_paid" hisoblanishidagi
-        # kabi exchange_rate bilan bir xil birlik tizimiga o'tkazamiz.
+    # Avval shu sotuvning TO'LANMAGAN qismi (mijoz qarzi) kamayadi, pul faqat haqiqatda to'langan
+    # qismdan qaytadi. Avval to'lov turi (standart "cash") so'zma-so'z olinardi: qarzga sotilgan
+    # 504 mln lik sotuv qaytarilganda kassadan 504 mln naqd chiqim yozilib, qarz esa joyida qolgan.
+    # Ortiqcha summa mijozning boshqa sotuvlaridagi qarzidan ayrilmaydi (2.6) — pul bo'lib qaytadi.
+    money_payment_type = data.payment_type if data.payment_type != PaymentType.debt else PaymentType.cash
+    outstanding_on_sale = Decimal("0")
+    if original_sale.customer_id:
         outstanding_on_sale = max(
             Decimal("0"),
             Decimal(str(original_sale.total_amount or 0)) - Decimal(str(original_sale.paid_amount or 0)),
         )
-        reduce_converted = amount_to_reduce_debt * exchange_rate
-        if reduce_converted > outstanding_on_sale:
-            excess_converted = reduce_converted - outstanding_on_sale
-            excess_as_cash = excess_converted / exchange_rate if exchange_rate else excess_converted
-            amount_to_reduce_debt = amount_to_reduce_debt - excess_as_cash
-            amount_to_return_money += excess_as_cash
-            money_payment_type = PaymentType.cash
+    # outstanding_on_sale "new_paid" dagi kabi exchange_rate bilan bir xil birlikda; qaytarish sotuv valyutasida
+    outstanding_in_sale_cur = outstanding_on_sale / exchange_rate if exchange_rate else outstanding_on_sale
+    amount_to_reduce_debt = min(total_refund_amount, outstanding_in_sale_cur)
+    amount_to_return_money = total_refund_amount - amount_to_reduce_debt
 
     # Pul chiqadigan kassa: hech narsa yozilishidan OLDIN aniqlanadi — topilmasa 400 va
     # hech narsa o'zgarmaydi (avval pul jim hisobsiz qaytib ketardi).
@@ -241,7 +232,7 @@ def process_partial_return(
         paid_amount=amount_to_return_money,
         paid_cash=amount_to_return_money if money_payment_type == PaymentType.cash else Decimal("0"),
         paid_card=amount_to_return_money if money_payment_type not in (PaymentType.cash, PaymentType.debt) else Decimal("0"),
-        payment_type=data.payment_type,
+        payment_type=PaymentType.debt if amount_to_return_money <= 0 else money_payment_type,
         status=SaleStatus.refunded,
         note=f"Qisman qaytarish (Sotuv #{original_sale.number})",
         currency_id=original_sale.currency_id,
