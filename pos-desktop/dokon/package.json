@@ -1,6 +1,6 @@
 {
   "name": "e-code-pos",
-  "version": "1.1.30",
+  "version": "1.1.31",
   "description": "E-Code ERP — POS Desktop (do'kon)",
   "main": "src/main/main.js",
   "author": "E-Code",
