@@ -189,7 +189,11 @@ const Returns = (() => {
       // Fiskal qaytarish cheki (Hippo yoqilgan bo'lsa)
       if (typeof Fiscal !== 'undefined' && Fiscal.isEnabled()) {
         const sum = fiscalItems.reduce((t, i) => t + Math.round(i.unit_price * i.quantity), 0);
-        Fiscal.fiscalizeRefund({ paid_cash: sum, paid_card: 0 }, fiscalItems)
+        const cardPay = /card|uzcard|humo|click|payme|uzum|terminal|transfer/i.test(String(sale.payment_type || ''));
+        Fiscal.fiscalizeRefund({
+          paid_cash: cardPay ? 0 : sum, paid_card: cardPay ? sum : 0,
+          original_qr_url: sale.fiscal_qr_url || '', staff_name: DB.get('user')?.name || '',
+        }, fiscalItems)
           .then(r => {
             if (r && r.success) Toast.success(_t('ret.fiscal_ok', '🧾 Qaytarish fiskalizatsiya qilindi'));
             else if (r && !r.skipped) Toast.warn(_t('ret.fiscal_warn', '⚠️ Qaytarish fiskalizatsiyasi: {err}', { err: r.error || _t('status.pending', 'kutilmoqda') }));

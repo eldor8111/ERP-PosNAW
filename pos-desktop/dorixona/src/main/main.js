@@ -5,6 +5,7 @@ const os   = require('os');
 const fs   = require('fs');
 const Store = require('electron-store');
 const hippo = require('./hippo');
+const uzpos = require('./uzpos');   // Hippo Universal Communicator (Virtual kassa, 127.0.0.1:8347)
 
 // Ma'lumotlar papkasi (token, offline cheklar, baza). Tanlangan manzil C: dagi ko'rsatkich faylda eslab qolinadi,
 // shuning uchun D: (flesh/tashqi disk) ulanib-uzilsa dastur boshqa BO'SH profilga o'tib ketmaydi.
@@ -362,6 +363,9 @@ function _hippoWrap(fn) {
   };
 }
 
+// Universal Communicator: POST /uzpos (faqat ruxsat etilgan metodlar) va UI-API (versiya, tashkilot)
+ipcMain.handle('uzpos:call', _hippoWrap((method, body, timeoutMs) => uzpos.call(method, body, timeoutMs)));
+ipcMain.handle('uzpos:ui',   _hippoWrap((path) => uzpos.ui(path)));
 ipcMain.handle('hippo:health',          _hippoWrap(() => hippo.health()));
 ipcMain.handle('hippo:listDevices',     _hippoWrap(() => hippo.listDevices()));
 ipcMain.handle('hippo:getFactoryId',    _hippoWrap(() => hippo.getFactoryId()));

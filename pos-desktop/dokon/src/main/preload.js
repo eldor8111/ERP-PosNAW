@@ -31,6 +31,12 @@ contextBridge.exposeInMainWorld('electron', {
   },
 });
 
+// ── Hippo Universal Communicator (Virtual kassa) ────────────────────────────
+contextBridge.exposeInMainWorld('uzpos', {
+  call: (method, body, timeoutMs) => ipcRenderer.invoke('uzpos:call', method, body, timeoutMs),
+  ui:   (path)                    => ipcRenderer.invoke('uzpos:ui', path),
+});
+
 // ── Hippo Communicator API ─────────────────────────────────────────────────
 // Renderer dan window.hippo.* orqali fiskalizatsiya funksiyalarini chaqirish
 contextBridge.exposeInMainWorld('hippo', {

@@ -138,6 +138,7 @@ const Journal = (() => {
       fiscal_receipt_seq: r.fiscal_receipt_seq != null && r.fiscal_receipt_seq !== '' ? Number(r.fiscal_receipt_seq) : null,
       fiscal_transaction_id: r.fiscal_transaction_id != null && r.fiscal_transaction_id !== '' ? String(r.fiscal_transaction_id) : null,
       fiscal_at: r.fiscal_at || new Date().toISOString(),
+      ...(r.fiscal_factory_id ? { fiscal_factory_id: String(r.fiscal_factory_id) } : {}),
     };
     Object.keys(o).forEach(k => { if (o[k] == null || (typeof o[k] === 'number' && isNaN(o[k]))) delete o[k]; });
     return o;

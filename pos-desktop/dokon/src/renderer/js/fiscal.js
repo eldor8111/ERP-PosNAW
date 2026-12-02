@@ -38,8 +38,109 @@ const Fiscal = (() => {
   // Kasr miqdorni (kg, litr) yo'qotmaymiz: 3 xonagacha aniqlik
   function _qty(v) { const q = Number(v); return q > 0 ? Math.round(q * 1000) / 1000 : 1; }
 
-  // Hippo Communicator ishlab turganini tekshiradi
+  // ── Universal Communicator (Virtual kassa, 127.0.0.1:8347) ────────────────
+  // Javob bersa — yangi API (fastSale); aks holda eski Hippo Communicator (8081).
+  let _uz = null;          // { version, org: { name, inn, organizationCode } } yoki null
+  let _uzCheckedAt = 0;
+  function _uzApi() { return window.uzpos || null; }
+
+  async function _detectUz(force = false) {
+    if (!_uzApi()) { _uz = null; return null; }
+    if (!force && Date.now() - _uzCheckedAt < 60 * 1000) return _uz;
+    _uzCheckedAt = Date.now();
+    const v = await _uzApi().ui('/api/ui/v1/system/version');
+    if (!v?.ok) { _uz = null; return null; }
+    const org = await _uzApi().ui('/api/ui/v1/organization');
+    _uz = { version: v.data?.version || '', org: org?.ok ? (org.data || {}) : (_uz?.org || {}) };
+    return _uz;
+  }
+
+  async function _uzCall(method, body) {
+    const res = await _uzApi().call(method, body || {});
+    if (!res?.ok) return { ok: false, error: res?.error || 'Hippo Virtual kassa xatosi', network: true };
+    return { ok: true, data: res.data || {} };
+  }
+
+  // MXIK bo'yicha chakana o'ram kodi (getICPCPackage), qurilmada keshlanadi
+  async function _resolveUzPackages(cartItems) {
+    const cache = _get('uz_pkg_cache', {}) || {};
+    const need = new Set();
+    for (const i of cartItems) {
+      const cls = String(i.spic || '').trim();
+      if (cls && UzposBuild.needsPackageLookup(i.package_code) && !cache[cls]) need.add(cls);
+    }
+    for (const cls of need) {
+      const r = await _uzCall('getICPCPackage', { classCode: cls });
+      const code = r.ok && !r.data.error ? UzposBuild.pickRetailPackage(r.data.packages || r.data.message?.packages) : null;
+      if (code) cache[cls] = code;
+    }
+    if (need.size) _set('uz_pkg_cache', cache);
+    return (cls, item) => (UzposBuild.needsPackageLookup(item.package_code) ? (cache[cls] || item.package_code || '') : item.package_code);
+  }
+
+  function _uzCompany() {
+    const org = _uz?.org || {};
+    return {
+      name:    _get('hippo_company_name', '') || org.name || _get('companyName', '') || '',
+      inn:     _get('hippo_company_inn', '') || org.inn || '',
+      address: _get('hippo_company_address', '') || _get('companyAddress', '') || '',
+    };
+  }
+
+  // Sotuv: fastSale (chop etmasdan); Z-hisobot yopiq bo'lsa ochib 1 marta qayta urinadi
+  async function _uzSale(saleData, cartItems) {
+    if (Number(saleData.debt_amount || 0) > 0.009) return { skipped: true, reason: 'debt' };   // qarzga sotuv fiskal qilinmaydi
+    const packageFor = await _resolveUzPackages(cartItems);
+    const { body, errors } = UzposBuild.buildSale({
+      cart: cartItems, cardPaid: saleData.paid_card, discount: saleData.discount_amount,
+      company: _uzCompany(), staffName: saleData.staff_name || '',
+      printerSize: String(_get('paperWidth', '80')).startsWith('58') ? 58 : 80,
+      vatDefault: _get('hippo_vat_percent', 12), packageFor,
+    });
+    if (errors.length) return { success: false, error: `MXIK (IKPU) kodi kiritilmagan: ${errors.join(', ')}` };
+    if (!body.params.items.length) return { skipped: true, reason: 'empty' };
+    let r = await _uzCall('fastSale', body);
+    if (r.ok && r.data.error && UzposBuild.isZNotOpen(r.data.message)) {
+      const z = await _uzCall('openZreport');
+      if (z.ok && (!z.data.error || UzposBuild.isZAlreadyOpen(z.data.message))) {
+        _set('hippo_shift_open', true);
+        r = await _uzCall('fastSale', body);
+      }
+    }
+    if (!r.ok) return { success: false, error: r.error };
+    const p = UzposBuild.parseResult(r.data);
+    if (!p.ok) return { success: false, error: p.error };
+    _set('hippo_shift_open', true);
+    const org = _uz?.org || {};
+    return {
+      success: true, fiscal_sign: p.fiscal_sign, qr_code_url: p.qr_code_url, receipt_seq: p.receipt_seq,
+      transaction_id: '', terminal_id: p.terminal_id, date_time: p.date_time,
+      vk_sn: org.organizationCode || '', vk_version: _uz?.version || '',
+      company_name: _uzCompany().name, company_inn: _uzCompany().inn,
+    };
+  }
+
+  // Qaytarish: refund + asl chek (OFD QR havolasidan: terminal, raqam, vaqt, fiskal belgi)
+  async function _uzRefund(refundData, items) {
+    const info = UzposBuild.refundInfoFromQr(refundData.original_qr_url || '');
+    if (!info) return { skipped: true, reason: 'no_original_fiscal' };
+    const packageFor = await _resolveUzPackages(items);
+    const { body, errors } = UzposBuild.buildSale({
+      cart: items, cardPaid: refundData.paid_card || 0, discount: 0, company: _uzCompany(),
+      staffName: refundData.staff_name || '', printerSize: String(_get('paperWidth', '80')).startsWith('58') ? 58 : 80,
+      vatDefault: _get('hippo_vat_percent', 12), packageFor,
+    });
+    if (errors.length) return { success: false, error: `MXIK (IKPU) kodi kiritilmagan: ${errors.join(', ')}` };
+    const r = await _uzCall('refund', { ...body, refundInfo: info });
+    if (!r.ok) return { success: false, error: r.error };
+    const p = UzposBuild.parseResult(r.data);
+    return p.ok ? { success: true, fiscal_sign: p.fiscal_sign, qr_code_url: p.qr_code_url, receipt_seq: p.receipt_seq }
+                : { success: false, error: p.error };
+  }
+
+  // Hippo Communicator ishlab turganini tekshiradi (avval Universal Communicator)
   async function checkOnline() {
+    if (await _detectUz(true)) { _hippoOnline = true; return true; }
     if (!_hippo()) { _hippoOnline = false; return false; }
     const res = await _hippo().health();
     _hippoOnline = res?.ok && res?.data?.status === 'ok';
@@ -98,6 +199,10 @@ const Fiscal = (() => {
   async function fiscalizeSale(saleData, cartItems) {
     const enabled = _get('hippo_enabled', false);
     if (!enabled)  return { skipped: true, reason: 'disabled' };
+    if (await _detectUz()) {
+      try { return await _uzSale(saleData, cartItems); }
+      catch (e) { return { success: false, error: e.message || 'Hippo Virtual kassa: ulanish xatosi' }; }
+    }
     if (!_hippo()) return { skipped: true, reason: 'no_electron' };
 
     // ── Step 1: Har safar yangi FactoryID ni qurilmadan olamiz (yangi qurilma ulangan bo'lishi mumkin)
@@ -200,6 +305,10 @@ const Fiscal = (() => {
    */
   async function fiscalizeRefund(refundData, items) {
     const enabled   = _get('hippo_enabled', false);
+    if (enabled && await _detectUz()) {
+      try { return await _uzRefund(refundData, items); }
+      catch (e) { return { success: false, error: e.message }; }
+    }
     let factoryId = await refreshFactoryId();
     if (!factoryId) factoryId = getFactoryId();
 
@@ -239,6 +348,13 @@ const Fiscal = (() => {
 
   // ── Smena boshqaruvi ─────────────────────────────────────────────────────
   async function openShift() {
+    if (await _detectUz()) {
+      const r = await _uzCall('openZreport');
+      const ok = r.ok && (!r.data.error || UzposBuild.isZAlreadyOpen(r.data.message));
+      if (ok) { _set('hippo_shift_open', true); if (typeof Toast !== 'undefined') Toast.success('Fiskal smena (Z-hisobot) ochildi'); return true; }
+      if (typeof Toast !== 'undefined') Toast.error('Fiskal smena ochishda xato: ' + (r.error || UzposBuild.parseResult(r.data).error));
+      return false;
+    }
     let factoryId = await refreshFactoryId();
     if (!factoryId) factoryId = getFactoryId();
     if (!factoryId) {
@@ -260,6 +376,13 @@ const Fiscal = (() => {
   }
 
   async function closeShift() {
+    if (await _detectUz()) {
+      const r = await _uzCall('closeZreport');
+      const notOpen = r.ok && r.data.error && UzposBuild.isZNotOpen(r.data.message);
+      if (r.ok && (!r.data.error || notOpen)) { _set('hippo_shift_open', false); if (typeof Toast !== 'undefined') Toast.success('Fiskal smena (Z-hisobot) yopildi'); return true; }
+      if (typeof Toast !== 'undefined') Toast.error('Fiskal smena yopishda xato: ' + (r.error || UzposBuild.parseResult(r.data).error));
+      return false;
+    }
     let factoryId = await refreshFactoryId();
     if (!factoryId) factoryId = getFactoryId();
     if (!factoryId) { if (typeof Toast !== 'undefined') Toast.error('FactoryID topilmadi'); return false; }
@@ -286,6 +409,7 @@ const Fiscal = (() => {
 
   // Kutilayotgan (fiskalizatsiya bo'lmagan) cheklarni Hippo orqali qayta yuborish
   async function retryPending() {
+    if (_uz) return null;   // Universal Communicator: kutilayotgan cheklarni servisning o'zi yuboradi
     if (!_get('hippo_enabled', false) || !_hippo() || _pendingCount() <= 0) return null;
     const d = await syncPending(50);
     if (d && typeof d.fails_count === 'number') _set('fiscal_pending_count', d.fails_count);
@@ -307,6 +431,9 @@ const Fiscal = (() => {
     pendingCount: _pendingCount,
     isEnabled:   () => _get('hippo_enabled', false),
     isOnline:    () => _hippoOnline,
+    isUniversal: () => !!_uz,
+    universalInfo: () => _uz,
+    zStatus:     async () => (await _detectUz()) ? _uzCall('getZReportsStatus') : null,
     isShiftOpen: _isShiftOpen,
   };
 })();

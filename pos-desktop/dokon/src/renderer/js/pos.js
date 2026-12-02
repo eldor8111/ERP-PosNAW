@@ -3286,14 +3286,28 @@ const POS = (() => {
 
           if (doFiscalize) {
             btn.textContent = _t('pos.fiscal_working', '⏳ Fiskalizatsiya...');
-            const fiscalResult = await Fiscal.fiscalizeSale(
-              {
-                paid_cash:       pCash,
-                paid_card:       pCard + pUzcard + pHumo + pClick + pPayme + pUzum,
-                discount_amount: discount,
-              },
-              soldItems
-            );
+            const _fiscalArgs = {
+              paid_cash:       pCash,
+              paid_card:       pCard + pUzcard + pHumo + pClick + pPayme + pUzum,
+              discount_amount: discount,
+              debt_amount:     debtAmount,
+              staff_name:      DB.get('user')?.name || '',
+            };
+            let fiscalResult = await Fiscal.fiscalizeSale(_fiscalArgs, soldItems);
+            // Virtual kassa: xato bo'lsa sababini ko'rsatib so'raymiz (jimgina oddiy chek chiqarmaymiz)
+            while (Fiscal.isUniversal?.() && !fiscalResult.success && !fiscalResult.skipped && !fiscalResult.pending) {
+              const again = await new Promise(resolve => {
+                Modal.show(_t('pos.fiscal_fail_title', 'Fiskal chek chiqmadi'),
+                  `<p style="margin-bottom:8px;font-size:15px;">${esc(fiscalResult.error || _t('pos.server_err', 'xato'))}</p>` +
+                  `<p style="font-size:13px;color:var(--text-muted,#666);">${_t('pos.fiscal_fail_hint', "Sotuv saqlandi. Qayta urinib ko'ring yoki fiskalsiz oddiy chek chiqaring.")}</p>`, [
+                  { label: _t('pos.fiscal_retry', 'Qayta urinish'), cls: 'btn-primary', fn: () => { Modal.close(); resolve(true); } },
+                  { label: _t('pos.fiscal_plain', 'Oddiy chek'), cls: 'btn-outline', fn: () => { Modal.close(); resolve(false); } },
+                ], { persistent: true });
+              });
+              if (!again) { fiscalResult = { skipped: true, reason: 'user_plain' }; break; }
+              fiscalResult = await Fiscal.fiscalizeSale(_fiscalArgs, soldItems);
+            }
+            if (fiscalResult.skipped && fiscalResult.reason === 'debt') Toast.info(_t('pos.fiscal_debt_skip', 'Qarzga sotuv fiskal qilinmaydi'));
 
             _fiscalRes = fiscalResult;
             if (fiscalResult.skipped) {
@@ -3331,6 +3345,11 @@ const POS = (() => {
           fiscal_receipt_seq:    _fiscalSign && _fiscalRes ? _fiscalRes.receipt_seq : undefined,
           fiscal_transaction_id: _fiscalSign && _fiscalRes ? _fiscalRes.transaction_id : undefined,
           fiscal_at:             _fiscalSign ? new Date().toISOString() : undefined,
+          fiscal_factory_id:     _fiscalSign && _fiscalRes ? (_fiscalRes.terminal_id || undefined) : undefined,
+          fiscal_date_time:      _fiscalSign && _fiscalRes ? (_fiscalRes.date_time || undefined) : undefined,
+          fiscal_vk_sn:          _fiscalSign && _fiscalRes ? (_fiscalRes.vk_sn || undefined) : undefined,
+          fiscal_vk_version:     _fiscalSign && _fiscalRes ? (_fiscalRes.vk_version || undefined) : undefined,
+          fiscal_company_inn:    _fiscalSign && _fiscalRes ? (_fiscalRes.company_inn || undefined) : undefined,
         };
         // To'liq chek (fiskal belgi bilan) jurnalga / oflayn yozuvga saqlanadi
         if (_serverId != null) await Journal.recordSale(_serverId, mockReceipt);
@@ -3527,15 +3546,31 @@ ${rowRed(_t('rcp.total_debt', 'Jami qarz:'), fmt(totalDebt))}`
     if (r.fiscal_sign || r.qr_code_url) {
       fiscalSection += ssep;
       fiscalSection += `<div style="text-align:center; font-size:${fsSm}; font-weight:900; margin-bottom:4px; margin-top:4px;">${_t('rcp.fiscal_hdr', 'FISKAL CHEK')}</div>`;
+      if (r.fiscal_company_inn) fiscalSection += row(_t('rcp.fiscal_inn', 'STIR:'), esc(r.fiscal_company_inn));
+      if (r.fiscal_receipt_seq) fiscalSection += row(_t('rcp.fiscal_seq', 'Chek raqami:'), esc(r.fiscal_receipt_seq));
+      if (r.fiscal_date_time)   fiscalSection += row(_t('rcp.fiscal_dt', 'Sana va vaqt:'), esc(r.fiscal_date_time));
+      if (r.fiscal_vk_sn)       fiscalSection += row(_t('rcp.fiscal_vk', 'Virtual kassa:'), esc(r.fiscal_vk_sn));
+      if (r.fiscal_factory_id)  fiscalSection += row(_t('rcp.fiscal_fm', 'Fiskal modul:'), esc(r.fiscal_factory_id));
       if (r.fiscal_sign) {
         fiscalSection += row(_t('rcp.fiscal_sign', 'Fiskal belgi (FM):'), esc(r.fiscal_sign));
       }
+      if (r.fiscal_vk_version)  fiscalSection += row(_t('rcp.fiscal_ver', 'VK versiyasi:'), esc(r.fiscal_vk_version));
       if (r.qr_code_url) {
-        // Agar matn bo'lsa, qulaylik uchun QR rasm yaratamiz
-        const qrSrc = r.qr_code_url.startsWith('http') 
-            ? `https://api.qrserver.com/v1/create-qr-code/?size=120x120&margin=0&data=${encodeURIComponent(r.qr_code_url)}`
-            : r.qr_code_url; // agar rasm linki kelsa o'zini ishlatamiz
-        fiscalSection += `<div style="text-align:center; margin-top:6px; margin-bottom:6px;"><img src="${esc(qrSrc)}" alt="QR" onerror="this.style.display='none'" style="width:110px;height:110px;"/></div>`;
+        // QR internetsiz chizamiz (vendor/qrcode.js); kutubxona bo'lmasa — eski onlayn usul
+        let qrHtml = '';
+        if (r.qr_code_url.startsWith('http') && typeof qrcode === 'function') {
+          try {
+            const q = qrcode(0, 'M'); q.addData(r.qr_code_url); q.make();
+            qrHtml = q.createSvgTag({ cellSize: 3, margin: 0, scalable: true }).replace('<svg ', '<svg style="width:110px;height:110px;" ');
+          } catch { qrHtml = ''; }
+        }
+        if (!qrHtml) {
+          const qrSrc = r.qr_code_url.startsWith('http')
+              ? `https://api.qrserver.com/v1/create-qr-code/?size=120x120&margin=0&data=${encodeURIComponent(r.qr_code_url)}`
+              : r.qr_code_url; // agar rasm linki kelsa o'zini ishlatamiz
+          qrHtml = `<img src="${esc(qrSrc)}" alt="QR" onerror="this.style.display='none'" style="width:110px;height:110px;"/>`;
+        }
+        fiscalSection += `<div style="text-align:center; margin-top:6px; margin-bottom:6px;">${qrHtml}</div>`;
       }
     }
 
@@ -5481,6 +5516,7 @@ ${fiscalSection}
         Fiscal.fiscalizeRefund({ paid_cash: _refundSum, paid_card: 0 }, cart.map(i => ({ ...i })))
           .then(r => {
             if (r && r.success) Toast.success(_t('ret.fiscal_ok', '🧾 Qaytarish fiskalizatsiya qilindi'));
+            else if (r && r.reason === 'no_original_fiscal') Toast.warn(_t('ret.fiscal_no_orig', "Fiskal qaytarish uchun asl chek kerak: qaytarishni Sotuvlar tarixidan qiling"));
             else if (r && !r.skipped) Toast.warn(_t('ret.fiscal_warn', '⚠️ Qaytarish fiskalizatsiyasi: {err}', { err: r.error || _t('status.pending', 'kutilmoqda') }));
           }).catch(() => {});
       }

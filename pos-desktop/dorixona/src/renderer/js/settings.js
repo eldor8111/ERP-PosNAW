@@ -332,6 +332,16 @@ const Settings = (() => {
 
   async function checkHippoStatus() {
     const el = document.getElementById('hf-status');
+    // Universal Communicator (Virtual kassa, 8347) javob bersa — o'sha ishlatiladi
+    if (typeof Fiscal !== 'undefined' && await Fiscal.checkOnline() && Fiscal.isUniversal()) {
+      const u = Fiscal.universalInfo() || {}; const o = u.org || {};
+      if (el) {
+        el.textContent = `Hippo Virtual kassa ishlayapti (127.0.0.1:8347)${u.version ? ', versiya ' + u.version : ''}` +
+          `${o.name ? ' | ' + o.name : ''}${o.inn ? ', STIR ' + o.inn : ''}`;
+        el.style.color = 'var(--green)';
+      }
+      return;
+    }
     if (el) { el.textContent = '⏳ Tekshirilmoqda...'; el.style.color = 'var(--text2)'; }
     if (!window.hippo) {
       if (el) { el.textContent = '❌ Electron muhiti topilmadi'; el.style.color = 'var(--red)'; }
@@ -377,6 +387,10 @@ const Settings = (() => {
   }
 
   async function openFiscalShift() {
+    if (typeof Fiscal !== 'undefined' && await Fiscal.checkOnline() && Fiscal.isUniversal()) {
+      if (await Fiscal.openShift()) renderPanel();
+      return;
+    }
     if (!window.hippo) { Toast.error('Electron muhiti topilmadi'); return; }
     const factoryId = DB.get('hippo_factory_id', '');
     if (!factoryId || factoryId === '—') {
@@ -396,6 +410,10 @@ const Settings = (() => {
   }
 
   async function closeFiscalShift() {
+    if (typeof Fiscal !== 'undefined' && await Fiscal.checkOnline() && Fiscal.isUniversal()) {
+      if (await Fiscal.closeShift()) renderPanel();
+      return;
+    }
     if (!window.hippo) { Toast.error('Electron muhiti topilmadi'); return; }
     const factoryId = DB.get('hippo_factory_id', '');
     if (!factoryId || factoryId === '—') { Toast.error('FactoryID topilmadi'); return; }
