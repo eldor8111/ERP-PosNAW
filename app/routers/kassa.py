@@ -1291,6 +1291,8 @@ def open_kassa(wallet_id: int, data: OpenKassaIn, db: Session = Depends(get_db),
         raise HTTPException(400, "Kassa allaqachon ochiq")
     session, now = open_wallet_session(db, current_user, w, data.opening_balance, data.currency, data.note)
     db.commit()
+    from app.admin_tg_bot.kassa_report import trigger_kassa_report
+    trigger_kassa_report("open", session.id, db)   # admin botga to'liq ochilish hisoboti
     return {"ok": True, "session_id": session.id, "opened_at": now}
 
 
@@ -1440,6 +1442,9 @@ def close_kassa(wallet_id: int, data: CloseKassaIn, db: Session = Depends(get_db
         branch_id=w.branch_id,
     )
     db.commit()
+    if session is not None:
+        from app.admin_tg_bot.kassa_report import trigger_kassa_report
+        trigger_kassa_report("close", session.id, db)   # admin botga to'liq yopilish hisoboti
 
     final_balances = get_kassa_balances(wallet_id, db)
     return {

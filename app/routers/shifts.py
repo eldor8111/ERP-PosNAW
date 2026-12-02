@@ -529,10 +529,11 @@ def open_shift(
         opened_now = False
         if not wallet.is_open:
             from app.routers.kassa import open_wallet_session
-            open_wallet_session(db, user, wallet, 0, "UZS", f"Smena #{shift.id} bilan ochildi", source="shift")
+            _ks, _ = open_wallet_session(db, user, wallet, 0, "UZS", f"Smena #{shift.id} bilan ochildi", source="shift")
             opened_now = True
         kassa_info = {"id": wallet.id, "name": wallet.name, "opened_now": opened_now,
-                      "assigned": wallet_reason == "assigned", "reason": wallet_reason}
+                      "assigned": wallet_reason == "assigned", "reason": wallet_reason,
+                      "session_id": _ks.id if opened_now else None}
     from app.core.audit import log_action
     log_action(
         db, "SHIFT_OPEN", "shift", shift.id, user_id=user.id,
@@ -544,6 +545,11 @@ def open_shift(
     except IntegrityError:
         db.rollback()
         raise HTTPException(status_code=400, detail=SHIFT_ALREADY_OPEN)
+    if kassa_info and kassa_info.get("session_id"):
+        from app.admin_tg_bot.kassa_report import trigger_kassa_report
+        trigger_kassa_report("open", kassa_info.pop("session_id"), db)   # admin botga ochilish hisoboti
+    elif kassa_info:
+        kassa_info.pop("session_id", None)
     db.refresh(shift)
     return {
         "id": shift.id,
@@ -739,6 +745,10 @@ def _do_close_shift(db: Session, shift: Shift, data: ShiftClose, user: "User") -
 
         kassa_info = _close_shift_kassa(db, shift, user) if data.close_kassa else None
         db.commit()
+        _closed_sid = kassa_info.pop("session_id", None) if kassa_info else None
+        if _closed_sid:
+            from app.admin_tg_bot.kassa_report import trigger_kassa_report
+            trigger_kassa_report("close", _closed_sid, db)   # admin botga yopilish hisoboti
     except Exception:
         db.rollback()
         raise
@@ -776,9 +786,12 @@ def _close_shift_kassa(db: Session, shift: Shift, user: "User") -> Optional[dict
     if others:
         info["reason"] = "other_shifts"
         return info
+    from app.models.moliya import KassaSession
+    _open = db.query(KassaSession.id).filter(KassaSession.wallet_id == w.id, KassaSession.status == "open").first()
     from app.routers.kassa import close_wallet_session_after_shift
     close_wallet_session_after_shift(db, user, w, f"Smena #{shift.id} bilan yopildi")
     info["closed_now"] = True
+    info["session_id"] = _open[0] if _open else None
     return info
 
 

@@ -5,7 +5,7 @@ va har bir sotuv (vaqt, chek, kassir, mijoz, tovar qatorlari: nomi, soni, narxi,
 Summalar UZS (Sale.total_amount); valyutadagi tovar qatorida valyuta kodi yoziladi.
 """
 from collections import defaultdict
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta
 from typing import Optional
 
 from fpdf import FPDF
@@ -36,7 +36,8 @@ def _local(dt: Optional[datetime]) -> Optional[datetime]:
     if dt is None:
         return None
     if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
+        # Vaqt mintaqasisiz ustunlar Toshkent vaqtida saqlanadi (ulanish `SET TIME ZONE 'Asia/Tashkent'`)
+        return dt.replace(tzinfo=LOCAL_TZ)
     return dt.astimezone(LOCAL_TZ)
 
 

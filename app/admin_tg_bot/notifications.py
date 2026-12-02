@@ -23,32 +23,37 @@ def _prepare_send(company_id: int, notif_type: str, branch_id=None):
     """DB qismi (sinxron, `asyncio.to_thread` ichida): (bot_token, [chat_id]) yoki None."""
     db = SessionLocal()
     try:
-        admin_bot = db.query(CompanyBot).filter(
-            CompanyBot.company_id == company_id,
-            CompanyBot.bot_type == "admin",
-            CompanyBot.is_active == True
-        ).first()
-
-        if not admin_bot:
-            return None
-
-        # Check settings (T4.6: 'approval' — tasdiq so'rovi har doim yuboriladi, sozlama talab qilinmaydi;
-        # D4.2: 'recall' — dori seriyasini qaytarib olish xabari ham har doim yuboriladi)
-        if notif_type == 'sale' and not admin_bot.notify_instant_sales:
-            return None
-        if notif_type == 'finance' and not admin_bot.notify_instant_finance:
-            return None
-
-        # Admin/direktorlar + (yoqilgan bo'lsa) shu filial menejerlari; faqat faol a'zolar (T0.16, T3.16)
-        # T4.6: tasdiq so'rovi — admin/director va so'rov filiali menejeri ("finance" qabul qiluvchilari qoidasi)
-        recipients = resolve_recipients(db, company_id, branch_id=branch_id,
-                                        kind="finance" if notif_type in ("approval", "recall") else notif_type)
-        chat_ids = [u.tg_chat_id for u in recipients]
-        if not chat_ids:
-            return None
-        return admin_bot.bot_token, chat_ids
+        return prepare_send_with_db(db, company_id, notif_type, branch_id)
     finally:
         db.close()
+
+
+def prepare_send_with_db(db, company_id: int, notif_type: str, branch_id=None):
+    """`_prepare_send` ning o'zi, berilgan sessiyada (so'rov ichida chaqirish uchun)."""
+    admin_bot = db.query(CompanyBot).filter(
+        CompanyBot.company_id == company_id,
+        CompanyBot.bot_type == "admin",
+        CompanyBot.is_active == True
+    ).first()
+
+    if not admin_bot:
+        return None
+
+    # Check settings (T4.6: 'approval' — tasdiq so'rovi har doim yuboriladi, sozlama talab qilinmaydi;
+    # D4.2: 'recall' — dori seriyasini qaytarib olish xabari ham har doim yuboriladi)
+    if notif_type == 'sale' and not admin_bot.notify_instant_sales:
+        return None
+    if notif_type == 'finance' and not admin_bot.notify_instant_finance:
+        return None
+
+    # Admin/direktorlar + (yoqilgan bo'lsa) shu filial menejerlari; faqat faol a'zolar (T0.16, T3.16)
+    # T4.6: tasdiq so'rovi — admin/director va so'rov filiali menejeri ("finance" qabul qiluvchilari qoidasi)
+    recipients = resolve_recipients(db, company_id, branch_id=branch_id,
+                                    kind="finance" if notif_type in ("approval", "recall") else notif_type)
+    chat_ids = [u.tg_chat_id for u in recipients]
+    if not chat_ids:
+        return None
+    return admin_bot.bot_token, chat_ids
 
 
 def approval_keyboard(request_id: int) -> InlineKeyboardMarkup:
@@ -78,6 +83,36 @@ async def _send_to_chat(bot: Bot, chat_id: str, chunks: list, reply_markup=None)
             logger.error("Telegram xabari yuborilmadi (chat %s): %s", chat_id, e)
 
 
+async def send_prepared(token: str, chat_ids: list, message_text: str, reply_markup=None) -> None:
+    """Tayyor (token, chat_ids) ga yuborish — bazaga tegmaydi."""
+    bot = Bot(
+        token=token,
+        session=AiohttpSession(timeout=BOT_REQUEST_TIMEOUT),
+        default=DefaultBotProperties(parse_mode=ParseMode.HTML)
+    )
+    try:
+        chunks = split_html_message(message_text) or [message_text]
+        await asyncio.gather(
+            *(_send_to_chat(bot, cid, chunks, *((reply_markup,) if reply_markup is not None else ())) for cid in chat_ids),
+            return_exceptions=True,
+        )
+    finally:
+        await bot.session.close()
+
+
+def trigger_notification_with_db(db, company_id: int, message_text: str, notif_type: str, branch_id=None) -> None:
+    """Qabul qiluvchilar shu so'rov sessiyasida aniqlanadi, Telegramga fonda yuboriladi (fon oqimi bazaga
+    tegmaydi). Javobni kutdirmaydi."""
+    prepared = prepare_send_with_db(db, company_id, notif_type, branch_id)
+    if not prepared:
+        return
+    coro = send_prepared(prepared[0], prepared[1], message_text)
+    try:
+        asyncio.get_running_loop().create_task(coro)
+    except RuntimeError:
+        threading.Thread(target=asyncio.run, args=(coro,), daemon=True).start()
+
+
 async def send_instant_notification(company_id: int, message_text: str, notif_type: str, branch_id=None,
                                     reply_markup=None):
     """
@@ -96,22 +131,8 @@ async def send_instant_notification(company_id: int, message_text: str, notif_ty
     if not prepared:
         return
     token, chat_ids = prepared
-
-    bot = Bot(
-        token=token,
-        session=AiohttpSession(timeout=BOT_REQUEST_TIMEOUT),
-        default=DefaultBotProperties(parse_mode=ParseMode.HTML)
-    )
-    try:
-        # 4096 belgidan uzun xabar qator chegaralarida bo'laklanadi (T2.10)
-        chunks = split_html_message(message_text) or [message_text]
-        # Oluvchilarga parallel (bitta sekin chat boshqalarni kutdirmasin)
-        await asyncio.gather(
-            *(_send_to_chat(bot, cid, chunks, *((reply_markup,) if reply_markup is not None else ())) for cid in chat_ids),
-            return_exceptions=True,
-        )
-    finally:
-        await bot.session.close()
+    # 4096 belgidan uzun xabar bo'laklanadi (T2.10), oluvchilarga parallel
+    await send_prepared(token, chat_ids, message_text, reply_markup)
 
 
 _ORDER_TYPES = {"dine_in": "Zalda", "takeaway": "Olib ketish", "delivery": "Yetkazish"}
@@ -254,8 +275,6 @@ def _shop_sale_text(db, sale, cashier, cust_name, location) -> str:
     from app.models.product import Product
     from app.models.product_units import SaleItemUnit
     from app.models.sale import SaleItem, SalePayment
-    from app.utils.report_utils import LOCAL_TZ
-    from datetime import timezone as _tz
 
     items = db.query(SaleItem).filter(SaleItem.sale_id == sale.id).order_by(SaleItem.id).all()
     names = {pid: n for pid, n in db.query(Product.id, Product.name).filter(
@@ -263,10 +282,8 @@ def _shop_sale_text(db, sale, cashier, cust_name, location) -> str:
     units = {u.sale_item_id: u for u in db.query(SaleItemUnit).filter(
         SaleItemUnit.sale_item_id.in_([i.id for i in items] or [0])).all()}
 
-    created = sale.created_at
-    if created is not None and created.tzinfo is None:
-        created = created.replace(tzinfo=_tz.utc)
-    when = created.astimezone(LOCAL_TZ).strftime("%d.%m.%Y %H:%M") if created else ""
+    from app.admin_tg_bot.kassa_report import _when
+    when = _when(sale.created_at) if sale.created_at else ""   # bazadagi vaqt Toshkent vaqtida
 
     msg = "🛒 <b>Yangi sotuv</b>\n"
     if location:
