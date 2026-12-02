@@ -459,6 +459,10 @@ export function buildReceiptHtml(sale, tpl, cfg = {}) {
     : '';
 
   const fsMid = narrow ? '12px' : '14px';
+  // Termoprinterning bosib chiqaradigan kengligi qog'ozdan tor: 80 mm -> ~72 mm, 58 mm -> ~48 mm (printer chapdan
+  // boshlaydi). Avval sahifa 78 mm deb berilardi va o'ng chetdagi summa oxiri / "so'm" qirqilardi.
+  const printMm = Number(cfg.print_width_mm) || (narrow ? 46 : 70);
+  const printFs = narrow ? '11px' : '13px';
 
   const xilMaxsulot = sale.items?.length || 0;
   
@@ -521,15 +525,23 @@ export function buildReceiptHtml(sale, tpl, cfg = {}) {
 
   const clientName = sale.contractor_name || sale.customer_name || (sale.customer && sale.customer.name) || '';
 
-  return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Chek ${esc(sale.number || sale.id)}</title>
+  const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Chek ${esc(sale.number || sale.id)}</title>
 <style>
   * { margin:0; padding:0; box-sizing:border-box; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
   body { font-family: 'Courier New', monospace; font-size: ${fsMid}; font-weight:bold; color:#000; width: ${width}; padding: 10px; line-height: 1.4; }
+  div { overflow-wrap:anywhere; }
   .center { text-align:center; }
-  .flex { display:flex; justify-content:space-between; }
+  .flex { display:flex; justify-content:space-between; align-items:flex-start; gap:6px; }
+  .flex > span:first-child { flex:0 1 auto; min-width:0; overflow-wrap:break-word; }
+  .flex > span:last-child { flex:0 0 auto; max-width:75%; text-align:right; overflow-wrap:break-word; }
+  .flex > span:only-child { max-width:none; text-align:left; }
   hr { border:none; border-top:1.5px solid #000; margin:6px 0; }
   hr.dash { border-top:1.5px dashed #000; margin:6px 0; }
-  @media print { body { width:auto; margin:0; padding:2px; } @page { size: ${narrow ? '58mm' : '80mm'} auto; margin:1mm; } }
+  @media print {
+    @page { size: ${narrow ? '58mm' : '80mm'} auto; margin:0; }
+    html, body { width:${printMm}mm; }
+    body { margin:0; padding:1mm 0 2mm 1mm; font-size:${printFs}; }
+  }
 </style></head><body>
   ${thermalLogoHtml}
   ${hdr.company ? `<div class="center" style="margin-bottom:8px;font-size:16px;">${esc(hdr.company)}</div>` : ''}
@@ -605,5 +617,7 @@ export function buildReceiptHtml(sale, tpl, cfg = {}) {
     } catch (e) {}
   <\/script>` : ''}
 </body></html>`;
+  // summa va valyuta bir qatorda qolsin ("1 250 000" + "so'm" ajralib ketmasin)
+  return html.replace(/ so'm/g, () => "&nbsp;so'm").replace(/\$ /g, () => '$&nbsp;').replace(/₽ /g, () => '₽&nbsp;');
 }
 
