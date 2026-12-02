@@ -823,6 +823,9 @@ export function SotuvMijozlar({ stats, reloadStats, customerType }) {
                 return {
                   [t('customer.fullName')]: c.name,
                   [t('common.phone')]: c.phone || '—',
+                  [t('auth.region')]: c.region || '',
+                  [t('auth.district')]: c.district || '',
+                  [t('common.address')]: c.address || '',
                   [t('customer.exportDebtSumColumn')]: Number(debtInUzs),
                   [t('customer.creditLimit')]: Number(c.debt_limit || 0),
                   [t('customer.exportBonusPointColumn')]: c.loyalty_points || 0,
