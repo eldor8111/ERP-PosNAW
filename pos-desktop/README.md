@@ -2,7 +2,7 @@
 
 | Papka | Ilova | Versiya | Yangilanish kanali |
 |---|---|---|---|
-| `dokon/` | E-Code POS Do'kon (oddiy do'kon) | 1.1.32 | `https://savdo.e-code.uz/pos-updates/` |
+| `dokon/` | E-Code POS Do'kon (oddiy do'kon) | 1.1.33 | `https://savdo.e-code.uz/pos-updates/` |
 | `dorixona/` | E-Code POS Dorixona | 1.1.25 | `https://savdo.e-code.uz/pos-updates/dorixona/` |
 
 Restoran kassasi alohida: `Desktop\e-code-pos-restoran` (kanal `pos-updates/restoran/`).
