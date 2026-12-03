@@ -496,7 +496,11 @@
   ok(/Kamomad/.test(byId('sh-diff').textContent) && byId('sh-diff').textContent.includes(n(-10000)), 'kamomad -10 000 darhol');
   byId('sh-wallet').value = '3';
   Stub.closeDiff = -10000;
+  let loggedOut = 0;
+  App.logoutNow = () => { loggedOut++; };                 // stubs.js dagi App; haqiqiy chiqish app.js da
   await Shift.submitClose(); await sleep(20);
+  ok(loggedOut === 1, "smena yopilgach kirish sahifasiga chiqildi");
+  delete App.logoutNow;
   ok(Stub.calls.shiftClose.length === 1 && Stub.calls.shiftClose[0].closing_cash === 140000 && Stub.calls.shiftClose[0].wallet_id === 3
     && !Shift.isOpen() && !modalOpen(), "yopildi: 140 000, naqd kassaga topshirildi");
   ok(/Kamomad/.test(lastToast()) && /Smena ochish/.test(shBtn().textContent), "xabarda kamomad, tepada 'Smena ochish'");

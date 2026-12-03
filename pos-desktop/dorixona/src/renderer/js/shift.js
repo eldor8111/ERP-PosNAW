@@ -164,6 +164,8 @@ const Shift = (() => {
       const closedMsg = (res && res.kassa_message) || 'Smena yopildi';
       if (extra.length) Toast.warning([closedMsg, ...extra].join('. '));
       else Toast.success(closedMsg);
+      // Smena (va kassa) yopilgach sotuv oynasidan chiqiladi — kirish sahifasi (keyingi xodim o'z paroli bilan kiradi)
+      if (typeof App !== 'undefined' && App.logoutNow) App.logoutNow();
     } catch (e) { _err('sh-close-err', e.message || 'Smena yopilmadi'); }
   }
 

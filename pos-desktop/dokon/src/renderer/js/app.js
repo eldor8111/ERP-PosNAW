@@ -567,7 +567,7 @@ const App = (() => {
   });
 
   return { boot, login, logout, nav, updateShiftUI, toggleShift, updateOnlineStatus,
-           submitOtp, submitCompanySelect, backToLogin, pickStaff, loginOtherPhone };
+           submitOtp, submitCompanySelect, backToLogin, pickStaff, loginOtherPhone, logoutNow: _doLogout };
 })();
 
 // Start

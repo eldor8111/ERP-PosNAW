@@ -52,6 +52,15 @@
       "'Boshqa raqam bilan kirish': telefon maydoni ochildi");
     byId('login-staff-back').click(); await sleep(40);
     ok(shown('login-staff') && !shown('login-phone-group'), "ro'yxatga qaytish ishlaydi");
+
+    // Smena yopilgach: tasdiq oynasisiz darhol kirish sahifasi
+    byId('l-pass').value = 'pw'; byId('login-staff-list').querySelector('.lc-staff').click(); await sleep(30);
+    Login.loginImpl = () => ({ access_token: 't', user: { id: 1, name: 'Eldor Rahbar', role: 'director', company_id: 45 } });
+    byId('l-pass').value = 'pw'; await App.login(); await sleep(50);
+    ok(!shown('login-screen') && shown('app'), 'kirildi');
+    App.logoutNow(); await sleep(250);
+    ok(shown('login-screen') && !shown('app') && byId('modal-overlay').classList.contains('hidden') && !Login.store.accessToken,
+      "logoutNow: oynasiz kirish sahifasi, sessiya tozalandi");
   } catch (e) { fail++; console.log('  XATO istisno: ' + (e && e.stack || e)); }
   console.log(`\n${pass} ta o'tdi, ${fail} ta xato`);
   console.log(`__DONE__ ${pass} ${fail}`);

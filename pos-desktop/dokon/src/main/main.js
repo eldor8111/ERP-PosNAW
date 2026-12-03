@@ -143,9 +143,11 @@ ipcMain.handle('img:thumb', async (_e, url) => {
 });
 
 // ── Avtomatik yangilanish (ixtiyoriy: Sozlamalar -> Yangilanish da server manzili kiritilganda) ──
-// Dorixona versiyasi alohida kanaldan yangilanadi (umumiy kanal yangilanishi uni almashtirib yubormasin)
-const DEFAULT_UPDATE_URL = 'https://savdo.e-code.uz/pos-updates/dorixona/';
-const GENERAL_UPDATE_URL = 'https://savdo.e-code.uz/pos-updates/';
+// Do'kon kassasi umumiy kanaldan yangilanadi. Avval dorixona kodidan ko'chganda dorixona kanaliga qarab qolgan edi
+// (do'kon yangilanishlarini ko'rmasdi) — saqlangan dorixona manzili ham umumiy kanalga almashtiriladi.
+const DEFAULT_UPDATE_URL = 'https://savdo.e-code.uz/pos-updates/';
+const OTHER_UPDATE_URL = 'https://savdo.e-code.uz/pos-updates/dorixona/';
+const OWN_ARTIFACT_RE = /E-Code-POS-Dokon-Setup-/i;   // faqat do'kon o'rnatuvchisi qabul qilinadi
 let _autoUpdater = null;
 try { _autoUpdater = require('electron-updater').autoUpdater; } catch (e) {}
 let _updateState = { status: 'idle', version: null, percent: 0, error: null };
@@ -156,16 +158,26 @@ function _pushUpdate(patch) {
 }
 function _setupUpdater() {
   let url = String(store.get('updateUrl') || DEFAULT_UPDATE_URL).trim();
-  // Oldingi (oddiy) versiyada saqlangan umumiy kanal — dorixona kanaliga almashtiriladi
-  if (url.replace(/\/+$/, '') === GENERAL_UPDATE_URL.replace(/\/+$/, '')) url = DEFAULT_UPDATE_URL;
+  // Boshqa ilova (do'kon / dorixona) kanali saqlangan bo'lsa — o'z kanaliga almashtiriladi
+  if (url.replace(/\/+$/, '') === OTHER_UPDATE_URL.replace(/\/+$/, '')) url = DEFAULT_UPDATE_URL;
   if (!_autoUpdater || !url || !app.isPackaged) return false;
   try {
     if (!_updaterReady) {
-      _autoUpdater.autoDownload = true;
+      // Avval fayl nomi tekshiriladi, keyin yuklanadi: ikkala ilova bir xil appId da — boshqa ilovaning
+      // o'rnatuvchisi bu dasturni almashtirib yubormasin (masalan do'kon kassasi dorixonaga aylanmasin)
+      _autoUpdater.autoDownload = false;
       _autoUpdater.autoInstallOnAppQuit = true;
       _autoUpdater.on('checking-for-update', () => _pushUpdate({ status: 'checking', error: null }));
-      _autoUpdater.on('update-available', (i) => _pushUpdate({ status: 'downloading', version: i.version, percent: 0 }));
-      _autoUpdater.on('update-not-available', () => _pushUpdate({ status: 'latest' }));
+      _autoUpdater.on('update-available', (i) => {
+        const names = [i && i.path, ...((i && i.files) || []).map((f) => f && f.url)].filter(Boolean).map(String);
+        if (!names.length || !names.every((n) => OWN_ARTIFACT_RE.test(n))) {
+          _pushUpdate({ status: 'latest', current: app.getVersion(), skipped: i && i.version });
+          return;
+        }
+        _pushUpdate({ status: 'downloading', version: i.version, percent: 0 });
+        _autoUpdater.downloadUpdate().catch((err) => _pushUpdate({ status: 'error', error: (err && err.message) || String(err) }));
+      });
+      _autoUpdater.on('update-not-available', () => _pushUpdate({ status: 'latest', current: app.getVersion() }));
       _autoUpdater.on('download-progress', (pr) => _pushUpdate({ status: 'downloading', percent: Math.round(pr.percent || 0) }));
       _autoUpdater.on('update-downloaded', (i) => _pushUpdate({ status: 'ready', version: i.version, percent: 100 }));
       _autoUpdater.on('error', (err) => _pushUpdate({ status: 'error', error: (err && err.message) || String(err) }));

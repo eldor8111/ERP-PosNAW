@@ -711,6 +711,8 @@ const Settings = (() => {
       App.updateShiftUI(null);
       renderPanel();
       Toast.success((shift && shift.kassa_message) || 'Smena yopildi');
+      // Smena (va kassa) yopilgach sotuv oynasidan chiqiladi — kirish sahifasi (keyingi xodim o'z paroli bilan kiradi)
+      if (typeof App !== 'undefined' && App.logoutNow) App.logoutNow();
     } catch (e) { Toast.error(e.message); }
   }
 
@@ -848,7 +850,7 @@ const Settings = (() => {
   function _updText(s) {
     if (!s) return '—';
     const m = { idle: 'Hali tekshirilmagan', disabled: "Yangilanish faqat o'rnatilgan dasturda ishlaydi (dev rejimda o'chiq)", checking: 'Tekshirilmoqda...',
-      latest: 'Eng so\'nggi versiya o\'rnatilgan', downloading: `Yangi versiya ${s.version || ''} yuklanmoqda... ${s.percent || 0}%`,
+      latest: `Eng so'nggi versiya o'rnatilgan${s.current ? ' (' + s.current + ')' : ''}`, downloading: `Yangi versiya ${s.version || ''} yuklanmoqda... ${s.percent || 0}%`,
       ready: `Yangi versiya ${s.version || ''} yuklandi — o'rnatishga tayyor`, error: 'Xato: ' + (s.error || '') };
     return m[s.status] || s.status;
   }

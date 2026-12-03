@@ -1,6 +1,6 @@
 {
   "name": "e-code-pos",
-  "version": "1.1.25",
+  "version": "1.1.26",
   "description": "E-Code ERP — POS Desktop (dorixona)",
   "main": "src/main/main.js",
   "author": "E-Code",
