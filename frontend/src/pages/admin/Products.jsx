@@ -3712,6 +3712,9 @@ export default function Products() {
                         <p className="text-xs text-emerald-700/80 leading-relaxed">
                           {t('product.variantsDesc')}
                         </p>
+                        {modal === 'edit' && selected && !['variant', 'parent'].includes(selected.product_type) && !(selected.variants || []).length && (
+                          <p className="mt-1.5 text-xs font-semibold text-amber-700 leading-relaxed">{t('product.variantConvertNote')}</p>
+                        )}
                       </div>
                       <div className="flex gap-2">
                         {/* ── RAZMER MATRITSASI tugmasi ── */}

@@ -1174,14 +1174,19 @@ def update_product(
 
     product_type = product.product_type or "stock"
 
-    # Variantlarni yangilash
-    if product_type == "parent" and "variants" in fields_set:
+    # Variantlarni yangilash. Oddiy tovarni variantliga o'tkazish ham shu yerda: forma "variant" turini
+    # yuboradi — avval faqat "parent" tekshirilardi va o'lchamlar jimgina tashlab yuborilardi.
+    if product_type in ("parent", "variant") and "variants" in fields_set:
         from app.models.product_variant import ProductVariant
         from sqlalchemy import func
         from app.models.attribute import Attribute, AttributeValue, VariantAttributeValue
         
         existing_variants = db.query(ProductVariant).filter(ProductVariant.product_id == product_id).all()
         existing_by_id = {v.id: v for v in existing_variants}
+        converting = not existing_variants and bool(data.variants)
+        first_new_variant = None
+        if data.variants:
+            product.product_type = "parent"   # create_product bilan bir xil
         
         if data.variants:
             for idx, v in enumerate(data.variants):
@@ -1209,6 +1214,8 @@ def update_product(
                     db.add(child)
                 
                 db.flush()
+                if first_new_variant is None:
+                    first_new_variant = child
                 
                 if v.color:
                     attr = db.query(Attribute).filter(Attribute.name == "Rang", Attribute.company_id == current_user.company_id).first()
@@ -1235,6 +1242,18 @@ def update_product(
                         db.flush()
                     db.add(VariantAttributeValue(variant_id=child.id, attribute_value_id=val.id))
         
+        # Oddiy tovar variantliga o'tdi: uning qoldig'i (har omborda) va partiyalari birinchi o'lchamga o'tadi,
+        # aks holda o'lchamsiz "yetim" qoldiq qolib, o'lchamlar 0 bo'lib ko'rinardi
+        if converting and first_new_variant is not None:
+            from app.models.batch import Batch as _Batch
+            moved = db.query(StockLevel).filter(StockLevel.product_id == product_id, StockLevel.variant_id.is_(None))                 .update({StockLevel.variant_id: first_new_variant.id}, synchronize_session=False)
+            db.query(_Batch).filter(_Batch.product_id == product_id, _Batch.variant_id.is_(None))                 .update({_Batch.variant_id: first_new_variant.id}, synchronize_session=False)
+            if moved:
+                log_action(db, "PRODUCT_TO_VARIANTS", "product", product_id, user_id=current_user.id,
+                           new_values={"stock_moved_to_variant": first_new_variant.id,
+                                       "variant_name": first_new_variant.name},
+                           company_id=current_user.company_id)
+
         # Qolganlarini o'chirishga harakat qilamiz, agar qoldiq bo'lsa xato qaytaramiz
         for old_v in existing_by_id.values():
             stock_qty = db.query(func.coalesce(func.sum(StockLevel.quantity), 0)).filter(StockLevel.variant_id == old_v.id).scalar()

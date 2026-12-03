@@ -77,3 +77,41 @@ def test_cashier_sells_variant_at_its_price_and_stock_from_variant(client, db, t
     db.expire_all()
     left = {s.variant_id: float(s.quantity) for s in db.query(StockLevel).filter_by(product_id=t["p"].id)}
     assert left == {t["v25"].id: 8.0, t["v27"].id: 4.0}
+
+
+def test_simple_product_converted_to_variants_keeps_stock(client, db, t):
+    """Oddiy qo'shilgan tovarni o'chirmasdan variantliga o'tkazish: o'lchamlar saqlanadi, qoldiq birinchi o'lchamga."""
+    from app.models.batch import Batch
+    p = t["plain"]
+    db.add(Batch(product_id=p.id, warehouse_id=t["wh"].id, lot_number="old", initial_quantity=Decimal(7),
+                 quantity=Decimal(7), purchase_price=Decimal(1), company_id=t["c"].id))
+    db.flush()
+    r = client.login(t["admin"]).put(f"/api/products/{p.id}", json={
+        "product_type": "variant",
+        "variants": [{"size": "25 m", "sale_price": 6000, "sku": "ODD-25", "barcode": "2000000000301"},
+                     {"size": "27 m", "sale_price": 6500, "sku": "ODD-27", "barcode": "2000000000302"}],
+    })
+    assert r.status_code == 200, r.text
+    db.expire_all()
+    assert db.get(Product, p.id).product_type == "parent"
+    vs = db.query(ProductVariant).filter_by(product_id=p.id).order_by(ProductVariant.id).all()
+    assert [v.name for v in vs] == ["Oddiy tovar (25 m )", "Oddiy tovar (27 m )"]
+    levels = db.query(StockLevel).filter_by(product_id=p.id).all()
+    assert [(s.variant_id, float(s.quantity)) for s in levels] == [(vs[0].id, 7.0)]      # yetim qoldiq yo'q
+    assert db.query(Batch).filter_by(product_id=p.id, variant_id=None).count() == 0
+
+    rows = client.login(t["cashier"]).get("/api/products/pos-list", params={"search": "Oddiy"}).json()
+    row = _row(rows, p.id)
+    assert [(v["name"], v["sale_price"], v["stock"]) for v in row["variants"]] == [("25 m", 6000.0, 7.0), ("27 m", 6500.0, 0.0)]
+
+    # Keyingi tahrirda qoldiq qayta ko'chmaydi, yangi o'lcham qo'shiladi
+    r = client.login(t["admin"]).put(f"/api/products/{p.id}", json={
+        "product_type": "parent",
+        "variants": [{"id": vs[0].id, "size": "25 m", "sale_price": 6000, "sku": "ODD-25", "barcode": "2000000000301"},
+                     {"id": vs[1].id, "size": "27 m", "sale_price": 6500, "sku": "ODD-27", "barcode": "2000000000302"},
+                     {"size": "30 m", "sale_price": 7000, "sku": "ODD-30", "barcode": "2000000000303"}],
+    })
+    assert r.status_code == 200, r.text
+    db.expire_all()
+    assert db.query(ProductVariant).filter_by(product_id=p.id).count() == 3
+    assert [(s.variant_id, float(s.quantity)) for s in db.query(StockLevel).filter_by(product_id=p.id)] == [(vs[0].id, 7.0)]

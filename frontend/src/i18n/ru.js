@@ -4046,6 +4046,7 @@ export default {
   'product.variantSizePlaceholder': 'Напр: 42, L',
   'product.variantsAddedViaMatrix': '{count} вариантов добавлено через матрицу',
   'product.variantsDesc': 'Каждый размер или цвет сохраняется как отдельный товар, но объединяется под одним названием.',
+  'product.variantConvertNote': 'Обычный товар переводится в товар с размерами: текущий остаток переходит к первому размеру, товар не удаляется.',
   'product.variantsTitle': 'Варианты (размер, цвет)',
   'product.warehouseLabel': 'Склад',
   'product.warehouseNotSelected': 'Склад не выбран',

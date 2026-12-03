@@ -4110,6 +4110,7 @@ export default {
   'product.variantSizePlaceholder': 'M-n: 42, L',
   'product.variantsAddedViaMatrix': '{count} ta variant matritsa orqali qo\'shildi',
   'product.variantsDesc': 'Har bir razmer yoki rang alohida mahsulot sifatida saqlanadi, lekin bitta nom ostida birlashadi.',
+  'product.variantConvertNote': "Oddiy tovar o'lchamli tovarga o'tkaziladi: hozirgi qoldiq birinchi o'lchamga o'tadi, tovar o'chirilmaydi.",
   'product.variantsTitle': 'Variantlar (O\'lcham, Rang)',
   'product.warehouseLabel': 'Ombor',
   'product.warehouseNotSelected': 'Ombor tanlanmagan',

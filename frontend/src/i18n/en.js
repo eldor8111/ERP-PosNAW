@@ -3950,6 +3950,7 @@ export default {
   'product.variantSizePlaceholder': 'E.g: 42, L',
   'product.variantsAddedViaMatrix': '{count} variants added via matrix',
   'product.variantsDesc': 'Each size or color is saved as a separate product but combined under one name.',
+  'product.variantConvertNote': 'The plain product becomes a product with sizes: its current stock moves to the first size, nothing is deleted.',
   'product.variantsTitle': 'Variants (Size, Color)',
   'product.warehouseLabel': 'Warehouse',
   'product.warehouseNotSelected': 'Warehouse not selected',
