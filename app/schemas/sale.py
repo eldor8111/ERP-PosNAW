@@ -138,6 +138,8 @@ class SaleCreate(BaseModel):
         return v
     note: Optional[str] = None
     customer_id: Optional[int] = None
+    # Kassa sozlamasi: "wholesale" — ro'yxat narxi ulgurji narx (mijozning individual/filial narxi ustun)
+    price_mode: Optional[str] = None
     currency_id: Optional[int] = None
     loyalty_points_used: int = 0
     warehouse_id: Optional[int] = None

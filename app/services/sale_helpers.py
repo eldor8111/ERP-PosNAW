@@ -139,12 +139,14 @@ _PRICE_FIELDS = (("sale_price", "sale_currency"), ("wholesale_price", "wholesale
                  ("cost_price", "cost_currency"))
 
 
-def _list_price(product, customer_price, customer, branch_price=None, variant=None):
+def _list_price(product, customer_price, customer, branch_price=None, variant=None, price_mode=None):
     """Ro'yxat narxi: mijozning individual narxi > filial narxi (T4.3) > `customer.price_type` bo'yicha mahsulot narxi.
     `variant` (o'lcham: linoleum 25 m, bo'yoq 2,5 kg) — o'z narxi bo'lsa mahsulot narxi o'rniga."""
     if customer_price:
         return Decimal(str(customer_price.price)), "customer_price"
     price_type = (getattr(customer, "price_type", None) or "sale") if customer else "sale"
+    if price_mode == "wholesale" and price_type == "sale":
+        price_type = "wholesale"   # kassa ulgurji narx rejimida
     _bp = _branch_override(branch_price, price_type)
     if _bp is not None:
         return Decimal(str(_bp)), "branch_price"
@@ -235,7 +237,7 @@ def sale_item_variant(db, product, item_data):
 
 
 def resolve_item_pricing(item_data, product, customer_price, customer=None, current_user=None, branch_price=None,
-                         variant=None):
+                         variant=None, price_mode=None):
     """Sotuv qatori narxi va chegirmasi (T3.19) -> `(unit_price, discount, source)`.
 
     Ro'yxat narxi: `customer_price` > `customer.price_type` (wholesale/cost) > `sale_price`.
@@ -247,7 +249,7 @@ def resolve_item_pricing(item_data, product, customer_price, customer=None, curr
     Chegirma: qatorda chegirma 0 bo'lsa va mijozda `discount_percent > 0` bo'lsa avto-chegirma;
     qatorda chegirma bor (aksiya/qo'lda) bo'lsa jamlanmaydi.
     """
-    list_price, source = _list_price(product, customer_price, customer, branch_price, variant)
+    list_price, source = _list_price(product, customer_price, customer, branch_price, variant, price_mode)
     client_price = getattr(item_data, "unit_price", None)
     manual = getattr(item_data, "price_manual", None)
 

@@ -22,6 +22,7 @@ const Settings = (() => {
     else if (currentTab === 'update')    { el.innerHTML = updatePanel(); _updateInit(); }
     else if (currentTab === 'favorites') favoritesPanel(); // async, sets innerHTML itself
     else if (currentTab === 'screen')    el.innerHTML = screenPanel();
+    else if (currentTab === 'price')     el.innerHTML = pricePanel();
     bindPanelEvents();
   }
 
@@ -56,6 +57,28 @@ const Settings = (() => {
       ? ZOOM_STEPS.find(z => z > _zoom + 0.001)
       : [...ZOOM_STEPS].reverse().find(z => z < _zoom - 0.001);
     return setZoom(next != null ? next : _zoom, notify);
+  }
+
+  // ── Narx turi: chakana yoki ulgurji narxda sotish ─────────────────────
+  function pricePanel() {
+    const mode = DB.get('priceMode', 'retail') === 'wholesale' ? 'wholesale' : 'retail';
+    const opt = (m, title, sub) => `<button type="button" class="price-mode-opt${mode === m ? ' active' : ''}" onclick="Settings.setPriceMode('${m}')">
+        <b>${title}</b><span>${sub}</span></button>`;
+    return `<h2>${_t('set.tab_price', 'Narx turi')}</h2>
+      <div class="setting-group">
+        <h3>${_t('set.price_title', 'Kassada qaysi narxda sotiladi')}</h3>
+        <div class="sr-sub">${_t('set.price_sub', "Tanlov shu kompyuterda saqlanadi. Ulgurji narxi kiritilmagan tovar chakana narxda sotiladi. Mijozning individual narxi bo'lsa, o'sha ustun.")}</div>
+        <div class="price-mode-opts">
+          ${opt('retail', _t('set.price_retail', 'Chakana narx'), _t('set.price_retail_sub', 'Oddiy xaridorlarga sotuv narxi'))}
+          ${opt('wholesale', _t('set.price_wholesale', 'Ulgurji narx'), _t('set.price_wholesale_sub', 'Ulgurji xaridorlar uchun: tovarning ulgurji narxi'))}
+        </div>
+      </div>`;
+  }
+
+  function setPriceMode(m) {
+    if (typeof POS !== 'undefined' && POS.setPriceMode) POS.setPriceMode(m);
+    else DB.set('priceMode', m === 'wholesale' ? 'wholesale' : 'retail');
+    renderPanel();
   }
 
   function screenPanel() {
@@ -878,7 +901,7 @@ const Settings = (() => {
   function init() { tab('printer'); zoomInit(); }
 
   return {
-    init, tab, renderPanel, zoomInit, setZoom, zoomStep,
+    init, tab, renderPanel, zoomInit, setZoom, zoomStep, setPriceMode,
     saveApiUrl, testConnection,
     savePrinterName, savePrinterWidth, toggleAutoPrint, toggleSellZeroStock, printTest,
     saveReceipt, loadServerTemplate,

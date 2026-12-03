@@ -406,7 +406,7 @@ def create_sale(
         # T3.19: narx (individual narx > price_type > sale_price) va mijoz chegirmasi serverda hal qilinadi
         unit_price, discount, _price_src = resolve_item_pricing(
             _price_item, product, _customer_price, customer, current_user, branch_price=_branch_price,
-            variant=sale_item_variant(db, product, item_data))
+            variant=sale_item_variant(db, product, item_data), price_mode=getattr(data, "price_mode", None))
         if _unit_ctx is not None and _price_src == "sale_price":
             # D2.4: oddiy ro'yxat narxi — birlik narxi (unit.sale_price yoki quti narxidan hisoblangan) / nisbat
             unit_price = _unit_ctx["unit_list_price"] / _unit_ctx["ratio"]
@@ -1317,7 +1317,7 @@ def create_pending_sale(
         unit_price, discount, _price_src = resolve_item_pricing(
             item_data, product, _customer_price, _pend_customer, current_user,
             branch_price=_pend_ctx.branch_price(item_data.product_id, getattr(item_data, "variant_id", None)),
-            variant=sale_item_variant(db, product, item_data))
+            variant=sale_item_variant(db, product, item_data), price_mode=getattr(data, "price_mode", None))
         discount, _promo_id, _promo_disc = _pend_ctx.apply(item_data, unit_price, discount)
         if discount > unit_price * item_data.quantity:
             raise HTTPException(

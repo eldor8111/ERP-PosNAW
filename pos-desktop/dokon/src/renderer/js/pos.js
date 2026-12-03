@@ -534,7 +534,8 @@ const POS = (() => {
     if (tog) tog.classList.toggle('on', printEnabled);
 
     // Restore price mode
-    priceMode = PRICE_MODE_TOGGLE ? DB.get('priceMode', 'retail') : 'retail';
+    priceMode = DB.get('priceMode', 'retail') === 'wholesale' ? 'wholesale' : 'retail';   // Sozlamalar -> Narx turi
+    _applyPriceBadge();
     _applyPriceModeUI();
     applyPriceModeVisibility();
 
@@ -2624,18 +2625,24 @@ const POS = (() => {
     w.style.color      = isW ? '#fff'        : '#6b7280';
   }
 
-  // Sozlamalardan: Chakana/Ulgurji tugmasini ko'rsatish yoki yashirish (yashirilsa faqat chakana narx)
+  // Sozlamalardan: Chakana/Ulgurji tugmasini ko'rsatish yoki yashirish
   function applyPriceModeVisibility() {
     const show = PRICE_MODE_TOGGLE && DB.get('showPriceMode', true);
     const wrap = document.getElementById('pm-toggle-wrap');
     if (wrap) wrap.style.display = show ? 'flex' : 'none';
-    if (!show && priceMode !== 'retail') setPriceMode('retail');
+  }
+
+  // Ulgurji rejimda kassa ustida doimiy belgi (kassir chakana deb o'ylab sotmasin)
+  function _applyPriceBadge() {
+    const el = document.getElementById('pos-price-mode-badge');
+    if (el) el.style.display = priceMode === 'wholesale' ? 'inline-flex' : 'none';
   }
 
   function setPriceMode(mode) {
-    priceMode = mode;
-    DB.set('priceMode', mode);
+    priceMode = mode === 'wholesale' ? 'wholesale' : 'retail';
+    DB.set('priceMode', priceMode);
     _applyPriceModeUI();
+    _applyPriceBadge();
 
     // Update existing cart item prices based on product's new mode price
     cart.forEach(item => {
@@ -3247,6 +3254,7 @@ const POS = (() => {
         paid_payme:      _net.payme,
         paid_uzum:       _net.uzum,
         paid_cashback:   _net.cashback,
+        price_mode:      priceMode,   // Sozlamalar -> Narx turi: ulgurjida server ulgurji narxni qabul qiladi
       };
       const offlineBody = {
         ...body,

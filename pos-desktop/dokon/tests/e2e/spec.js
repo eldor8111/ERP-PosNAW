@@ -319,7 +319,8 @@
   POS.setPriceMode('wholesale');
   POS.addToCart(1); await sleep(20);
   POS.applyPriceModeVisibility(); await sleep(20);
-  ok(cart()[0].unit_price === 1000, "ulgurji rejim saqlangan bo'lsa ham narx chakanaga qaytadi");
+  ok(cart()[0].unit_price === 900, "Sozlamada ulgurji tanlansa kassadagi tugma yashirin bo'lsa ham ulgurji narx");
+  POS.setPriceMode('retail');
 
   console.log("14) Dorixona: mijozsiz sotuv va QR (Data Matrix) kodlari");
   const noCust = async (features, products) => { await reset(features, products, { activeCustId: null }); POS.custClear(); };
@@ -900,6 +901,26 @@
   ok(thumbCalls.length === 1 && document.querySelectorAll('#cart-items .ci-ava img').length === 1,
     "qayta chizilganda rasm keshdan (qayta so'ralmaydi)");
   delete window.electron;
+
+  console.log("31) Sozlamalar -> Narx turi: chakana / ulgurji");
+  await reset(OFF, [
+    { id: 51, name: 'Sement M400', unit: 'qop', sale_price: 55000, wholesale_price: 50000, stock: 40, labels: [] },
+    { id: 52, name: 'Ulgurjisiz tovar', unit: 'dona', sale_price: 7000, wholesale_price: 0, stock: 40, labels: [] },
+  ]);
+  POS.setPriceMode('wholesale');
+  POS.addToCart(51); POS.addToCart(52); await sleep(20);
+  ok(cart().find(i => i.product_id === 51)?.unit_price === 50000 && cart().find(i => i.product_id === 52)?.unit_price === 7000,
+    "ulgurji: ulgurji narx (50 000), ulgurji narxi yo'q tovar chakanada (7 000)");
+  ok(DB.get('priceMode') === 'wholesale', 'tanlov saqlandi');
+  byId('mix-cash').value = '57000';
+  Stub.calls.create = [];
+  await sellNow();
+  ok(Stub.calls.create[0]?.price_mode === 'wholesale' && Stub.calls.create[0]?.items.find(i => i.product_id === 51)?.unit_price === 50000,
+    "sotuv serverga price_mode=wholesale bilan yuborildi");
+  POS.addToCart(51); await sleep(20);
+  POS.setPriceMode('retail'); await sleep(20);
+  ok(cart()[0]?.unit_price === 55000 && DB.get('priceMode') === 'retail', "chakanaga qaytganda savatdagi narx 55 000");
+  POS.clearCart();
 
   console.log(`\n${pass} ta o'tdi, ${fail} ta xato`);
   console.log(`__DONE__ ${pass} ${fail}`);
