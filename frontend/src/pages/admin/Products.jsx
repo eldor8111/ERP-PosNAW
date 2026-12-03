@@ -610,6 +610,7 @@ export default function Products() {
       cost_price: v.cost_price != null ? String(Number(v.cost_price)) : '',
       wholesale_price: v.wholesale_price != null ? String(Number(v.wholesale_price)) : '',
       sale_price: v.sale_price != null ? String(Number(v.sale_price)) : '',
+      _stock: v.stock_quantity != null ? Number(v.stock_quantity) : null,   // faqat ko'rsatish uchun
     })),
     conversion_source_id: p.conversion?.source_product_id || '',
     conversion_source_name: p.conversion?.source_product_name || '',
@@ -3766,6 +3767,12 @@ export default function Products() {
                             <label className="block text-[11px] font-semibold text-slate-500 mb-1">{t('product.variantBarcodeLabel')}</label>
                             <input className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-sm outline-none focus:border-blue-500 focus:bg-white transition-colors" value={v.barcode || ''} onChange={e => { const nv = [...form.variants]; nv[idx].barcode = e.target.value; setForm({ ...form, variants: nv }); }} placeholder={t('product.autoPlaceholder')} />
                           </div>
+                          {v.id && v._stock != null && (
+                            <div className="w-full text-xs text-slate-500 -mt-1">
+                              {t('product.variantStockLabel')}: <b className={v._stock > 0 ? 'text-slate-800' : 'text-red-600'}>{fmt(v._stock)} {form.unit}</b>
+                              <span className="ml-1 text-slate-400">{t('product.variantStockHint')}</span>
+                            </div>
+                          )}
                         </div>
                       ))}
                       {(!form.variants || form.variants.length === 0) && (
@@ -4066,8 +4073,8 @@ export default function Products() {
                             <table className="w-full text-sm">
                               <tbody>
                                 {(selected?.warehouse_stocks || []).map((ws, idx) => (
-                                  <tr key={ws.warehouse_id ?? idx} className="border-b border-slate-100 bg-white">
-                                    <td className="px-3 py-1.5 text-slate-600">{ws.warehouse_name}</td>
+                                  <tr key={`${ws.warehouse_id ?? idx}-${ws.variant_id ?? 0}`} className="border-b border-slate-100 bg-white">
+                                    <td className="px-3 py-1.5 text-slate-600">{ws.warehouse_name}{ws.variant_name ? <span className="font-semibold text-slate-800"> · {ws.variant_name}</span> : null}</td>
                                     <td className="px-3 py-1.5 text-right font-semibold text-slate-800">{fmt(ws.quantity)} {form.unit}</td>
                                   </tr>
                                 ))}

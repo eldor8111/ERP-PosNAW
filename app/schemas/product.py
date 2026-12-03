@@ -40,6 +40,9 @@ class WarehouseStockOut(BaseModel):
     warehouse_id: int
     warehouse_name: str
     quantity: Decimal
+    # O'lchamli tovar: qator qaysi o'lchamniki (tovar oynasida "Asosiy ombor · 7 kg")
+    variant_id: Optional[int] = None
+    variant_name: Optional[str] = None
 
     model_config = {"from_attributes": True}
 
@@ -259,6 +262,7 @@ class ProductOut(BaseModel):
     attributes: Optional[list] = None
     tags: Optional[list] = None
     variants: List[ProductVariantOut] = []
+    warehouse_stocks: List[WarehouseStockOut] = []   # o'lchamli tovar: ombor + o'lcham qatorlari
     category_name: Optional[str] = None
     conversion: Optional[ProductConversionOut] = None
     sell_conversions: List[ProductConversionReverseOut] = []

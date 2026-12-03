@@ -296,11 +296,26 @@ def _attach_stock(product: Product, db: Session = None, warehouse_id: int = None
         from app.models.attribute import AttributeValue, VariantAttributeValue
         from app.schemas.product_variant import ProductVariantOut
         children = db.query(ProductVariant).filter(ProductVariant.product_id == product.id).options(joinedload(ProductVariant.attribute_values).joinedload(VariantAttributeValue.attribute_value).joinedload(AttributeValue.attribute)).all()
+        # Har o'lcham qoldig'i (faol omborlar, ko'rinadigan omborlar doirasida) — bitta GROUP BY
+        from sqlalchemy import func as _f
+        from app.models.warehouse import Warehouse as _Wh
+        _vq = db.query(StockLevel.variant_id, StockLevel.warehouse_id, _Wh.name, _f.coalesce(_f.sum(StockLevel.quantity), 0))             .join(_Wh, _Wh.id == StockLevel.warehouse_id)             .filter(StockLevel.product_id == product.id, _Wh.is_active.isnot(False))
+        if warehouse_id:
+            _vq = _vq.filter(StockLevel.warehouse_id == warehouse_id)
+        if wh_scope is not None:
+            _vq = _vq.filter(StockLevel.warehouse_id.in_(list(wh_scope)))
+        _vrows = _vq.group_by(StockLevel.variant_id, StockLevel.warehouse_id, _Wh.name).all()
+        _vstock: dict = {}
+        for _vid, _wid, _wname, _q in _vrows:
+            _vstock[_vid] = _vstock.get(_vid, Decimal("0")) + Decimal(str(_q))
         v_out = []
+        _vlabel: dict = {}
         for c in children:
             color = next((val.attribute_value.value for val in c.attribute_values if val.attribute_value.attribute.name in ("Rang", "Color")), None)
             size = next((val.attribute_value.value for val in c.attribute_values if val.attribute_value.attribute.name in ("O'lcham", "Size")), None)
+            _vlabel[c.id] = " ".join(x for x in (size, color) if x) or c.name
             v_out.append(ProductVariantOut(
+                stock_quantity=_vstock.get(c.id, Decimal("0")),
                 id=c.id,
                 product_id=product.id,
                 name=c.name,
@@ -313,6 +328,13 @@ def _attach_stock(product: Product, db: Session = None, warehouse_id: int = None
                 wholesale_price=c.wholesale_price,
             ))
         out.variants = v_out
+        # Omborlar bo'yicha qoldiq: har ombor va o'lcham alohida qator (nomi bilan)
+        from app.schemas.product import WarehouseStockOut as _WSO
+        out.warehouse_stocks = [
+            _WSO(warehouse_id=_wid, warehouse_name=_wname, quantity=Decimal(str(_q)), variant_id=_vid,
+                 variant_name=_vlabel.get(_vid) if _vid else None)
+            for _vid, _wid, _wname, _q in sorted(_vrows, key=lambda r: (r[2] or "", list(_vlabel).index(r[0]) if r[0] in _vlabel else -1))
+        ]
 
     if product.conversion:
         from app.schemas.product import ProductConversionOut

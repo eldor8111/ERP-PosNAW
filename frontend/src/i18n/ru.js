@@ -4047,6 +4047,8 @@ export default {
   'product.variantsAddedViaMatrix': '{count} вариантов добавлено через матрицу',
   'product.variantsDesc': 'Каждый размер или цвет сохраняется как отдельный товар, но объединяется под одним названием.',
   'product.variantConvertNote': 'Обычный товар переводится в товар с размерами: текущий остаток переходит к первому размеру, товар не удаляется.',
+  'product.variantStockLabel': 'Остаток',
+  'product.variantStockHint': '(приход: Закупки, корректировка: Инвентаризация с выбором размера)',
   'product.variantsTitle': 'Варианты (размер, цвет)',
   'product.warehouseLabel': 'Склад',
   'product.warehouseNotSelected': 'Склад не выбран',

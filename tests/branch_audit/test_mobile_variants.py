@@ -22,7 +22,7 @@ def t(db, mk):
     cashier = mk.user(c, role=UserRole.cashier, branch=b, permissions={"sales": {"change_price": False}})
     _wallet(db, c, b, 0)
     p = Product(name="Linoleum 4.0", sku="LIN40", barcode="LIN40", company_id=c.id, cost_price=Decimal("1"),
-                sale_price=Decimal("90000"), product_type="variant", unit="m2",
+                sale_price=Decimal("90000"), product_type="parent", unit="m2",
                 image_url="/static/uploads/products/lin.jpg")
     plain = Product(name="Oddiy tovar", sku="ODD", barcode="ODD1", company_id=c.id, cost_price=Decimal("1"),
                     sale_price=Decimal("5000"))
@@ -139,3 +139,11 @@ def test_web_edit_form_gets_sizes_and_resave_keeps_variants(client, db, t):
     assert r.status_code == 200, r.text
     db.expire_all()
     assert db.query(ProductVariant).filter_by(product_id=pid).count() == 2
+
+
+def test_product_detail_shows_stock_per_size_and_warehouse_rows_named(client, db, t):
+    full = client.login(t["admin"]).get(f"/api/products/{t['p'].id}").json()
+    assert {v["id"]: float(v["stock_quantity"]) for v in full["variants"]} == {t["v25"].id: 10.0, t["v27"].id: 4.0}
+    rows = [(w["warehouse_name"], w["variant_id"], float(w["quantity"])) for w in full["warehouse_stocks"]]
+    assert rows == [(t["wh"].name, t["v25"].id, 10.0), (t["wh"].name, t["v27"].id, 4.0)]
+    assert [w["variant_name"] for w in full["warehouse_stocks"]] == ["Linoleum 4.0 (25 m )", "Linoleum 4.0 (27 m )"]
