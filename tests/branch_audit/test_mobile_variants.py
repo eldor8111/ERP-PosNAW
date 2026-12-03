@@ -147,3 +147,25 @@ def test_product_detail_shows_stock_per_size_and_warehouse_rows_named(client, db
     rows = [(w["warehouse_name"], w["variant_id"], float(w["quantity"])) for w in full["warehouse_stocks"]]
     assert rows == [(t["wh"].name, t["v25"].id, 10.0), (t["wh"].name, t["v27"].id, 4.0)]
     assert [w["variant_name"] for w in full["warehouse_stocks"]] == ["Linoleum 4.0 (25 m )", "Linoleum 4.0 (27 m )"]
+
+
+def test_edit_form_size_quantity_adjusts_stock_with_movement(client, db, t):
+    """Tovar oynasidagi o'lcham "Qoldiq" maydoni: o'zgarsa qoldiqni tuzatish (StockMovement) yoziladi."""
+    from app.models.inventory import StockMovement
+    full = client.login(t["admin"]).get(f"/api/products/{t['p'].id}").json()
+    base = [{"id": v["id"], "size": "25 m" if v["id"] == t["v25"].id else "27 m", "sku": v["sku"], "barcode": v["barcode"],
+             "sale_price": v["sale_price"]} for v in full["variants"]]
+    before = db.query(StockMovement).filter_by(product_id=t["p"].id).count()
+    # 25 m: 10 -> 12, 27 m o'zgarmaydi (4)
+    payload = [dict(b, quantity=12 if b["id"] == t["v25"].id else 4) for b in base]
+    r = client.login(t["admin"]).put(f"/api/products/{t['p'].id}", json={"product_type": "parent", "variants": payload})
+    assert r.status_code == 200, r.text
+    db.expire_all()
+    left = {s.variant_id: float(s.quantity) for s in db.query(StockLevel).filter_by(product_id=t["p"].id)}
+    assert left == {t["v25"].id: 12.0, t["v27"].id: 4.0}
+    moves = db.query(StockMovement).filter_by(product_id=t["p"].id).all()
+    assert len(moves) == before + 1 and moves[-1].variant_id == t["v25"].id
+    # manfiy qoldiq rad etiladi
+    payload = [dict(b, quantity=-1 if b["id"] == t["v25"].id else None) for b in base]
+    r = client.login(t["admin"]).put(f"/api/products/{t['p'].id}", json={"product_type": "parent", "variants": payload})
+    assert r.status_code == 400

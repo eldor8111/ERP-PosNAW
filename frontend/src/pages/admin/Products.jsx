@@ -604,13 +604,18 @@ export default function Products() {
     status: p.status,
     requires_marking: !!p.requires_marking,
     product_type: (p.conversion || p.product_type === 'sell') ? 'sell' : (p.product_type || 'stock'),
-    // O'lchamlar (variantlar): avval formaga yuklanmasdi — tahrirlashda ro'yxat bo'sh ko'rinardi
-    variants: (p.variants || []).map(v => ({
+    // O'lchamlar (variantlar): avval formaga yuklanmasdi — tahrirlashda ro'yxat bo'sh ko'rinardi.
+    // "Qoldiq" maydoni: qoldiq bitta omborda bo'lsa tahrirlanadi (server qoldiqni tuzatish yozadi),
+    // bir nechta omborda bo'lsa faqat ko'rsatiladi (Inventarizatsiyada o'zgartiriladi)
+    variants: (p.variants || []).map((v, _i, _all, _multi = new Set((p.warehouse_stocks || []).filter(w => w.variant_id).map(w => w.warehouse_id)).size > 1) => ({
       id: v.id, size: v.size || '', color: v.color || '', sku: v.sku || '', barcode: v.barcode || '',
       cost_price: v.cost_price != null ? String(Number(v.cost_price)) : '',
       wholesale_price: v.wholesale_price != null ? String(Number(v.wholesale_price)) : '',
       sale_price: v.sale_price != null ? String(Number(v.sale_price)) : '',
       _stock: v.stock_quantity != null ? Number(v.stock_quantity) : null,   // faqat ko'rsatish uchun
+      _multiWh: _multi,
+      quantity: _multi ? '' : String(Number(v.stock_quantity ?? 0)),
+      _qty0: _multi ? '' : String(Number(v.stock_quantity ?? 0)),
     })),
     conversion_source_id: p.conversion?.source_product_id || '',
     conversion_source_name: p.conversion?.source_product_name || '',
@@ -871,7 +876,11 @@ export default function Products() {
           wholesale_price: v.wholesale_price !== '' ? Number(v.wholesale_price) : null,
           sale_price: v.sale_price !== '' ? Number(v.sale_price) : null,
           sku: v.sku?.trim() || null,
-          barcode: v.barcode?.trim() || null
+          barcode: v.barcode?.trim() || null,
+          // Qoldiq: qo'shishda boshlang'ich qoldiq; tahrirlashda faqat o'zgargan bo'lsa (server tuzatish yozadi)
+          quantity: (v.quantity === '' || v.quantity == null || v._multiWh || (modal === 'edit' && v.id && String(v.quantity) === String(v._qty0)))
+            ? null : Number(v.quantity),
+          _stock: undefined, _multiWh: undefined, _qty0: undefined,
         })) : undefined,
       };
       if (restOn) {
@@ -3767,11 +3776,19 @@ export default function Products() {
                             <label className="block text-[11px] font-semibold text-slate-500 mb-1">{t('product.variantBarcodeLabel')}</label>
                             <input className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-sm outline-none focus:border-blue-500 focus:bg-white transition-colors" value={v.barcode || ''} onChange={e => { const nv = [...form.variants]; nv[idx].barcode = e.target.value; setForm({ ...form, variants: nv }); }} placeholder={t('product.autoPlaceholder')} />
                           </div>
-                          {v.id && v._stock != null && (
-                            <div className="w-full text-xs text-slate-500 -mt-1">
-                              {t('product.variantStockLabel')}: <b className={v._stock > 0 ? 'text-slate-800' : 'text-red-600'}>{fmt(v._stock)} {form.unit}</b>
-                              <span className="ml-1 text-slate-400">{t('product.variantStockHint')}</span>
-                            </div>
+                          <div className="w-[96px]">
+                            <label className="block text-[11px] font-semibold text-slate-500 mb-1">{t('product.variantStockLabel')}</label>
+                            <input type="text" inputMode="decimal" disabled={!!v._multiWh}
+                              className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-sm outline-none focus:border-blue-500 focus:bg-white transition-colors disabled:text-slate-400"
+                              value={v._multiWh ? fmt(v._stock || 0) : (v.quantity ?? '')}
+                              onChange={e => { const nv = [...form.variants]; nv[idx] = { ...nv[idx], quantity: e.target.value.replace(/[^0-9.]/g, '') }; setForm({ ...form, variants: nv }); }}
+                              placeholder="0" />
+                          </div>
+                          {v._multiWh && (
+                            <div className="w-full text-xs text-slate-500 -mt-1">{t('product.variantStockHint')}</div>
+                          )}
+                          {modal === 'edit' && v.id && !v._multiWh && v.quantity !== '' && String(v.quantity) !== String(v._qty0) && (
+                            <div className="w-full text-xs font-semibold text-amber-700 -mt-1">{t('product.variantStockChanged', { from: fmt(Number(v._qty0 || 0)), to: fmt(Number(v.quantity || 0)) })}</div>
                           )}
                         </div>
                       ))}

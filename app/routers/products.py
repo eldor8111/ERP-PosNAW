@@ -1207,6 +1207,7 @@ def update_product(
         existing_by_id = {v.id: v for v in existing_variants}
         converting = not existing_variants and bool(data.variants)
         first_new_variant = None
+        pending_qty = []   # formadagi "Qoldiq" maydoni: (variant, yangi qoldiq) — o'chirish/ko'chirishdan keyin qo'llanadi
         if data.variants:
             product.product_type = "parent"   # create_product bilan bir xil
         
@@ -1238,6 +1239,8 @@ def update_product(
                 db.flush()
                 if first_new_variant is None:
                     first_new_variant = child
+                if getattr(v, "quantity", None) is not None:
+                    pending_qty.append((child, Decimal(str(v.quantity))))
                 
                 if v.color:
                     attr = db.query(Attribute).filter(Attribute.name == "Rang", Attribute.company_id == current_user.company_id).first()
@@ -1274,6 +1277,36 @@ def update_product(
                 log_action(db, "PRODUCT_TO_VARIANTS", "product", product_id, user_id=current_user.id,
                            new_values={"stock_moved_to_variant": first_new_variant.id,
                                        "variant_name": first_new_variant.name},
+                           company_id=current_user.company_id)
+
+        # Formada o'lcham qoldig'i o'zgartirilgan bo'lsa — "qoldiqni tuzatish" (ombor harakati va audit bilan).
+        # Ombor: tovar qoldig'i bitta omborda bo'lsa o'sha, aks holda filialning kirim ombori.
+        if pending_qty:
+            from app.services.inventory_service import adjust_stock
+            _whs = {r[0] for r in db.query(StockLevel.warehouse_id).filter(
+                StockLevel.product_id == product_id, StockLevel.warehouse_id.isnot(None)).distinct()}
+            if len(_whs) == 1:
+                _target_wh = next(iter(_whs))
+            else:
+                from app.services.warehouse_resolver import resolve_warehouse
+                _target_wh = resolve_warehouse(db, current_user.company_id, requested_id=None, purpose="receive",
+                                               user=current_user)
+            for _child, _new_qty in pending_qty:
+                if _new_qty < 0:
+                    raise HTTPException(status_code=400, detail=f"'{_child.name}': qoldiq manfiy bo'lishi mumkin emas")
+                _cur = db.query(StockLevel.quantity).filter(
+                    StockLevel.product_id == product_id, StockLevel.variant_id == _child.id,
+                    StockLevel.warehouse_id == _target_wh).scalar()
+                if Decimal(str(_cur or 0)) == _new_qty:
+                    continue
+                require_action(current_user, "can_adjust_stock")
+                _m = adjust_stock(db, product_id, _new_qty, current_user.id,
+                                  reason=f"Tovar oynasidan: {_child.name} qoldig'i", warehouse_id=_target_wh,
+                                  variant_id=_child.id, company_id=current_user.company_id)
+                log_action(db, "STOCK_ADJUST", "product", product_id, user_id=current_user.id,
+                           old_values={"quantity": float(_m.qty_before), "warehouse_id": _target_wh, "variant_id": _child.id},
+                           new_values={"quantity": float(_new_qty), "warehouse_id": _target_wh, "variant_id": _child.id,
+                                       "reason": "product_form"},
                            company_id=current_user.company_id)
 
         # Qolganlarini o'chirishga harakat qilamiz, agar qoldiq bo'lsa xato qaytaramiz
