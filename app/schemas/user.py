@@ -70,6 +70,9 @@ class UserOut(BaseModel):
     is_shared: bool = False
     # Telegram bog'langanmi (T0.16): tg_chat_id ning o'zi chiqarilmaydi, faqat belgisi
     tg_linked: bool = False
+    # POS MSR karta biriktirilganmi (faqat oxirgi 4 raqam va PIN flag; xesh hech qachon chiqarilmaydi)
+    card_last4: Optional[str] = None
+    card_pin_required: bool = False
 
     model_config = {"from_attributes": True}
 
@@ -78,16 +81,71 @@ class UserOut(BaseModel):
     def _set_tg_linked(cls, data):
         # ORM obyekti (model_validate) yoki dict — ikkalasida ham tg_chat_id dan hisoblanadi
         if isinstance(data, dict):
-            if "tg_linked" not in data and data.get("tg_chat_id") is not None:
-                return {**data, "tg_linked": True}
-            return data
+            upd = dict(data)
+            if "tg_linked" not in upd and upd.get("tg_chat_id") is not None:
+                upd["tg_linked"] = True
+            if "card_pin_required" not in upd and upd.get("card_pin_hash") is not None:
+                upd["card_pin_required"] = True
+            return upd
         if isinstance(data, BaseModel) or not hasattr(data, "tg_chat_id"):
             return data
         # ORM obyekti o'zgartirilmaydi — maydonlar dict ga ko'chiriladi
         values = {f: getattr(data, f) for f in cls.model_fields if hasattr(data, f)}
         if "tg_linked" not in values:
             values["tg_linked"] = getattr(data, "tg_chat_id", None) is not None
+        if "card_pin_required" not in values:
+            values["card_pin_required"] = getattr(data, "card_pin_hash", None) is not None
         return values
+
+
+class UserCardBindRequest(BaseModel):
+    card_token: str
+    last4: str
+    pin: Optional[str] = None
+
+    @field_validator("card_token")
+    @classmethod
+    def _v_tok(cls, v: str) -> str:
+        import re
+        tok = (v or "").strip().lower()
+        if not re.fullmatch(r"[0-9a-f]{64}", tok):
+            raise ValueError("Karta tokeni 64 belgili SHA-256 hex bo'lishi kerak")
+        return tok
+
+    @field_validator("last4")
+    @classmethod
+    def _v_last4(cls, v: str) -> str:
+        clean = (v or "").strip()
+        if not (clean.isdigit() and len(clean) == 4):
+            raise ValueError("Kartaning oxirgi 4 raqami noto'g'ri")
+        return clean
+
+    @field_validator("pin")
+    @classmethod
+    def _v_pin(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        clean = v.strip()
+        if not clean:
+            return None
+        if not (clean.isdigit() and 4 <= len(clean) <= 6):
+            raise ValueError("PIN kod 4–6 ta raqamdan iborat bo'lishi kerak")
+        return clean
+
+
+class CardLoginRequest(BaseModel):
+    card_token: str
+    pin: Optional[str] = None
+    company_id: Optional[int] = None
+
+    @field_validator("card_token")
+    @classmethod
+    def _v_tok(cls, v: str) -> str:
+        import re
+        tok = (v or "").strip().lower()
+        if not re.fullmatch(r"[0-9a-f]{64}", tok):
+            raise ValueError("Karta tokeni noto'g'ri")
+        return tok
 
 
 class LoginRequest(BaseModel):
@@ -112,6 +170,7 @@ class TokenResponse(BaseModel):
     companies: Optional[List[UserCompanyOut]] = None
     needs_company_selection: bool = False
     temp_token: Optional[str] = None
+    pin_required: bool = False
 
 
 class RefreshRequest(BaseModel):

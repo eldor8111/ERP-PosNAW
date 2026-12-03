@@ -21,6 +21,22 @@ def hash_password(password: str) -> str:
     return bcrypt.hashpw(_truncate_password(password), salt).decode("utf-8")
 
 
+def normalize_card_token(card_token: str) -> str:
+    """Mijoz yuborgan SHA-256 karta tokenini tekshiradi (64 belgili hex). Xom karta raqami qabul qilinmaydi."""
+    import re
+    tok = (card_token or "").strip().lower()
+    if not re.fullmatch(r"[0-9a-f]{64}", tok):
+        raise ValueError("Karta tokeni noto'g'ri formatda")
+    return tok
+
+
+def hash_card_token(card_token: str) -> str:
+    """Karta tokenini server siri (SECRET_KEY) bilan HMAC-SHA256 ko'rinishiga keltiradi."""
+    import hmac, hashlib as _hl
+    tok = normalize_card_token(card_token)
+    return hmac.new(settings.SECRET_KEY.encode("utf-8"), tok.encode("utf-8"), _hl.sha256).hexdigest()
+
+
 def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -> str:
     to_encode = data.copy()
     expire = datetime.now(timezone.utc) + (

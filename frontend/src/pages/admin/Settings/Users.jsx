@@ -7,6 +7,7 @@ import RoleSelect from '../../../components/users/RoleSelect';
 import BranchSelect, { branchLabel } from '../../../components/users/BranchSelect';
 import { formatBalances } from '../../../utils/money';
 import { useBranches } from '../../../hooks/useBranches';
+import { buildCardTokenPayload, extractPan, looksLikeMsrTrack } from '../../../utils/cardCrypto';
 
 // Sana/son formati joriy til bo'yicha (T3.5)
 const localeOf = (lang) => (lang === 'ru' ? 'ru-RU' : lang === 'en' ? 'en-GB' : 'uz-UZ');
@@ -127,6 +128,9 @@ export default function UsersTab() {
   const [selected, setSelected] = useState(null);
   const [form, setForm] = useState(BLANK_FORM);
   const [newPwd, setNewPwd] = useState('');
+  const [cardInput, setCardInput] = useState('');
+  const [cardParsed, setCardParsed] = useState(null); // { card_token, last4 }
+  const [cardPin, setCardPin] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   
@@ -177,6 +181,72 @@ export default function UsersTab() {
     setNewPwd('');
     setError('');
     setModal('password');
+  };
+  const openCard = (u) => {
+    setSelected(u);
+    setCardInput('');
+    setCardParsed(null);
+    setCardPin('');
+    setError('');
+    setModal('card');
+  };
+  const captureSwipe = async (raw) => {
+    const payload = await buildCardTokenPayload(raw);
+    if (!payload) return false;
+    setCardParsed(payload);
+    setCardInput('');
+    setError('');
+    return true;
+  };
+  const handleCardInputChange = async (e) => {
+    const val = e.target.value;
+    setCardInput(val);
+    if (looksLikeMsrTrack(val) && val.includes('?')) {
+      await captureSwipe(val);
+    }
+  };
+  const handleCardInputKeyDown = async (e) => {
+    if (e.key !== 'Enter') return;
+    if (!cardInput && cardParsed) return;
+    e.preventDefault();
+    const ok = await captureSwipe(cardInput);
+    if (!ok) setError(t('settings.users.cardNeedSwipe'));
+  };
+  const handleBindCard = async (e) => {
+    e.preventDefault();
+    if (sharedLocked) return;
+    setError('');
+    let payload = cardParsed;
+    if (!payload && extractPan(cardInput)) {
+      payload = await buildCardTokenPayload(cardInput);
+      setCardInput('');
+    }
+    if (!payload) { setError(t('settings.users.cardNeedSwipe')); return; }
+    setSaving(true);
+    try {
+      await api.post(`/users/${selected.id}/card`, {
+        card_token: payload.card_token,
+        last4: payload.last4,
+        pin: cardPin.trim() || null,
+      }, { _suppressToast: true });
+      toast.success(t('settings.users.cardBoundOk', { last4: payload.last4 }));
+      close(); load();
+    } catch (err) {
+      const msg = err.response?.data?.detail || t('common.error');
+      setError(msg); toast.error(msg);
+    } finally { setSaving(false); }
+  };
+  const handleUnbindCard = async () => {
+    if (sharedLocked || !selected) return;
+    setSaving(true); setError('');
+    try {
+      await api.delete(`/users/${selected.id}/card`, { _suppressToast: true });
+      toast.success(t('settings.users.cardUnboundOk'));
+      close(); load();
+    } catch (err) {
+      const msg = err.response?.data?.detail || t('common.error');
+      setError(msg); toast.error(msg);
+    } finally { setSaving(false); }
   };
 
   const toggleWallet = async (walletId, checked) => {
@@ -381,7 +451,18 @@ export default function UsersTab() {
                     <div className="w-9 h-9 rounded-full bg-indigo-100 text-indigo-700 flex items-center justify-center text-sm font-bold shrink-0">
                       {u.name?.[0]?.toUpperCase()}
                     </div>
-                    <span className="text-sm font-semibold text-slate-800">{u.name}</span>
+                    <div className="min-w-0">
+                      <span className="text-sm font-semibold text-slate-800 block">{u.name}</span>
+                      {u.card_last4 && (
+                        <span className="inline-flex items-center gap-1 mt-0.5 px-1.5 py-0.5 rounded bg-sky-50 text-sky-700 border border-sky-200 text-[10px] font-semibold">
+                          <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <rect x="2" y="5" width="20" height="14" rx="2" strokeWidth="2" />
+                            <path strokeLinecap="round" strokeWidth="2" d="M2 10h20" />
+                          </svg>
+                          •••• {u.card_last4}
+                        </span>
+                      )}
+                    </div>
                   </div>
                 </td>
                 <td className="px-5 py-4 text-sm text-slate-500">{u.phone}</td>
@@ -474,6 +555,12 @@ export default function UsersTab() {
                     <button onClick={() => openPwd(u)} title={t('user.changePassword')} className="p-1.5 text-amber-500 hover:bg-amber-50 rounded-lg transition-colors">
                       <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z" />
+                      </svg>
+                    </button>
+                    <button onClick={() => openCard(u)} title={u.card_last4 ? `${t('settings.users.cardBtn')} (•••• ${u.card_last4})` : t('settings.users.cardBtn')} className={`p-1.5 rounded-lg transition-colors ${u.card_last4 ? 'text-sky-600 bg-sky-50 hover:bg-sky-100' : 'text-sky-500 hover:bg-sky-50'}`}>
+                      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <rect x="2" y="5" width="20" height="14" rx="2" strokeWidth="2" />
+                        <path strokeLinecap="round" strokeWidth="2" d="M2 10h20" />
                       </svg>
                     </button>
                     <button onClick={() => handleDeactivate(u)} title={t('common.delete')} className="p-1.5 text-slate-400 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors">
@@ -639,6 +726,90 @@ export default function UsersTab() {
                 <button type="button" onClick={close} className="flex-1 py-2.5 border border-slate-200 text-slate-600 font-medium text-sm rounded-xl hover:bg-slate-50 transition-colors">{t('common.cancel')}</button>
                 <button type="submit" disabled={saving || sharedLocked} className="flex-1 py-2.5 bg-amber-500 hover:bg-amber-600 disabled:opacity-60 text-white font-semibold text-sm rounded-xl transition-colors">
                   {saving ? '...' : t('common.save')}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ── CARD BIND MODAL ────────────────────────────────── */}
+      {modal === 'card' && selected && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm" onClick={close}>
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md" onClick={e => e.stopPropagation()}>
+            <div className="flex items-center justify-between p-6 border-b border-slate-100">
+              <div>
+                <h3 className="text-lg font-bold text-slate-800">{t('settings.users.cardTitle')}</h3>
+                <p className="text-xs text-slate-500 mt-0.5">{selected.name}</p>
+              </div>
+              <button onClick={close} className="p-2 hover:bg-slate-100 rounded-xl text-slate-400">
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              </button>
+            </div>
+            <form onSubmit={handleBindCard} className="p-6 space-y-4">
+              <p className="text-xs text-slate-600 leading-relaxed bg-slate-50 border border-slate-200 rounded-xl p-3">
+                {t('settings.users.cardSubtitle')}
+              </p>
+              {sharedLocked && <div className="px-4 py-3 bg-amber-50 border border-amber-200 text-amber-800 text-xs rounded-xl">{tf('user.sharedNote', "Bu xodim boshqa korxonalarda ham ishlaydi, shaxsiy ma'lumotlarni faqat o'zi o'zgartiradi")}</div>}
+
+              <div className="flex items-center justify-between px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white">
+                <span className="text-xs font-semibold text-slate-500">{t('settings.users.cardCurrent')}:</span>
+                {selected.card_last4 ? (
+                  <span className="inline-flex items-center gap-1.5 text-xs font-bold text-sky-700 bg-sky-50 px-2.5 py-1 rounded-lg border border-sky-200">
+                    •••• {selected.card_last4}{selected.card_pin_required ? ' · PIN' : ''}
+                  </span>
+                ) : (
+                  <span className="text-xs text-slate-400">{t('settings.users.cardNone')}</span>
+                )}
+              </div>
+
+              <Field label={t('settings.users.cardSwipeLabel')}>
+                <input
+                  type="password"
+                  autoComplete="off"
+                  value={cardInput}
+                  autoFocus={!sharedLocked}
+                  disabled={sharedLocked}
+                  onChange={handleCardInputChange}
+                  onKeyDown={handleCardInputKeyDown}
+                  placeholder={t('settings.users.cardSwipePh')}
+                  className={inp}
+                />
+              </Field>
+
+              {cardParsed && (
+                <div className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-bold">
+                  <span>{t('settings.users.cardReady')}</span>
+                  <span>•••• {cardParsed.last4}</span>
+                </div>
+              )}
+
+              <Field label={t('settings.users.cardPinLabel')}>
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={6}
+                  value={cardPin}
+                  disabled={sharedLocked}
+                  onChange={e => setCardPin(e.target.value.replace(/\D/g, ''))}
+                  placeholder={t('settings.users.cardPinPh')}
+                  className={inp}
+                />
+              </Field>
+
+              {error && <div className="px-4 py-3 bg-red-50 border border-red-200 text-red-600 text-sm rounded-xl">{error}</div>}
+
+              <div className="flex gap-2.5 pt-1">
+                <button type="button" onClick={close} className="px-4 py-2.5 border border-slate-200 text-slate-600 font-medium text-sm rounded-xl hover:bg-slate-50 transition-colors">{t('common.cancel')}</button>
+                {selected.card_last4 && (
+                  <button type="button" disabled={saving || sharedLocked} onClick={handleUnbindCard} className="px-4 py-2.5 bg-red-50 hover:bg-red-100 disabled:opacity-60 text-red-600 font-semibold text-sm rounded-xl border border-red-200 transition-colors">
+                    {t('settings.users.cardUnbind')}
+                  </button>
+                )}
+                <button type="submit" disabled={saving || sharedLocked} className="flex-1 py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white font-semibold text-sm rounded-xl transition-colors">
+                  {saving ? '...' : t('settings.users.cardBind')}
                 </button>
               </div>
             </form>

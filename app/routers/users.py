@@ -6,10 +6,10 @@ from sqlalchemy.orm import Session
 from app.core.audit import log_action
 from app.core.branch_context import _company_branch_id
 from app.core.dependencies import get_current_user, require_roles
-from app.core.security import hash_password
+from app.core.security import hash_password, hash_card_token
 from app.database import get_db
 from app.models.user import User, UserRole, UserStatus
-from app.schemas.user import UserCreate, UserOut, UserPasswordChange, UserUpdate
+from app.schemas.user import UserCardBindRequest, UserCreate, UserOut, UserPasswordChange, UserUpdate
 from app.services.tenant_guards import validate_branch, validate_role
 from app.services.tariff_guard import check_agent_limit, check_courier_limit, check_user_limit
 
@@ -775,6 +775,104 @@ def change_password(
         ip_address=request.client.host if request.client else None,
     )
     db.commit()
+
+
+def _get_card_target_user(db: Session, request: Request, current_user: User, user_id: int) -> User:
+    """Karta biriktirish/uzish uchun maqsadli xodimni oladi va ko'p korxonali T0.38 himoyasini tekshiradi."""
+    from app.models.user_company import UserCompany
+    if current_user.role not in ADMIN_ROLES and current_user.id != user_id:
+        raise HTTPException(status_code=403, detail="Ruxsat berilmagan")
+    user = db.query(User).filter(User.id == user_id).first()
+    if user and current_user.role != UserRole.super_admin:
+        in_company = (
+            user.company_id == current_user.company_id
+            or db.query(UserCompany).filter(
+                UserCompany.user_id == user_id,
+                UserCompany.company_id == current_user.company_id,
+                UserCompany.is_active == True,  # noqa: E712
+            ).first() is not None
+        )
+        if not in_company:
+            user = None
+    if not user:
+        raise HTTPException(status_code=404, detail="Foydalanuvchi topilmadi")
+    if (
+        current_user.role != UserRole.super_admin
+        and user.id != current_user.id
+        and _is_shared_user(db, user, current_user.company_id)
+    ):
+        _deny_shared(db, request, current_user, user, _SHARED_PERSONAL_MSG, {"field": "card"})
+    return user
+
+
+@router.post("/{user_id}/card", response_model=UserOut)
+def bind_user_card(
+    user_id: int,
+    data: UserCardBindRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Xodimga POS MSR bank kartasini xavfsiz (hash + last4) ko'rinishda biriktirish."""
+    user = _get_card_target_user(db, request, current_user, user_id)
+    card_hash = hash_card_token(data.card_token)
+
+    dup = db.query(User.id).filter(User.card_hash == card_hash, User.id != user.id).first()
+    if dup:
+        raise HTTPException(status_code=400, detail="Bu karta allaqachon boshqa xodimga biriktirilgan")
+
+    user.card_hash = card_hash
+    user.card_last4 = data.last4
+    user.card_pin_hash = hash_password(data.pin) if data.pin else None
+
+    log_action(
+        db=db,
+        action="USER_CARD_BIND",
+        entity_type="user",
+        entity_id=user.id,
+        user_id=current_user.id,
+        new_values={"last4": data.last4, "has_pin": bool(data.pin)},
+        ip_address=request.client.host if request.client else None,
+    )
+    db.commit()
+    db.refresh(user)
+    cid = user.company_id if current_user.role == UserRole.super_admin else current_user.company_id
+    return _user_out_for_company(
+        db, user, cid,
+        is_shared=user.id in _shared_user_ids(db, [user], cid),
+    )
+
+
+@router.delete("/{user_id}/card", response_model=UserOut)
+def unbind_user_card(
+    user_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Xodimdan biriktirilgan POS MSR kartani uzish."""
+    user = _get_card_target_user(db, request, current_user, user_id)
+    old_last4 = user.card_last4
+    user.card_hash = None
+    user.card_last4 = None
+    user.card_pin_hash = None
+
+    log_action(
+        db=db,
+        action="USER_CARD_UNBIND",
+        entity_type="user",
+        entity_id=user.id,
+        user_id=current_user.id,
+        old_values={"last4": old_last4} if old_last4 else None,
+        ip_address=request.client.host if request.client else None,
+    )
+    db.commit()
+    db.refresh(user)
+    cid = user.company_id if current_user.role == UserRole.super_admin else current_user.company_id
+    return _user_out_for_company(
+        db, user, cid,
+        is_shared=user.id in _shared_user_ids(db, [user], cid),
+    )
 
 
 @router.delete("/{user_id}", status_code=status.HTTP_204_NO_CONTENT)

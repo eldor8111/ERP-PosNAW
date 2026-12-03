@@ -456,6 +456,11 @@ def _run_auto_migrations(engine):
         "ALTER TABLE bom_items ADD COLUMN IF NOT EXISTS loss_hot_pct NUMERIC(5, 2);",
         # R3: xodim PIN kodi (users jadvali har so'rovda o'qiladi — alembic'siz ham ustun bo'lsin)
         "ALTER TABLE users ADD COLUMN IF NOT EXISTS pin_hash VARCHAR(200);",
+        # POS MSR bank kartasi bilan kirish (faqat HMAC-SHA256 xesh + oxirgi 4 raqam)
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS card_hash VARCHAR(64);",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS card_last4 VARCHAR(4);",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS card_pin_hash VARCHAR(200);",
+        "CREATE UNIQUE INDEX IF NOT EXISTS ix_users_card_hash ON users(card_hash) WHERE card_hash IS NOT NULL;",
         # Dorixona moduli: alembic (d1_3, d3_3) bilan bir xil, server alembic'siz ishga tushsa ham ustunlar bo'lsin
         "ALTER TABLE purchase_orders ADD COLUMN IF NOT EXISTS supplier_invoice_number VARCHAR(100);",
         "ALTER TABLE purchase_orders ADD COLUMN IF NOT EXISTS supplier_invoice_date DATE;",

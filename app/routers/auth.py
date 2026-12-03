@@ -18,6 +18,7 @@ from app.core.security import (  # type: ignore
     create_access_token,
     create_refresh_token,
     decode_token,
+    hash_card_token,
     hash_password,
     verify_password,
 )
@@ -27,7 +28,7 @@ from app.models.branch import Branch  # type: ignore
 from app.models.company import Company  # type: ignore
 from app.models.currency import Currency  # type: ignore
 from app.models.user import User, UserRole, UserStatus  # type: ignore
-from app.schemas.user import LoginRequest, RefreshRequest, TokenResponse, UserOut  # type: ignore
+from app.schemas.user import CardLoginRequest, LoginRequest, RefreshRequest, TokenResponse, UserOut  # type: ignore
 from app.core.limiter import limiter  # type: ignore
 
 router = APIRouter(prefix="/auth", tags=["Auth"])
@@ -819,6 +820,93 @@ def reset_password(request: Request, data: ResetPasswordRequest, db: Session = D
     db.commit()
 
     return {"message": "Parol muvaffaqiyatli yangilandi"}
+
+
+_CARD_PIN_MAX_FAILS = 5
+_CARD_PIN_LOCK_MINUTES = 10
+
+
+def _card_pin_fail_count(db: Session, user_id: int) -> int:
+    from app.models.audit_log import AuditLog
+    edge = (datetime.now(timezone.utc) - timedelta(minutes=_CARD_PIN_LOCK_MINUTES)).replace(tzinfo=None)
+    return (
+        db.query(AuditLog.id)
+        .filter(
+            AuditLog.action == "CARD_PIN_FAIL",
+            AuditLog.entity_id == user_id,
+            AuditLog.created_at >= edge,
+        )
+        .count()
+    )
+
+
+@router.post("/card-login", response_model=TokenResponse)
+@limiter.limit("15/minute")
+def card_login(request: Request, data: CardLoginRequest, db: Session = Depends(get_db)):
+    """POS MSR bank kartasi (SHA-256 token + ixtiyoriy PIN) orqali tizimga kirish / kassir almashish."""
+    ch = hash_card_token(data.card_token)
+    user = db.query(User).filter(User.card_hash == ch, User.status == UserStatus.active).first()
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Karta tizimga biriktirilmagan yoki xodim faol emas",
+        )
+
+    _reject_mobile_role(user.role)
+
+    if user.card_pin_hash:
+        if _card_pin_fail_count(db, user.id) >= _CARD_PIN_MAX_FAILS:
+            raise HTTPException(
+                status_code=429,
+                detail=f"Noto'g'ri PIN ko'p kiritildi — {_CARD_PIN_LOCK_MINUTES} daqiqa kuting",
+            )
+        pin = (data.pin or "").strip()
+        if not pin:
+            return TokenResponse(
+                pin_required=True,
+                user=_user_out_in_company(db, user, user.company_id),
+            )
+        if not verify_password(pin, user.card_pin_hash):
+            log_action(
+                db=db,
+                action="CARD_PIN_FAIL",
+                entity_type="user",
+                entity_id=user.id,
+                user_id=user.id,
+                ip_address=request.client.host if request.client else None,
+            )
+            db.commit()
+            raise HTTPException(status_code=401, detail="PIN kod noto'g'ri")
+
+    # Joriy korxona aniq yuborilgan bo'lsa — shu korxona kontekstida darhol token berish
+    if data.company_id is not None:
+        from app.models.user_company import UserCompany
+        uc = db.query(UserCompany).filter(
+            UserCompany.user_id == user.id,
+            UserCompany.company_id == data.company_id,
+            UserCompany.is_active == True,  # noqa: E712
+        ).first()
+        if uc or user.company_id == data.company_id:
+            role = uc.role if uc else user.role
+            perms = uc.permissions if uc else user.permissions
+            _reject_mobile_role(role)
+            role_val = role.value if hasattr(role, "value") else str(role)
+            access_token = create_access_token({"sub": str(user.id), "role": role_val, "company_id": data.company_id})
+            refresh_token = create_refresh_token(_refresh_claims(user.id, data.company_id))
+            user_out = _user_out_in_company(db, user, data.company_id, role, perms)
+            log_action(
+                db=db,
+                action="LOGIN_CARD",
+                entity_type="user",
+                entity_id=user.id,
+                user_id=user.id,
+                new_values={"company_id": data.company_id, "last4": user.card_last4},
+                ip_address=request.client.host if request.client else None,
+            )
+            db.commit()
+            return TokenResponse(access_token=access_token, refresh_token=refresh_token, user=user_out)
+
+    return _process_login_success(user, db, request, is_otp=False)
 
 # Telegram bog'lash faqat bot ichida (kontakt orqali) amalga oshiriladi:
 # autentifikatsiyasiz /auth/link-telegram endpointi xavfsizlik uchun olib tashlangan (T0.17).
