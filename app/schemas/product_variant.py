@@ -11,6 +11,7 @@ class ProductVariantBase(BaseModel):
     cost_price: Optional[Decimal] = None
     sale_price: Optional[Decimal] = None
     wholesale_price: Optional[Decimal] = None
+    image_url: Optional[str] = None   # o'lcham rasmi
 
 class ProductVariantCreate(ProductVariantBase):
     id: Optional[int] = None

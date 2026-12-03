@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import Column, Integer, String, Numeric, ForeignKey, DateTime
+from sqlalchemy import Column, Integer, String, Numeric, ForeignKey, DateTime, Text
 from sqlalchemy.orm import relationship
 
 from app.database import Base
@@ -18,6 +18,7 @@ class ProductVariant(Base):
     cost_price = Column(Numeric(16, 4), nullable=True)
     sale_price = Column(Numeric(16, 4), nullable=True)
     wholesale_price = Column(Numeric(16, 4), nullable=True)
+    image_url = Column(Text, nullable=True)   # o'lcham rasmi (bo'lmasa tovarning asosiy rasmi)
 
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
     updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc),

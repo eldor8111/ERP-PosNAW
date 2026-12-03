@@ -181,3 +181,33 @@ def test_shared_or_main_barcode_calls_product_without_variant(client, db, t):
     assert len(rows[0]["variants"]) == 2
     rows = cl.get("/api/products/pos-list", params={"search": "LIN40"}).json()   # asosiy shtrix-kod
     assert rows[0]["id"] == t["p"].id and "scanned_variant_id" not in rows[0]
+
+
+def test_variant_image_saved_listed_and_editable(client, db, t):
+    cl = client.login(t["admin"])
+    r = cl.post("/api/products", json={
+        "name": "Bo'yoq", "sku": "BY-1", "barcode": "2000000000501", "cost_price": 1, "sale_price": 30000,
+        "product_type": "variant", "image_url": "/static/uploads/products/main.png",
+        "variants": [{"size": "0,8 kg", "sale_price": 30000, "sku": "BY-1-1", "barcode": "2000000000502",
+                      "image_url": "/static/uploads/products/small.png"},
+                     {"size": "2,5 kg", "sale_price": 80000, "sku": "BY-1-2", "barcode": "2000000000503"}],
+    })
+    assert r.status_code in (200, 201), r.text
+    pid = r.json()["id"]
+    row = _row(client.login(t["cashier"]).get("/api/products/pos-list", params={"search": "BY-1"}).json(), pid)
+    assert row["image_url"] == "/static/uploads/products/main.png"
+    assert [(v["name"], v["image_url"]) for v in row["variants"]] == [("0,8 kg", "/static/uploads/products/small.png"), ("2,5 kg", None)]
+    cl = client.login(t["admin"])
+    full = cl.get(f"/api/products/{pid}").json()
+    assert [v["image_url"] for v in full["variants"]] == ["/static/uploads/products/small.png", None]
+    # tahrirlash: birinchisidan rasm olib tashlanadi, ikkinchisiga qo'yiladi; image_url yuborilmasa o'zgarmaydi
+    vs = full["variants"]
+    payload = [{"id": vs[0]["id"], "size": "0,8 kg", "sku": vs[0]["sku"], "barcode": vs[0]["barcode"], "image_url": ""},
+               {"id": vs[1]["id"], "size": "2,5 kg", "sku": vs[1]["sku"], "barcode": vs[1]["barcode"], "image_url": "/static/uploads/products/big.png"}]
+    assert cl.put(f"/api/products/{pid}", json={"product_type": "parent", "variants": payload}).status_code == 200
+    db.expire_all()
+    assert [v.image_url for v in db.query(ProductVariant).filter_by(product_id=pid).order_by(ProductVariant.id)] == [None, "/static/uploads/products/big.png"]
+    payload = [{k: v for k, v in x.items() if k != "image_url"} for x in payload]
+    assert cl.put(f"/api/products/{pid}", json={"product_type": "parent", "variants": payload}).status_code == 200
+    db.expire_all()
+    assert [v.image_url for v in db.query(ProductVariant).filter_by(product_id=pid).order_by(ProductVariant.id)] == [None, "/static/uploads/products/big.png"]

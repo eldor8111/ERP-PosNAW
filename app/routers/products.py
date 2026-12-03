@@ -326,6 +326,7 @@ def _attach_stock(product: Product, db: Session = None, warehouse_id: int = None
                 cost_price=c.cost_price,
                 sale_price=c.sale_price,
                 wholesale_price=c.wholesale_price,
+                image_url=c.image_url,
             ))
         out.variants = v_out
         # Omborlar bo'yicha qoldiq: har ombor va o'lcham alohida qator (nomi bilan)
@@ -947,6 +948,7 @@ def create_product(
                 cost_price=v.cost_price if v.cost_price is not None else product.cost_price,
                 sale_price=v.sale_price if v.sale_price is not None else product.sale_price,
                 wholesale_price=v.wholesale_price if v.wholesale_price is not None else product.wholesale_price,
+                image_url=(v.image_url or None),
             )
             db.add(child)
             db.flush()
@@ -1222,6 +1224,8 @@ def update_product(
                     child.cost_price = v.cost_price
                     child.wholesale_price = v.wholesale_price
                     child.sale_price = v.sale_price
+                    if "image_url" in v.model_fields_set:
+                        child.image_url = v.image_url or None   # o'lcham rasmi (bo'sh — asosiy rasm)
                     db.query(VariantAttributeValue).filter(VariantAttributeValue.variant_id == child.id).delete()
                     existing_by_id.pop(v.id)
                 else:
@@ -1233,6 +1237,7 @@ def update_product(
                         cost_price=v.cost_price,
                         wholesale_price=v.wholesale_price,
                         sale_price=v.sale_price,
+                        image_url=(v.image_url or None),
                     )
                     db.add(child)
                 

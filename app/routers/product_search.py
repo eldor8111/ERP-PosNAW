@@ -230,6 +230,7 @@ def _variant_extras(db: Session, products, prices: dict, wh_ids, search) -> dict
             "sale_price": float(v.sale_price) if v.sale_price is not None else prices[p.id][0],
             "wholesale_price": float(v.wholesale_price) if v.wholesale_price is not None else prices[p.id][1],
             "barcode": v.barcode,
+            "image_url": v.image_url,   # o'lcham rasmi (null — tovarning asosiy rasmi)
             "sku": v.sku,
             "stock": stock.get(v.id, 0.0),
         })
