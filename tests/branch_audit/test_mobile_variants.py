@@ -169,3 +169,15 @@ def test_edit_form_size_quantity_adjusts_stock_with_movement(client, db, t):
     payload = [dict(b, quantity=-1 if b["id"] == t["v25"].id else None) for b in base]
     r = client.login(t["admin"]).put(f"/api/products/{t['p'].id}", json={"product_type": "parent", "variants": payload})
     assert r.status_code == 400
+
+
+def test_shared_or_main_barcode_calls_product_without_variant(client, db, t):
+    """Asosiy shtrix-kod yoki bir nechta o'lchamda bir xil kod: tovar topiladi, o'lcham tanlanadi (scanned yo'q)."""
+    t["v27"].barcode = t["v25"].barcode     # ikki o'lchamda bir xil kod
+    db.flush()
+    cl = client.login(t["cashier"])
+    rows = cl.get("/api/products/pos-list", params={"search": t["v25"].barcode}).json()
+    assert [r["id"] for r in rows] == [t["p"].id] and "scanned_variant_id" not in rows[0]
+    assert len(rows[0]["variants"]) == 2
+    rows = cl.get("/api/products/pos-list", params={"search": "LIN40"}).json()   # asosiy shtrix-kod
+    assert rows[0]["id"] == t["p"].id and "scanned_variant_id" not in rows[0]

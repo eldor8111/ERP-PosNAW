@@ -29,6 +29,9 @@ const normCard = (s) => String(s || '').replace(/\D/g, '');
 
 /* Mijoz tanlash: T3.8 — serverdagi qidiruv (components/CustomerPicker.jsx); `customers` — oflayn zaxira */
 
+// pos-list o'lchamlari (variantlar): {id, name, sale_price, stock, barcode, sku}
+const posVariants = (p) => (p && Array.isArray(p.variants) ? p.variants.filter(v => v && v.id != null && v.sale_price !== undefined) : []);
+
 export default function PosKassa() {
   const { t } = useLang();
   // Kalit lug'atda bo'lmasa o'zbekcha zaxira matn (T2.12 kalitlari umumiy lug'atga keyin qo'shiladi)
@@ -390,9 +393,9 @@ const navigate = useNavigate();
       x.barcode === code ||
       x.sku === code ||
       (Array.isArray(x.extra_barcodes) && x.extra_barcodes.includes(code))
-    );
+    ) || products.find(x => posVariants(x).some(v => v.barcode === code || v.sku === code));   // o'lcham kodi
     if (p) {
-      scanAdd(p);   // dorixonada eng katta mavjud birlik: quti -> blister -> dona
+      scanAdd(p, code);   // dorixonada eng katta mavjud birlik: quti -> blister -> dona; o'lchamli tovar — o'lcham
       return;
     }
 
@@ -620,6 +623,28 @@ const navigate = useNavigate();
     unitLinePrice(priceFor(p, ctx), p.sale_price, unit);
 
   const addToCart = (p, overrideQty, unitArg, opts = {}) => {
+    // O'lcham (variant): o'z narxi, qoldig'i va variant_id bilan alohida qator
+    const variant = opts.variant || null;
+    if (variant) {
+      setCart(prev => {
+        const idx = prev.findIndex(x => x.product_id === p.id && x.variant_id === variant.id);
+        if (idx >= 0) {
+          const next = [...prev];
+          next[idx].qty_ordered += overrideQty !== undefined ? overrideQty : 1;
+          return next;
+        }
+        return [{
+          product_id: p.id, variant_id: variant.id, product_name: `${p.name} · ${variant.name}`,
+          sku: variant.sku || p.sku || '', unit: p.unit || 'dona',
+          unit_price: Number(variant.sale_price) > 0 ? Number(variant.sale_price) : priceFor(p),
+          discount_type: custDiscountPct() > 0 ? 'pct' : 'sum', discount_val: custDiscountPct(), auto_discount: custDiscountPct() > 0,
+          mxik_code: p.mxik_code || '', package_code: p.parent_code || p.package_code || '', barcode: variant.barcode || p.barcode || '',
+          labels: [], requires_marking: !!p.requires_marking, marking_codes: [], vat_rate_type: p.vat_rate_type || 'nds_12',
+          qty_ordered: overrideQty !== undefined ? overrideQty : 1, max_stock: variant.stock,
+        }, ...prev];
+      });
+      return;
+    }
     // nisbati 1 bo'lgan birlik = asosiy birlik (unit_id yuborilmaydi)
     let unit = unitArg && (Number(unitArg.ratio) || 1) !== 1 ? unitArg : null;
     // Qoldiq yo'q — analoglar avtomatik taklif qilinadi (savatga qo'shish avvalgidek davom etadi)
@@ -681,7 +706,16 @@ const navigate = useNavigate();
   };
   // Skanerda birlik o'zi tanlanadi: quti (omborda butun quti bo'lsa) -> blister -> dona; savatda almashtirish mumkin.
   // Tanlash oynasi faqat kartochka bosilganda (pickOrAdd)
-  const scanAdd = (p) => {
+  const scanAdd = (p, code) => {
+    // O'lchamli tovar: kod aniq bitta o'lchamniki bo'lsa — o'sha o'lcham; asosiy yoki umumiy kod — tanlash oynasi
+    const vs = posVariants(p);
+    if (vs.length) {
+      const c = String(code || '').trim();
+      const hit = c && c !== String(p.barcode || '') ? vs.filter(v => v.barcode === c || v.sku === c) : [];
+      if (hit.length === 1) addToCart(p, undefined, undefined, { variant: hit[0] });
+      else setVariantParent(p);
+      return;
+    }
     const o = pharmacy ? unitOptions(p).find(x => x.unit && !x.skip) : null;
     addToCart(p, undefined, o ? o.unit : undefined);
   };
@@ -1152,6 +1186,7 @@ const navigate = useNavigate();
           const isPackPriceDiff = packMult > 1 && Math.abs(effUnitPrice - Number(c.orig_sale_price || effUnitPrice)) > 0.001;
           return {
             product_id: c.product_id,
+            variant_id: c.variant_id || undefined,   // o'lcham
             quantity: effQty,
             unit_price: effUnitPrice,
             // T3.19: faqat kassir narxni qo'lda o'zgartirgan qator true; aks holda server ro'yxat narxini hal qiladi
@@ -1629,7 +1664,7 @@ const navigate = useNavigate();
               {displayedProducts.map(p => (
                 <button key={p.id}
                   onClick={() => {
-                    if (p.product_type === 'parent') {
+                    if (p.product_type === 'parent' || posVariants(p).length) {
                       setVariantParent(p);
                     } else {
                       pickOrAdd(p);   // P.7: dorixonada quti / blister / dona tanlanadi
@@ -2416,7 +2451,16 @@ const navigate = useNavigate();
               </button>
             </div>
             <div className="p-6 overflow-y-auto grid grid-cols-2 sm:grid-cols-3 gap-4">
-              {products.filter(p => p.parent_code === variantParent.id).map(v => {
+              {posVariants(variantParent).map(v => (
+                <button key={`v${v.id}`} onClick={() => { addToCart(variantParent, undefined, undefined, { variant: v }); setVariantParent(null); }} className="p-4 border border-slate-200 rounded-2xl hover:border-blue-400 hover:bg-blue-50 transition-all text-left flex flex-col gap-2 group">
+                  <span className="font-bold text-slate-700 group-hover:text-blue-700">{v.name}</span>
+                  <div className="flex items-center justify-between text-sm">
+                    <span className="font-bold text-blue-600">{Number(v.sale_price || 0).toLocaleString()} UZS</span>
+                    <span className={Number(v.stock) > 0 ? 'text-slate-500' : 'text-red-500'}>{fmt(v.stock)} {variantParent.unit}</span>
+                  </div>
+                </button>
+              ))}
+              {!posVariants(variantParent).length && products.filter(p => p.parent_code === variantParent.id).map(v => {
                 const size = v.attributes?.find(a => a.key === 'Size' || a.key === "O'lcham")?.value || '';
                 const color = v.attributes?.find(a => a.key === 'Color' || a.key === 'Rang')?.value || '';
                 const label = [size, color].filter(Boolean).join(' | ') || v.name;
@@ -2430,7 +2474,7 @@ const navigate = useNavigate();
                   </button>
                 );
               })}
-              {products.filter(p => p.parent_code === variantParent.id).length === 0 && (
+              {!posVariants(variantParent).length && products.filter(p => p.parent_code === variantParent.id).length === 0 && (
                 <div className="col-span-full py-8 text-center text-slate-400">{t('pos.noVariantsFound')}</div>
               )}
             </div>

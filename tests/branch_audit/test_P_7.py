@@ -94,8 +94,9 @@ def test_scan_picks_largest_unit_card_click_uses_picker():
     s = _read(POS)
     # skaner: asosiy shtrix-kod va serverdan topilgan tovar -> scanAdd (quti -> blister -> dona, tanlash oynasisiz)
     body = s[s.index('const handleScannedCode = (code) => {'):s.index('const scanRef = useRef(null);')]
-    assert 'scanAdd(p);' in body and 'scanAdd(r.data)' in body and 'pickOrAdd(' not in body
-    scan = s[s.index('const scanAdd = (p) => {'):s.index('const confirmUnitPick')]
+    # scanAdd(p, code): kod o'lcham (variant) tanlash uchun ham uzatiladi
+    assert 'scanAdd(p, code);' in body and 'scanAdd(r.data)' in body and 'pickOrAdd(' not in body
+    scan = s[s.index('const scanAdd = (p, code) => {'):s.index('const confirmUnitPick')]
     assert "pharmacy ? unitOptions(p).find(x => x.unit && !x.skip) : null" in scan     # P.13: skip — faqat ochilgan quti
     ulg = _read('frontend/src/pages/admin/UlgurjiSotuv.jsx')
     assert "prod._scanUnit = defaultScanUnit(prod);" in ulg and "const defaultScanUnit = (p) =>" in ulg

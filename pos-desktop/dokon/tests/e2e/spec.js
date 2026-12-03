@@ -652,15 +652,14 @@
     barcode: '4607022802886',
     extra_barcodes: ['4600228028861'],
     extra_product_codes: '["PC460022"]',
-    variants: [{ id: 501, barcode: '4609998887771', sku: 'VAR-AG4' }],
-    labels: [],
+    labels: [],   // variants endi o'lcham (32-bo'lim): bu yerda faqat qo'shimcha kodlar
   });
   await reset(OFF, [agushaExtra()]);
   await scan('4600228028861');
-  await scan('4609998887771');
+  await scan('4607022802886');
   await scan('PC460022');
   ok(byId('search-modal').style.display === 'none' && cart().length === 1 && cart()[0].product_id === 11 && cart()[0].quantity === 3,
-    "extra_barcodes, variant barcode va JSON extra_product_codes: qidiruv oynasisiz avto savatga qo'shildi");
+    "extra_barcodes, asosiy barkod va JSON extra_product_codes: qidiruv oynasisiz avto savatga qo'shildi");
 
   // Keshda yo'q tovar: server list faqat bitta extra_barcodes/raqamli barkod qaytarsa ham qidiruv oynasi ochilmaydi
   await reset(OFF, [bread()]);
@@ -921,6 +920,36 @@
   POS.setPriceMode('retail'); await sleep(20);
   ok(cart()[0]?.unit_price === 55000 && DB.get('priceMode') === 'retail', "chakanaga qaytganda savatdagi narx 55 000");
   POS.clearCart();
+
+  console.log("32) O'lchamli tovar: asosiy shtrix-kod -> o'lcham tanlash, o'lcham kodi -> darhol");
+  const lin = () => ({ id: 61, name: 'Linoleum 4.0', unit: 'm', sale_price: 95000, wholesale_price: 0, stock: 83, barcode: '2009900000001', labels: [],
+    variants: [
+      { id: 601, name: '2,5 m', sale_price: 95000, wholesale_price: null, stock: 40, barcode: '2009900010001', sku: 'L-1' },
+      { id: 602, name: '3 m', sale_price: 115000, wholesale_price: null, stock: 25, barcode: '2009900010002', sku: 'L-2' },
+      { id: 603, name: '3,5 m', sale_price: 135000, wholesale_price: null, stock: 18, barcode: '2009900010003', sku: 'L-3' },
+    ] });
+  await reset(OFF, [lin()]);
+  await POS.handleScan('2009900000001'); await sleep(30);
+  ok(!!byId('variant-pick-overlay') && document.querySelectorAll('#variant-pick-overlay .vp-opt').length === 3 && cart().length === 0,
+    "asosiy shtrix-kod: o'lcham tanlash oynasi (3 ta), savatga hali tushmadi");
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: '2', bubbles: true })); await sleep(150);
+  ok(!byId('variant-pick-overlay') && cart().length === 1 && cart()[0].variant_id === 602 && cart()[0].unit_price === 115000
+     && cart()[0].name === 'Linoleum 4.0 · 3 m', "\"2\" bosildi: 3 m o'z narxida (115 000) savatga");
+  await POS.handleScan('2009900010003'); await sleep(30);
+  ok(!byId('variant-pick-overlay') && cart().length === 2 && cart()[0].variant_id === 603, "o'lchamning o'z kodi: oynasiz darhol (3,5 m)");
+  byId('mix-cash').value = '250000';
+  Stub.calls.create = [];
+  await sellNow();
+  const vs = Stub.calls.create[0]?.items || [];
+  ok(vs.some(i => i.variant_id === 602 && i.unit_price === 115000) && vs.some(i => i.variant_id === 603 && i.unit_price === 135000),
+    "sotuvda har qatorda variant_id va o'lcham narxi");
+  // ikki o'lchamda bir xil kod -> oyna
+  const dup = lin(); dup.variants[1].barcode = dup.variants[0].barcode;
+  await reset(OFF, [dup]);
+  await POS.handleScan('2009900010001'); await sleep(30);
+  ok(!!byId('variant-pick-overlay') && cart().length === 0, "bir xil kodli o'lchamlar: tanlash oynasi");
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await sleep(80);
+  ok(!byId('variant-pick-overlay'), 'Esc: oyna yopildi');
 
   console.log(`\n${pass} ta o'tdi, ${fail} ta xato`);
   console.log(`__DONE__ ${pass} ${fail}`);

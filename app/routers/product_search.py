@@ -234,7 +234,13 @@ def _variant_extras(db: Session, products, prices: dict, wh_ids, search) -> dict
             "stock": stock.get(v.id, 0.0),
         })
         if code and code in (v.barcode or "", v.sku or ""):
-            ex["scanned_variant_id"] = v.id
+            ex.setdefault("_hits", []).append(v.id)
+    # Kod aniq bitta o'lchamniki bo'lsa — o'sha o'lcham; asosiy shtrix-kod yoki bir nechta o'lchamda bir xil
+    # kod — tovar chaqiriladi, o'lcham kassada tanlanadi (scanned_variant_id yo'q)
+    for pid, ex in out.items():
+        hits = ex.pop("_hits", [])
+        if len(hits) == 1 and code != (by_id[pid].barcode or ""):
+            ex["scanned_variant_id"] = hits[0]
     return out
 
 

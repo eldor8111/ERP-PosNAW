@@ -65,7 +65,7 @@ const POS = (() => {
   }
 
   const _OVERLAY_IDS = [
-    'unit-pick-overlay', 'kg-dialog-overlay', 'cart-qty-overlay',
+    'unit-pick-overlay', 'variant-pick-overlay', 'kg-dialog-overlay', 'cart-qty-overlay',
     'analog-overlay', 'rx-overlay', 'retlot-overlay', 'plu-overlay'
   ];
 
@@ -1001,7 +1001,161 @@ const POS = (() => {
 
   // unit: undefined — dorixonada quti/blister tanlash oynasi chiqishi mumkin; null — asosiy birlik (dona);
   // birlik obyekti — shu qadoq birligida (faqat dorixona). qty — qo'shiladigan miqdor (standart 1)
-  function addToCart(productId, unit, qty) {
+  // ── O'lchamli (variantli) tovar: linoleum 2,5 m / 3 m, bo'yoq 0,8 kg / 2,5 kg ─────────────────────
+  // Asosiy (yoki bir nechta o'lchamda bir xil) shtrix-kod skanerlansa tovar chaqiriladi va o'lcham tanlanadi;
+  // o'lchamning o'z kodi skanerlansa — o'sha o'lcham darhol savatga.
+  function _variantsOf(p) { return p && Array.isArray(p.variants) ? p.variants.filter(v => v && v.id != null) : []; }
+  function _variantPrice(p, v) {
+    if (priceMode === 'wholesale') {
+      const w = Number(v.wholesale_price);
+      if (w > 0) return w;
+    }
+    const sp = Number(v.sale_price);
+    return sp > 0 ? sp : _getPrice(p);
+  }
+  // Kod aniq bitta o'lchamniki bo'lsa {p, v}; asosiy shtrix-kod yoki bir nechta o'lchamda bir xil kod — null
+  function _variantByCode(code) {
+    const c = String(code || '').trim();
+    if (!c) return null;
+    let hit = null, n = 0;
+    for (const p of allProducts) {
+      for (const v of _variantsOf(p)) {
+        if (String(v.barcode || '').trim() === c || String(v.sku || '').trim() === c) { hit = { p, v }; n++; }
+      }
+    }
+    if (n !== 1) return null;
+    return String(hit.p.barcode || '').trim() === c ? null : hit;
+  }
+  function _addVariantToCart(p, v, qty) {
+    if (!selectedCustomer) _tryAutoSelectCustomer();
+    const _q = Number(qty) > 0 ? Number(qty) : 1;
+    const activeWid    = DB.get('warehouseId') || null;
+    const activeWhName = DB.get('warehouses', []).find(w => String(w.id) === String(activeWid))?.name || '';
+    const inCart = cart.filter(i => String(i.product_id) === String(p.id) && String(i.variant_id) === String(v.id))
+      .reduce((s, i) => s + i.quantity, 0);
+    if (v.stock != null && _stockBlocked({ ...p, stock: Number(v.stock) }, inCart + _q)) {
+      Toast.error(_t('pos.stock_low', '{name}: omborda yetarli emas (qoldiq {stock})', { name: `${p.name} · ${v.name}`, stock: v.stock }));
+      return;
+    }
+    if (v.stock != null && Number(v.stock) <= 0) {
+      Toast.warning(_t('pos.stock_zero_warn', `⚠️ ${p.name}: qoldig'i tugagan, baribir qo'shildi.`, { name: `${p.name} · ${v.name}` }));
+    }
+    const idx = cart.findIndex(i => String(i.product_id) === String(p.id) && String(i.variant_id) === String(v.id)
+      && String(i.warehouse_id) === String(activeWid));
+    if (idx !== -1) {
+      const ex = cart.splice(idx, 1)[0];
+      ex.quantity += _q;
+      cart.unshift(ex);
+    } else {
+      cart.unshift({
+        product_id:     p.id,
+        variant_id:     v.id,
+        variant_name:   v.name,
+        name:           `${p.name} · ${v.name}`,
+        sku:            v.sku || p.sku || '',
+        unit_price:     _variantPrice(p, v),
+        quantity:       _q,
+        unit:           p.unit || '',
+        warehouse_id:   activeWid,
+        warehouse_name: activeWhName,
+        barcode:        v.barcode || p.barcode || '',
+        spic:           p.mxik_code || p.spic || '',
+        package_code:   String(p.parent_code || p.unit_id || p.package_code || ''),
+        vat_percent:    p.vat_percent ?? null,
+        labels:         [],
+      });
+    }
+    renderCart();
+    calcTotals();
+    setTimeout(() => focusScan(), 50);
+  }
+
+  // O'lcham tanlash oynasi (↑ ↓ tanlash, Enter savatga, 1-9 tez tanlash, Esc bekor)
+  let _variantPickClose = null;
+  function _openVariantPick(p, qty) {
+    if (_variantPickClose) _variantPickClose();
+    const opts = _variantsOf(p);
+    if (!opts.length) return;
+    let sel = 0;
+    const baseName = p.unit || _t('common.unit_pcs', 'dona');
+    const overlay = document.createElement('div');
+    overlay.id = 'variant-pick-overlay';
+    overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:9000;display:flex;align-items:center;justify-content:center;';
+    const draw = () => {
+      overlay.innerHTML = `
+      <div style="background:#fff;border-radius:16px;padding:24px 28px;width:420px;max-height:86vh;display:flex;flex-direction:column;box-shadow:0 24px 60px rgba(0,0,0,.25);">
+        <div style="font-size:11px;font-weight:800;color:#94a3b8;text-transform:uppercase;letter-spacing:.5px;">${_t('pos.variant_pick_hdr', "O'lchamni tanlang")}</div>
+        <div style="font-size:18px;font-weight:800;color:#0f172a;margin:2px 0 14px;">${esc(p.name)}</div>
+        <div style="overflow-y:auto;">
+        ${opts.map((v, i) => `
+          <button type="button" class="vp-opt" data-i="${i}" tabindex="-1"
+            style="width:100%;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:11px 16px;margin-bottom:8px;border-radius:12px;border:2px solid ${i === sel ? '#0560ff' : '#e2e8f0'};background:${i === sel ? '#eef4ff' : '#fff'};cursor:pointer;text-align:left;">
+            <span style="display:flex;align-items:center;gap:10px;">
+              ${i < 9 ? `<kbd style="min-width:22px;height:22px;display:inline-flex;align-items:center;justify-content:center;border-radius:6px;background:#f1f5f9;color:#475569;font-size:12px;font-weight:800;">${i + 1}</kbd>` : ''}
+              <span>
+                <span style="display:block;font-size:16px;font-weight:800;color:#0f172a;">${esc(v.name)}</span>
+                <span style="display:block;font-size:12px;font-weight:600;color:${Number(v.stock) > 0 ? '#64748b' : '#dc2626'};">${_t('pos.stock_short', 'Qoldiq: {val}', { val: fmtNum(Number(v.stock) || 0) + ' ' + esc(baseName) })}</span>
+              </span>
+            </span>
+            <span style="font-size:16px;font-weight:900;color:#0560ff;white-space:nowrap;">${fmt(_variantPrice(p, v))}</span>
+          </button>`).join('')}
+        </div>
+        <div style="font-size:12px;color:#94a3b8;text-align:center;margin-top:6px;">${_t('pos.variant_modal_hint', '↑ ↓ yoki 1-9 tanlash · Enter savatga · Esc bekor')}</div>
+      </div>`;
+    };
+    const close = () => {
+      window.removeEventListener('keydown', onKey, true);
+      overlay.remove();
+      _variantPickClose = null;
+      setTimeout(() => focusScan(), 50);
+    };
+    const confirm = (i) => {
+      const v = opts[i != null ? i : sel];
+      close();
+      if (v) _addVariantToCart(p, v, qty);
+    };
+    let buf = '', last = 0;
+    const onKey = (e) => {
+      const now = Date.now();
+      const fast = now - last < 60;
+      last = now;
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); return; }
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault(); e.stopPropagation();
+        sel = (sel + (e.key === 'ArrowDown' ? 1 : -1) + opts.length) % opts.length;
+        draw();
+        return;
+      }
+      if (e.key === 'Enter') {
+        e.preventDefault(); e.stopPropagation();
+        const code = buf;
+        buf = '';
+        if (code.length >= 3) { close(); setTimeout(() => handleScan(code), 0); return; }   // skaner kodi keldi
+        confirm();
+        return;
+      }
+      if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault(); e.stopPropagation();
+        buf = fast ? buf + e.key : e.key;
+        // qo'lda bosilgan bitta raqam (skaner emas) — tez tanlash
+        if (!fast && /^[1-9]$/.test(e.key) && Number(e.key) <= opts.length) {
+          setTimeout(() => { if (buf === e.key && _variantPickClose === close) confirm(Number(e.key) - 1); }, 80);
+        }
+      }
+    };
+    overlay.addEventListener('click', e => {
+      if (e.target === overlay) { close(); return; }
+      const b = e.target.closest('.vp-opt');
+      if (b) confirm(Number(b.dataset.i));
+    });
+    draw();
+    document.body.appendChild(overlay);
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    window.addEventListener('keydown', onKey, true);
+    _variantPickClose = close;
+  }
+
+  function addToCart(productId, unit, qty, variant) {
     // Mijoz yo'q bo'lsa DBdan tiklash (silent, bloklamaymiz)
     if (!selectedCustomer) _tryAutoSelectCustomer();
 
@@ -1011,6 +1165,12 @@ const POS = (() => {
       p = favs.find(x => x.id === productId);
     }
     if (!p) { Toast.error(_t('pos.no_product', 'Bu tovar mavjud emas')); return; }
+    // O'lchamli tovar: o'lcham berilgan bo'lsa o'sha, aks holda tanlash oynasi
+    if (_variantsOf(p).length) {
+      if (variant) _addVariantToCart(p, variant, qty);
+      else _openVariantPick(p, qty);
+      return;
+    }
 
     // kg/litr mahsulotlar uchun vazn kiritish darchasini ochamiz
     const isKgUnit = isWeightUnit(p.unit);
@@ -2649,6 +2809,11 @@ const POS = (() => {
       const p = allProducts.find(x => x.id == item.product_id)
              || DB.get('favorites_full', []).find(x => x.id == item.product_id);
       if (!p) return;
+      if (item.variant_id) {
+        const v = _variantsOf(p).find(x => String(x.id) === String(item.variant_id));
+        if (v) item.unit_price = _variantPrice(p, v);
+        return;
+      }
       if (item.pack_unit_id) {
         const u = _packUnits(p).find(x => String(x.id) === String(item.pack_unit_id));
         item.unit_price = u ? _unitPrice(p, u) : _getPrice(p) * (item._ratio || 1);
@@ -3230,6 +3395,7 @@ const POS = (() => {
           const effPrice = ratio > 1 ? Math.round((i.unit_price / ratio) * 10000) / 10000 : i.unit_price;
           return {
             product_id:   i.product_id,
+            ...(i.variant_id ? { variant_id: i.variant_id } : {}),   // o'lcham
             quantity:     effQty,
             unit_price:   effPrice,
             ...(ratio > 1 ? { price_manual: true } : {}),
@@ -3720,6 +3886,8 @@ ${fiscalSection}
   function scanAddProduct(p) {
     if (!selectedCustomer) _tryAutoSelectCustomer();
     if (!selectedCustomer && _custRequired()) { Toast.error(_t('pos.select_cust_first', 'Avval mijozni tanlang!')); return; }
+    // O'lchamli tovar (asosiy shtrix-kod): o'lcham tanlanadi
+    if (_variantsOf(p).length) { _openVariantPick(p, 1); return; }
     // Dorixona: skanerda eng katta mavjud birlik o'zi tanlanadi — quti, bo'lmasa blister, bo'lmasa dona
     // (tanlash oynasi faqat qo'lda tanlaganda: F3 qidiruv, sevimlilar)
     const su = _scanUnit(p);
@@ -4018,6 +4186,17 @@ ${fiscalSection}
 
     // 2. Local product cache by barcode (Avval to'liq moslikni tekshiramiz)
     const cleanCode = String(code || '').trim();
+    // 2-. O'lchamning o'z shtrix-kodi (faqat bitta o'lchamniki bo'lsa) — o'lcham darhol savatga
+    const _vh = _variantByCode(cleanCode);
+    if (_vh) {
+      if (!selectedCustomer) _tryAutoSelectCustomer();
+      if (!selectedCustomer && _custRequired()) { Toast.error(_t('pos.select_cust_first', 'Avval mijozni tanlang!')); return; }
+      _addVariantToCart(_vh.p, _vh.v, 1);
+      return;
+    }
+    // bir nechta o'lchamda bir xil kod (asosiy kod bilan teng bo'lmasa ham) — tovar chaqiriladi, o'lcham tanlanadi
+    const _vp = allProducts.find(p => _variantsOf(p).some(v => String(v.barcode || '').trim() === cleanCode));
+    if (_vp && !_exactProdMatch(cleanCode)) { _openVariantPick(_vp, 1); return; }
     const prod = _exactProdMatch(cleanCode);
     if (prod) { scanAddProduct(prod); return; }
 
@@ -5281,6 +5460,7 @@ ${fiscalSection}
           const effPrice = ratio > 1 ? Math.round((i.unit_price / ratio) * 10000) / 10000 : i.unit_price;
           return {
             product_id:   i.product_id,
+            ...(i.variant_id ? { variant_id: i.variant_id } : {}),   // o'lcham
             quantity:     effQty,
             unit_price:   effPrice,
             ...(ratio > 1 ? { price_manual: true } : {}),
@@ -5380,6 +5560,7 @@ ${fiscalSection}
           const effPrice = ratio > 1 ? Math.round((i.unit_price / ratio) * 10000) / 10000 : i.unit_price;
           return {
             product_id: i.product_id,
+            ...(i.variant_id ? { variant_id: i.variant_id } : {}),
             quantity:   effQty,
             unit_price: effPrice,
             ...(ratio > 1 ? { price_manual: true } : {}),
@@ -5571,6 +5752,7 @@ ${fiscalSection}
       // Qaytarishda server birlik qabul qilmaydi — quti/blister qatori asosiy birlikka (dona) o'tkaziladi
       items: cart.map((i, k) => ({
         product_id: i.product_id,
+        ...(i.variant_id ? { variant_id: i.variant_id } : {}),   // o'lcham qoldig'iga qaytadi
         quantity:   i.quantity * (i._ratio || 1),
         unit_price: i._ratio ? i.unit_price / i._ratio : i.unit_price,
         // Dorixona: yangi partiya seriyasi va muddati; qaytayotgan markirovka kodlari
