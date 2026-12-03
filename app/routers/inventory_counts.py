@@ -51,6 +51,26 @@ def _load_count(db: Session, count_id: int, company_id: Optional[int] = None) ->
     return q.first()
 
 
+def _list_out(db: Session, count_id: int, company_id: Optional[int]) -> InventoryCountListOut:
+    """Amal javobi: faqat sarlavha + qatorlar soni (barcha qatorlar/mahsulotlarni yuklamasdan)."""
+    from sqlalchemy import func
+    q = db.query(InventoryCount).options(joinedload(InventoryCount.warehouse)).filter(InventoryCount.id == count_id)
+    if company_id is not None:
+        q = q.filter(InventoryCount.warehouse_id.in_(db.query(Warehouse.id).filter(Warehouse.company_id == company_id)))
+    c = q.first()
+    if not c:
+        raise HTTPException(status_code=404, detail="Inventarizatsiya topilmadi")
+    n = db.query(func.count(InventoryCountItem.id)).filter(InventoryCountItem.count_id == count_id).scalar() or 0
+    return InventoryCountListOut(
+        id=c.id,
+        number=c.number,
+        warehouse_name=c.warehouse.name,
+        status=c.status,
+        created_at=c.created_at,
+        item_count=n,
+    )
+
+
 def _build_count_out(c: InventoryCount) -> InventoryCountOut:
     return InventoryCountOut(
         id=c.id,
@@ -180,17 +200,7 @@ def start_count(
     cid = _write_cid(current_user)
     start_inventory_count(db, count_id, cid)
     db.commit()
-    c = _load_count(db, count_id, cid)
-    if not c:
-        raise HTTPException(status_code=404, detail="Inventarizatsiya topilmadi")
-    return InventoryCountListOut(
-        id=c.id,
-        number=c.number,
-        warehouse_name=c.warehouse.name,
-        status=c.status,
-        created_at=c.created_at,
-        item_count=len(c.items),
-    )
+    return _list_out(db, count_id, cid)
 
 
 @router.post("/{count_id}/items", response_model=InventoryCountListOut)
@@ -203,17 +213,7 @@ def update_items(
     cid = _write_cid(current_user)
     update_count_items(db, count_id, items, current_user.id, cid)
     db.commit()
-    c = _load_count(db, count_id, cid)
-    if not c:
-        raise HTTPException(status_code=404, detail="Inventarizatsiya topilmadi")
-    return InventoryCountListOut(
-        id=c.id,
-        number=c.number,
-        warehouse_name=c.warehouse.name,
-        status=c.status,
-        created_at=c.created_at,
-        item_count=len(c.items),
-    )
+    return _list_out(db, count_id, cid)
 
 
 @router.post("/{count_id}/finalize", response_model=InventoryCountListOut)
@@ -226,17 +226,7 @@ def finalize_count(
     cid = _write_cid(current_user)
     finalize_inventory_count(db, count_id, current_user.id, cid)
     db.commit()
-    c = _load_count(db, count_id, cid)
-    if not c:
-        raise HTTPException(status_code=404, detail="Inventarizatsiya topilmadi")
-    return InventoryCountListOut(
-        id=c.id,
-        number=c.number,
-        warehouse_name=c.warehouse.name,
-        status=c.status,
-        created_at=c.created_at,
-        item_count=len(c.items),
-    )
+    return _list_out(db, count_id, cid)
 
 
 @router.post("/{count_id}/revert", response_model=InventoryCountListOut)

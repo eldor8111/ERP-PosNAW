@@ -43,10 +43,9 @@ def open_count_conflict(existing: InventoryCount) -> HTTPException:
 
 def _stock_qty_map(db: Session, warehouse_id: int) -> dict:
     """Ombordagi joriy qoldiqlar: {(product_id, variant_id): quantity}."""
-    return {
-        (s.product_id, s.variant_id): s.quantity
-        for s in db.query(StockLevel).filter(StockLevel.warehouse_id == warehouse_id).all()
-    }
+    rows = (db.query(StockLevel.product_id, StockLevel.variant_id, StockLevel.quantity)
+            .filter(StockLevel.warehouse_id == warehouse_id).all())
+    return {(pid, vid): qty for pid, vid, qty in rows}
 
 
 def get_company_count(db: Session, count_id: int, company_id: Optional[int],
@@ -104,7 +103,7 @@ def create_inventory_count(db: Session, data, user_id: int, company_id: Optional
         return count
 
     # Load ALL active (non-deleted) products; filter by category if partial count
-    products_q = db.query(Product).filter(
+    products_q = db.query(Product.id).filter(
         Product.is_deleted == False,
         Product.status == "active",
         Product.product_type != "sell",
@@ -112,38 +111,40 @@ def create_inventory_count(db: Session, data, user_id: int, company_id: Optional
     )
     if data.category_ids:
         products_q = products_q.filter(Product.category_id.in_(data.category_ids))
-    products = products_q.order_by(Product.name).all()
-    product_ids = [p.id for p in products]
+    # faqat id kerak (to'liq Product obyektlarini yuklash minglab tovarda sekin edi)
+    product_ids = [pid for (pid,) in products_q.order_by(Product.name).all()]
 
     # Variantli mahsulotlarda har bir variant alohida sanaladi
     from app.models.product_variant import ProductVariant
     variants_by_product: dict = {}
     if product_ids:
-        for v in db.query(ProductVariant).filter(ProductVariant.product_id.in_(product_ids)).all():
-            variants_by_product.setdefault(v.product_id, []).append(v)
+        vrows = (db.query(ProductVariant.id, ProductVariant.product_id)
+                 .filter(ProductVariant.product_id.in_(product_ids)).order_by(ProductVariant.id).all())
+        for vid, vpid in vrows:
+            variants_by_product.setdefault(vpid, []).append(vid)
 
     # Build a map of existing stock levels for this warehouse, keyed by (product_id, variant_id)
     stock_map = _stock_qty_map(db, data.warehouse_id)
 
     items_to_insert = []
-    for product in products:
-        variants = variants_by_product.get(product.id)
+    for pid in product_ids:
+        variants = variants_by_product.get(pid)
         if variants:
-            for v in variants:
+            for vid in variants:
                 items_to_insert.append({
                     "count_id": count.id,
-                    "product_id": product.id,
-                    "variant_id": v.id,
-                    "system_qty": stock_map.get((product.id, v.id), 0),
+                    "product_id": pid,
+                    "variant_id": vid,
+                    "system_qty": stock_map.get((pid, vid), 0),
                     "counted_qty": None,
                     "variance": None,
                 })
         else:
             items_to_insert.append({
                 "count_id": count.id,
-                "product_id": product.id,
+                "product_id": pid,
                 "variant_id": None,
-                "system_qty": stock_map.get((product.id, None), 0),
+                "system_qty": stock_map.get((pid, None), 0),
                 "counted_qty": None,
                 "variance": None,
             })
@@ -184,21 +185,19 @@ def update_count_items(db: Session, count_id: int, items_data: list, user_id: in
     owner_company_id = company_id
     if owner_company_id is None:
         owner_company_id = db.query(Warehouse.company_id).filter(Warehouse.id == count.warehouse_id).scalar()
+    # Har qator uchun alohida so'rov o'rniga ikkita so'rov (UI har saqlashda barcha qatorlarni yuboradi)
+    req_pids = {item_data.product_id for item_data in items_data}
+    req_vids = {getattr(item_data, 'variant_id', None) for item_data in items_data} - {None}
+    own_pids = {pid for (pid,) in db.query(Product.id).filter(
+        Product.id.in_(req_pids), Product.company_id == owner_company_id).all()} if req_pids else set()
+    variant_owner = dict(db.query(ProductVariant.id, ProductVariant.product_id)
+                         .filter(ProductVariant.id.in_(req_vids)).all()) if req_vids else {}
     for item_data in items_data:
-        prod_ok = db.query(Product.id).filter(
-            Product.id == item_data.product_id,
-            Product.company_id == owner_company_id,
-        ).first()
-        if not prod_ok:
+        if item_data.product_id not in own_pids:
             raise HTTPException(status_code=404, detail=f"Mahsulot ID={item_data.product_id} topilmadi")
         v_id = getattr(item_data, 'variant_id', None)
-        if v_id is not None:
-            var_ok = db.query(ProductVariant.id).filter(
-                ProductVariant.id == v_id,
-                ProductVariant.product_id == item_data.product_id,
-            ).first()
-            if not var_ok:
-                raise HTTPException(status_code=404, detail=f"Mahsulot ID={item_data.product_id} topilmadi")
+        if v_id is not None and variant_owner.get(v_id) != item_data.product_id:
+            raise HTTPException(status_code=404, detail=f"Mahsulot ID={item_data.product_id} topilmadi")
 
     # Block sell products
     product_ids = [item.product_id for item in items_data]
@@ -252,14 +251,19 @@ def finalize_inventory_count(db: Session, count_id: int, user_id: int,
         raise HTTPException(status_code=400, detail="Faqat jarayondagi inventarizatsiyani yakunlash mumkin")
 
     audit_diffs = []
+    # Tarkibiy (sell / konversiya natijasi) mahsulotlar bitta so'rov bilan — har qator uchun 2 ta so'rov edi
+    counted_pids = {item.product_id for item in count.items if item.counted_qty is not None}
+    skip_pids: set = set()
+    if counted_pids:
+        skip_pids = {pid for (pid,) in db.query(Product.id).filter(
+            Product.id.in_(counted_pids), Product.product_type == "sell").all()}
+        skip_pids |= {pid for (pid,) in db.query(ProductConversion.sell_product_id).filter(
+            ProductConversion.sell_product_id.in_(counted_pids)).all()}
     for item in count.items:
         if item.counted_qty is None:
             continue
 
-        prod = db.query(Product).filter(Product.id == item.product_id).first()
-        if prod and (prod.product_type == "sell" or db.query(ProductConversion).filter(
-            ProductConversion.sell_product_id == item.product_id
-        ).first()):
+        if item.product_id in skip_pids:
             continue  # Tarkibiy mahsulot qoldig'i reviziya qilinmaydi
 
         # Sanash paytidagi qoldiqqa nisbatan farq (delta): oradagi sotuv/kirimlar saqlanadi

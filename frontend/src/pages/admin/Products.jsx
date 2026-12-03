@@ -508,6 +508,8 @@ export default function Products() {
 
   // api.get('/mxik/barcode/4780068020047').then(r => console.log(r.data)).catch((err) => { toast.error(err.response?.data?.detail || err.message || "Xatolik yuz berdi") });
 
+  const loadSeq = useRef(0);
+  const searchMounted = useRef(false);
   const loadProducts = useCallback(() => {
     setLoading(true);
     const params = new URLSearchParams();
@@ -532,8 +534,10 @@ export default function Products() {
     }
     params.append('limit', String(limit));
     params.append('skip', String((page - 1) * limit));
+    const seq = ++loadSeq.current;   // eski (sekin) javob yangisining ustiga yozilmasin
     api.get('/products/paginated?' + params.toString())
       .then(r => {
+        if (seq !== loadSeq.current) return;
         setProducts(r.data.items);
         setTotalRecords(r.data.total);
         setTotalActive(r.data.total_active || 0);
@@ -544,8 +548,8 @@ export default function Products() {
         setSelectedIds([]);
         loadBarcodeLimit();
       })
-      .catch((err) => { toast.error(err.response?.data?.detail || err.message || "Xatolik yuz berdi") })
-      .finally(() => setLoading(false));
+      .catch((err) => { if (seq === loadSeq.current) toast.error(err.response?.data?.detail || err.message || "Xatolik yuz berdi") })
+      .finally(() => { if (seq === loadSeq.current) setLoading(false); });
   }, [search, filterCat, filterStatus, filterWarehouse, filterBranch, filterMeasure, filterStock, sortBy, sortOrder, limit, page, loadBarcodeLimit, pharmacyOn, filterSubstance, filterManufacturer, filterRx, filterControl, restOn, filterKind]);
 
   // Filter yoki saralash o'zgarganda 1-sahifaga qaytish
@@ -570,6 +574,8 @@ export default function Products() {
   }, [activeTab, page, filterCat, filterStatus, filterWarehouse, filterBranch, filterMeasure, filterStock, sortBy, sortOrder, limit, loadMarketplaceProducts, pharmacyOn, filterSubstance, filterManufacturer, filterRx, filterControl, filterKind]);
 
   useEffect(() => {
+    // birinchi ochilishda ro'yxatni yuqoridagi effekt yuklaydi (aks holda sahifa ikki marta yuklanardi)
+    if (!searchMounted.current) { searchMounted.current = true; return; }
     if (activeTab !== 'products') return;
     const t = setTimeout(() => loadProducts(), 400);
     return () => clearTimeout(t);

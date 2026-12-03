@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 import httpx
+from starlette.concurrency import run_in_threadpool  # type: ignore
 from fastapi import APIRouter, Depends, HTTPException, Request, status  # type: ignore
 from pydantic import BaseModel, field_validator  # type: ignore
 import re
@@ -534,7 +535,8 @@ async def login(request: Request, data: LoginRequest, db: Session = Depends(get_
     try:
         user, normalized_phone = get_active_user_by_phone(db, data.phone)
 
-        if not user or not verify_password(data.password, user.hashed_password):
+        # bcrypt ~0.2 s: event loop'ni (shu worker'dagi barcha so'rovlarni) to'xtatmasligi uchun alohida oqimda
+        if not user or not await run_in_threadpool(verify_password, data.password, user.hashed_password):
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Telefon yoki parol noto'g'ri",

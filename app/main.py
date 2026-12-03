@@ -710,6 +710,14 @@ async def lifespan(app: FastAPI):
             scheduler_task = asyncio.create_task(run_as_leader("scheduler", start_scheduler))
         if env_flag("ENABLE_ADMIN_BOT") == "1":
             admin_bot_task = asyncio.create_task(run_as_leader("admin_bot", run_admin_bot_polling))
+    # Qotishlarga qarshi: ishga tushishdagi ~700 ming obyekt (modullar, mapperlar, sxemalar) GC'dan chiqariladi.
+    # Aks holda to'liq (gen2) GC har safar ularni aylanib ~0.3-0.7 s butun jarayonni (barcha so'rovlarni) to'xtatadi.
+    import gc
+    gc.collect()
+    gc.freeze()
+    gc.set_threshold(10000, 20, 20)   # yosh obyektlar uchun kamroq, qisqa yig'ishlar
+    # birinchi so'rovlarda yuklangan (lazy) modullar ham 2 daqiqadan keyin muzlatiladi
+    asyncio.get_running_loop().call_later(120, gc.freeze)
     yield
     # Clean shutdown
     for task in [scheduler_task, admin_bot_task]:
