@@ -115,3 +115,27 @@ def test_simple_product_converted_to_variants_keeps_stock(client, db, t):
     db.expire_all()
     assert db.query(ProductVariant).filter_by(product_id=p.id).count() == 3
     assert [(s.variant_id, float(s.quantity)) for s in db.query(StockLevel).filter_by(product_id=p.id)] == [(vs[0].id, 7.0)]
+
+
+def test_web_edit_form_gets_sizes_and_resave_keeps_variants(client, db, t):
+    """Saytdagi tahrirlash: tovar ochilganda o'lcham/rang keladi, forma qaytarganini saqlash o'lchamlarni o'chirmaydi."""
+    cl = client.login(t["admin"])
+    r = cl.post("/api/products", json={
+        "name": "Plintus", "sku": "PL-1", "barcode": "2000000000401", "cost_price": 1, "sale_price": 18000,
+        "product_type": "variant", "initial_warehouse_id": t["wh"].id,
+        "variants": [{"color": "Oq", "sale_price": 18000, "quantity": 5, "sku": "PL-1-1", "barcode": "2000000000402"},
+                     {"size": "3 m", "color": "Kulrang", "sale_price": 19000, "quantity": 0, "sku": "PL-1-2", "barcode": "2000000000403"}],
+    })
+    assert r.status_code in (200, 201), r.text
+    pid = r.json()["id"]
+    full = cl.get(f"/api/products/{pid}").json()
+    got = sorted((v["color"], v["size"], float(v["sale_price"])) for v in full["variants"])
+    assert got == [("Kulrang", "3 m", 19000.0), ("Oq", None, 18000.0)]
+    # forma (fillFormFromProduct) shu ma'lumotni qaytarib yuboradi
+    payload = [{"id": v["id"], "size": v["size"] or "", "color": v["color"] or "", "sku": v["sku"], "barcode": v["barcode"],
+                "sale_price": v["sale_price"], "cost_price": v["cost_price"], "wholesale_price": v["wholesale_price"]}
+               for v in full["variants"]]
+    r = cl.put(f"/api/products/{pid}", json={"product_type": full["product_type"], "variants": payload})
+    assert r.status_code == 200, r.text
+    db.expire_all()
+    assert db.query(ProductVariant).filter_by(product_id=pid).count() == 2

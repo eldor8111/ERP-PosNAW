@@ -604,6 +604,13 @@ export default function Products() {
     status: p.status,
     requires_marking: !!p.requires_marking,
     product_type: (p.conversion || p.product_type === 'sell') ? 'sell' : (p.product_type || 'stock'),
+    // O'lchamlar (variantlar): avval formaga yuklanmasdi — tahrirlashda ro'yxat bo'sh ko'rinardi
+    variants: (p.variants || []).map(v => ({
+      id: v.id, size: v.size || '', color: v.color || '', sku: v.sku || '', barcode: v.barcode || '',
+      cost_price: v.cost_price != null ? String(Number(v.cost_price)) : '',
+      wholesale_price: v.wholesale_price != null ? String(Number(v.wholesale_price)) : '',
+      sale_price: v.sale_price != null ? String(Number(v.sale_price)) : '',
+    })),
     conversion_source_id: p.conversion?.source_product_id || '',
     conversion_source_name: p.conversion?.source_product_name || '',
     conversion_ratio: p.conversion?.ratio ?? 1,

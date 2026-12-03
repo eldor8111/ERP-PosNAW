@@ -25,3 +25,19 @@ class ProductVariant(Base):
 
     product = relationship("Product", back_populates="variants")
     attribute_values = relationship("VariantAttributeValue", back_populates="variant", cascade="all, delete-orphan")
+
+    def _attr(self, names):
+        for vav in self.attribute_values or []:
+            av = vav.attribute_value
+            if av is not None and av.attribute is not None and av.attribute.name in names:
+                return av.value
+        return None
+
+    # Saytdagi tahrirlash formasi uchun (ProductVariantOut.size/color): atributlardan olinadi
+    @property
+    def size(self):
+        return self._attr(("O'lcham", "Size"))
+
+    @property
+    def color(self):
+        return self._attr(("Rang", "Color"))
