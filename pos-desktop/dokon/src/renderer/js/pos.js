@@ -2331,6 +2331,53 @@ const POS = (() => {
     }
   }
 
+  // ── Savatdagi yumaloq tovar rasmi (Telegram kontaktidagidek): rasm bo'lsa rasm, bo'lmasa bosh harflar ──
+  const _AVA_COLORS = ['#e17076', '#faa774', '#a695e7', '#7bc862', '#6ec9cb', '#65aadd', '#ee7aae'];
+  const _thumbs = new Map();   // to'liq URL -> data: URL | '' (rasm yo'q) | Promise
+  function _imgFullUrl(src) {
+    const s = String(src || '').trim();
+    if (!s || /^data:/i.test(s)) return s;
+    if (/^https?:\/\//i.test(s)) return s;
+    const api = String(DB.get('apiUrl', 'https://savdo.e-code.uz/api') || '');
+    let origin = 'https://savdo.e-code.uz';
+    try { origin = new URL(api).origin; } catch {}
+    return origin + (s.startsWith('/') ? s : '/' + s);
+  }
+  function _initials(name) {
+    const words = String(name || '').replace(/[^\p{L}\p{N}\s]/gu, ' ').trim().split(/\s+/).filter(Boolean);
+    return ((words[0] || '?')[0] + (words[1] ? words[1][0] : '')).toUpperCase();
+  }
+  function _avatarHtml(item, prod) {
+    const key = Number(item.product_id) || String(item.name || '').length;
+    const color = _AVA_COLORS[Math.abs(key) % _AVA_COLORS.length];
+    const url = _imgFullUrl((prod && prod.image_url) || item.image_url);
+    const cached = url ? _thumbs.get(url) : '';
+    const img = typeof cached === 'string' && cached ? `<img src="${esc(cached)}" alt="">` : '';
+    return `<span class="ci-ava${img ? ' has-img' : ''}" style="background:${color}"${url && !img ? ` data-img="${esc(url)}"` : ''}>` +
+      `${img || esc(_initials(item.name))}</span>`;
+  }
+  // Rasmlar asosiy jarayondan (yuklab, kichraytirib, keshlab) olinadi; kelgach shu URL dagi barcha doiralar yangilanadi
+  function _hydrateAvatars(root) {
+    const api = window.electron && window.electron.img;
+    if (!api || !root) return;
+    root.querySelectorAll('.ci-ava[data-img]').forEach(el => {
+      const url = el.getAttribute('data-img');
+      if (/^data:/i.test(url)) { _thumbs.set(url, url); }
+      if (!_thumbs.has(url)) {
+        _thumbs.set(url, api.thumb(url).then(d => { _thumbs.set(url, d || ''); return d || ''; }, () => { _thumbs.delete(url); return ''; }));
+      }
+      Promise.resolve(_thumbs.get(url)).then(d => {
+        if (!d) return;
+        document.querySelectorAll('.ci-ava[data-img]').forEach(a => {
+          if (a.getAttribute('data-img') !== url) return;
+          a.removeAttribute('data-img');
+          a.classList.add('has-img');
+          a.innerHTML = `<img src="${esc(d)}" alt="">`;
+        });
+      });
+    });
+  }
+
   function renderCart() {
     _draft = null;
     const el = document.getElementById('cart-items');
@@ -2389,8 +2436,10 @@ const POS = (() => {
           <button class="ci-del" onclick="POS.removeItem(${i})" tabindex="-1" title="O'chirish"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
         </td>
         <td class="ci-main">
+          <div class="ci-line">${_avatarHtml(item, _prod)}<div class="ci-text">
           <div class="ci-name">${esc(item.name)}${mkBadge}</div>
           <div class="ci-meta"><span class="ci-price">${fmtNum(item.unit_price)} / ${esc(item.unit || 'ta')}${packHint}</span>${weightBtn}${whBadge}${unitSel}${expHtml}${analogBtn}${rxBtn}</div>
+          </div></div>
         </td>
         <td class="ci-qty-cell">
           <div class="scc-qty-controls">
@@ -2419,6 +2468,7 @@ const POS = (() => {
       </tr>
       `;
     }).join('');
+    _hydrateAvatars(el);
 
     document.getElementById('pos-sell-btn').disabled = false;
   }

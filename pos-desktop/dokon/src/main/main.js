@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, Menu, dialog, safeStorage } = require('electron');
+const { app, BrowserWindow, ipcMain, Menu, dialog, safeStorage, nativeImage } = require('electron');
 Menu.setApplicationMenu(null);
 const path = require('path');
 const os   = require('os');
@@ -92,6 +92,54 @@ ipcMain.handle('net:fetch', async (_e, url, opts) => {
   } catch (e) {
     return { error: e.name === 'AbortError' ? 'timeout' : 'network', message: e.message };
   } finally { clearTimeout(timer); }
+});
+
+// ── Tovar rasmi (savatdagi yumaloq rasm): asosiy jarayon yuklaydi, 96 px ga kichraytiradi va diskda keshlaydi ──
+// Renderer tarmoqqa chiqmaydi (CSP: img-src 'self' data:) — rasm data: URL bo'lib qaytadi; internetsiz ham keshdan.
+const _thumbMem = new Map();      // url -> data URL | '' (yuklab bo'lmadi)
+const _thumbBusy = new Map();     // url -> Promise
+const THUMB_PX = 96;
+const THUMB_MAX_BYTES = 8 * 1024 * 1024;
+function _thumbFile(url) {
+  const h = require('crypto').createHash('sha1').update(url).digest('hex');
+  return path.join(basePath, 'img-cache', h + '.png');
+}
+async function _makeThumb(url) {
+  const file = _thumbFile(url);
+  try { return 'data:image/png;base64,' + fs.readFileSync(file).toString('base64'); } catch (e) { /* keshda yo'q */ }
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 10000);
+  try {
+    const res = await fetch(url, { signal: ctrl.signal });
+    if (!res.ok || !/^image\//i.test(res.headers.get('content-type') || 'image/')) return '';
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (!buf.length || buf.length > THUMB_MAX_BYTES) return '';
+    let img = nativeImage.createFromBuffer(buf);
+    if (img.isEmpty()) return '';      // nativeImage o'qiy olmaydigan format (masalan webp) — bosh harflar qoladi
+    const { width, height } = img.getSize();
+    const k = THUMB_PX / Math.max(1, Math.min(width, height));
+    if (k < 1) img = img.resize({ width: Math.round(width * k), height: Math.round(height * k), quality: 'good' });
+    const png = img.toPNG();
+    try { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, png); } catch (e) { /* kesh ixtiyoriy */ }
+    return 'data:image/png;base64,' + png.toString('base64');
+  } catch (e) {
+    return null;                       // tarmoq xatosi — keyinroq qayta urinish mumkin (eslab qolinmaydi)
+  } finally { clearTimeout(timer); }
+}
+ipcMain.handle('img:thumb', async (_e, url) => {
+  let u;
+  try { u = new URL(String(url)); } catch (e) { return ''; }
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') return '';
+  const key = u.toString();
+  if (_thumbMem.has(key)) return _thumbMem.get(key);
+  if (!_thumbBusy.has(key)) {
+    _thumbBusy.set(key, _makeThumb(key).then((r) => {
+      if (r !== null) _thumbMem.set(key, r);
+      _thumbBusy.delete(key);
+      return r || '';
+    }));
+  }
+  return _thumbBusy.get(key);
 });
 
 // ── Avtomatik yangilanish (ixtiyoriy: Sozlamalar -> Yangilanish da server manzili kiritilganda) ──

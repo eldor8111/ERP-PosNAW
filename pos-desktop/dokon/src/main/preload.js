@@ -13,6 +13,9 @@ contextBridge.exposeInMainWorld('electron', {
   net: {
     fetch: (url, opts) => ipcRenderer.invoke('net:fetch', url, opts),
   },
+  img: {
+    thumb: (url) => ipcRenderer.invoke('img:thumb', url),   // tovar rasmi: kichik data: URL ('' — yo'q)
+  },
   updater: {
     check:   () => ipcRenderer.invoke('update:check'),
     state:   () => ipcRenderer.invoke('update:state'),

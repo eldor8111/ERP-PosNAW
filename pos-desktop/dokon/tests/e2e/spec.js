@@ -872,6 +872,31 @@
 
   posPg.classList.remove('active');
 
+  console.log("30) Savatda tovar nomi oldida yumaloq rasm (rasm yo'q bo'lsa bosh harflar)");
+  const thumbCalls = [];
+  window.electron = { img: { thumb: async (u) => { thumbCalls.push(u); return 'data:image/png;base64,iVBORw0KGgo='; } } };
+  await reset(OFF, [
+    { id: 41, name: 'Hayot emulsiya eco', unit: 'dona', sale_price: 210000, stock: 5, labels: [], image_url: '/static/uploads/products/a.jpg' },
+    { id: 42, name: 'Bosch ventilyator', unit: 'dona', sale_price: 180000, stock: 5, labels: [] },
+  ]);
+  POS.addToCart(42); await sleep(20);
+  let avas = [...document.querySelectorAll('#cart-items .ci-ava')];
+  ok(avas.length === 1 && avas[0].textContent.trim() === 'BV' && !avas[0].querySelector('img') && avas[0].style.background !== '',
+    "rasmsiz tovar: rangli doirada bosh harflar (BV)");
+  POS.addToCart(41); await sleep(40);
+  avas = [...document.querySelectorAll('#cart-items .ci-ava')];
+  const withImg = avas.find(a => a.querySelector('img'));
+  ok(thumbCalls[0] === 'https://savdo.e-code.uz/static/uploads/products/a.jpg' && withImg
+     && withImg.querySelector('img').src.startsWith('data:image/png') && withImg.classList.contains('has-img'),
+    "rasmli tovar: to'liq manzil asosiy jarayondan so'raldi, doirada rasm ko'rindi");
+  const r1 = withImg.getBoundingClientRect();
+  ok(Math.round(r1.width) === 38 && Math.round(r1.height) === 38 && getComputedStyle(withImg).borderRadius === '50%',
+    'doira 38x38, to\'liq yumaloq');
+  POS.renderCart(); await sleep(20);
+  ok(thumbCalls.length === 1 && document.querySelectorAll('#cart-items .ci-ava img').length === 1,
+    "qayta chizilganda rasm keshdan (qayta so'ralmaydi)");
+  delete window.electron;
+
   console.log(`\n${pass} ta o'tdi, ${fail} ta xato`);
   console.log(`__DONE__ ${pass} ${fail}`);
 })().catch(e => { console.log('SINOV XATOSI: ' + (e && (e.stack || e.message) || e)); console.log('__DONE__ 0 1'); });
