@@ -22,7 +22,7 @@ from app.services.loyalty_service import (
 from app.services.sale_cash import build_sale_payment_entries, post_sale_payments, reverse_sale_payments
 from app.services.sale_delete import cancel_sale_effects
 from app.services.sale_helpers import (
-    resolve_item_pricing, apply_sale_branch_filter, resolve_txn_branch, assert_sale_items_one_branch,
+    resolve_item_pricing, sale_item_variant, apply_sale_branch_filter, resolve_txn_branch, assert_sale_items_one_branch,
     _warehouse_branch_id, SALE_WAREHOUSE_BRANCH_CHANGE,
 )
 from app.services.batch_allocator import deduct_sale_item, tashkent_today
@@ -356,7 +356,8 @@ def update_sale(db: Session, sale_id: int, data, current_user: User) -> Sale:
 
             unit_price, discount, _price_src = resolve_item_pricing(
                 _price_item, product, _customer_price, _customer, current_user,
-                branch_price=_pricing_ctx.branch_price(item_d.product_id, getattr(item_d, "variant_id", None)))
+                branch_price=_pricing_ctx.branch_price(item_d.product_id, getattr(item_d, "variant_id", None)),
+                variant=sale_item_variant(db, product, item_d))
             _unit_level_price = None
             if _unit_ctx is not None:
                 # CD.1 (create_sale bilan bir xil): oddiy ro'yxat narxi — birlik narxi / nisbat; jami tiyingacha aniq

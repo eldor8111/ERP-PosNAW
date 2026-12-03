@@ -195,6 +195,49 @@ def _pharmacy_unit_extras(db: Session, company_id: int, products, prices: dict, 
     return out
 
 
+def _variant_label(product_name: str, variant_name: str) -> str:
+    """Tugma matni: sayt variant nomini "Tovar (25 m )" ko'rinishida saqlaydi -> "25 m"."""
+    n = (variant_name or "").strip()
+    m = re.match(r"^" + re.escape((product_name or "").strip()) + r"\s*\((.*)\)\s*$", n)
+    if m and m.group(1).strip():
+        return re.sub(r"\s+", " ", m.group(1)).strip()
+    return n
+
+
+def _variant_extras(db: Session, products, prices: dict, wh_ids, search) -> dict:
+    """O'lchamli (variantli) tovarlar: `{product_id: {"variants": [...], "scanned_variant_id"?}}`.
+    Har variant: id, nomi (tugma matni), narxi (variantniki, bo'lmasa tovar narxi), shtrix-kod, qoldiq (omborlar bo'yicha).
+    Ikki so'rov (variantlar + qoldiq GROUP BY), variantsiz korxonada javob o'zgarmaydi."""
+    from app.models.product_variant import ProductVariant
+    from app.models.warehouse import Warehouse
+    by_id = {p.id: p for p in products}
+    rows = db.query(ProductVariant).filter(ProductVariant.product_id.in_(list(by_id) or [0]))         .order_by(ProductVariant.product_id, ProductVariant.id).all()
+    if not rows:
+        return {}
+    stock = {}
+    whs = list(wh_ids or [])
+    if whs:
+        for vid, qty in db.query(StockLevel.variant_id, func.coalesce(func.sum(StockLevel.quantity), 0))                 .join(Warehouse, Warehouse.id == StockLevel.warehouse_id)                 .filter(StockLevel.variant_id.in_([v.id for v in rows]), StockLevel.warehouse_id.in_(whs))                 .group_by(StockLevel.variant_id).all():
+            stock[vid] = float(qty or 0)
+    code = (search or "").strip()
+    out: dict = {}
+    for v in rows:
+        p = by_id[v.product_id]
+        ex = out.setdefault(v.product_id, {"variants": []})
+        ex["variants"].append({
+            "id": v.id,
+            "name": _variant_label(p.name, v.name),
+            "sale_price": float(v.sale_price) if v.sale_price is not None else prices[p.id][0],
+            "wholesale_price": float(v.wholesale_price) if v.wholesale_price is not None else prices[p.id][1],
+            "barcode": v.barcode,
+            "sku": v.sku,
+            "stock": stock.get(v.id, 0.0),
+        })
+        if code and code in (v.barcode or "", v.sku or ""):
+            ex["scanned_variant_id"] = v.id
+    return out
+
+
 def _shop_unit_extras(db: Session, company_id: int, products, prices: dict, stock_map: dict, search) -> dict:
     """Oddiy do'kon: qadoq birliklari (quti, blok) — bitta so'rov; birligi yo'q tovar natijaga kirmaydi.
     -> {product_id: {units, pack_ratio, scanned_unit_id, stock_display, full_boxes, loose_units}}
@@ -348,10 +391,15 @@ def list_products_for_pos(
     )
 
     if search:
+        # O'lcham (variant) shtrix-kodi yoki artikuli bo'yicha ham topiladi
+        from app.models.product_variant import ProductVariant
+        _code = search.strip()
+        _by_variant = Product.id.in_(select(ProductVariant.product_id).where(
+            or_(ProductVariant.barcode == _code, ProductVariant.sku == _code)))
         try:
-            q = q.filter(product_search_filter(search, current_user.company_id, pharma_on))
+            q = q.filter(or_(product_search_filter(search, current_user.company_id, pharma_on), _by_variant))
         except Exception:
-            q = q.filter(Product.name.ilike(f"%{search}%"))
+            q = q.filter(or_(Product.name.ilike(f"%{search}%"), _by_variant))
 
     # Barqaror tartib (nom, id) — sahifalashda (skip/limit) qatorlar takrorlanmasin/tushib qolmasin
     q = q.order_by(Product.name, Product.id)
@@ -500,6 +548,11 @@ def list_products_for_pos(
         for row in result:
             if row["id"] in shop_units:
                 row.update(shop_units[row["id"]])
+    # O'lchamli tovarlar (linoleum 25 m / 27 m, bo'yoq 0,8 kg / 2,5 kg): variantlar ro'yxati
+    variant_extra = _variant_extras(db, products_raw, prices, wh_ids, search)
+    for row in result:
+        if row["id"] in variant_extra:
+            row.update(variant_extra[row["id"]])
     return result
 
 

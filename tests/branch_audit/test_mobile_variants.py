@@ -1,0 +1,79 @@
+"""Do'kon ilovasi: o'lchamli tovarlar (variantlar) — linoleum 25 m / 27 m, bo'yoq 0,8 kg / 2,5 kg.
+
+pos-list variantlarni (nomi, narxi, qoldig'i, shtrix-kodi) qaytaradi, variant shtrix-kodi bo'yicha qidiruv
+tovarni topadi (scanned_variant_id), kassir variantni o'z narxida sotadi va qoldiq aynan shu variantdan ayriladi.
+
+Ishga tushirish: python -m pytest tests/branch_audit/test_mobile_variants.py -q -p no:cacheprovider -p no:xdist
+"""
+from decimal import Decimal
+
+import pytest
+
+from app.models.inventory import StockLevel
+from app.models.product import Product
+from app.models.product_variant import ProductVariant
+from app.models.user import UserRole
+from tests.branch_audit.test_T0_29 import _wallet
+
+
+@pytest.fixture
+def t(db, mk):
+    c, b, wh, admin = mk.tenant(UserRole.admin)
+    cashier = mk.user(c, role=UserRole.cashier, branch=b, permissions={"sales": {"change_price": False}})
+    _wallet(db, c, b, 0)
+    p = Product(name="Linoleum 4.0", sku="LIN40", barcode="LIN40", company_id=c.id, cost_price=Decimal("1"),
+                sale_price=Decimal("90000"), product_type="variant", unit="m2",
+                image_url="/static/uploads/products/lin.jpg")
+    plain = Product(name="Oddiy tovar", sku="ODD", barcode="ODD1", company_id=c.id, cost_price=Decimal("1"),
+                    sale_price=Decimal("5000"))
+    db.add_all([p, plain])
+    db.flush()
+    # sayt shunday saqlaydi: "Tovar (o'lcham rang)"
+    v25 = ProductVariant(product_id=p.id, name="Linoleum 4.0 (25 m )", sku="LIN40-1", barcode="2000000000251",
+                         sale_price=Decimal("120000"), cost_price=Decimal("1"))
+    v27 = ProductVariant(product_id=p.id, name="Linoleum 4.0 (27 m )", sku="LIN40-2", barcode="2000000000275",
+                         sale_price=None, cost_price=Decimal("1"))
+    db.add_all([v25, v27])
+    db.flush()
+    db.add_all([StockLevel(product_id=p.id, variant_id=v25.id, warehouse_id=wh.id, quantity=Decimal(10)),
+                StockLevel(product_id=p.id, variant_id=v27.id, warehouse_id=wh.id, quantity=Decimal(4)),
+                StockLevel(product_id=plain.id, warehouse_id=wh.id, quantity=Decimal(7))])
+    db.flush()
+    return dict(c=c, wh=wh, admin=admin, cashier=cashier, p=p, plain=plain, v25=v25, v27=v27)
+
+
+def _row(rows, pid):
+    return next(r for r in rows if r["id"] == pid)
+
+
+def test_pos_list_returns_variants_with_price_stock_and_image(client, db, t):
+    r = client.login(t["cashier"]).get("/api/products/pos-list", params={"limit": 50})
+    assert r.status_code == 200, r.text
+    row = _row(r.json(), t["p"].id)
+    assert row["image_url"] == "/static/uploads/products/lin.jpg"
+    assert [(v["name"], v["sale_price"], v["stock"], v["barcode"]) for v in row["variants"]] == [
+        ("25 m", 120000.0, 10.0, "2000000000251"),
+        ("27 m", 90000.0, 4.0, "2000000000275"),          # variant narxi yo'q -> tovar narxi
+    ]
+    assert "variants" not in _row(r.json(), t["plain"].id)   # variantsiz tovar javobi o'zgarmaydi
+
+
+def test_search_by_variant_barcode_marks_scanned_variant(client, db, t):
+    r = client.login(t["cashier"]).get("/api/products/pos-list", params={"search": "2000000000275"})
+    assert r.status_code == 200, r.text
+    rows = r.json()
+    assert [x["id"] for x in rows] == [t["p"].id]
+    assert rows[0]["scanned_variant_id"] == t["v27"].id
+
+
+def test_cashier_sells_variant_at_its_price_and_stock_from_variant(client, db, t):
+    body = {"items": [{"product_id": t["p"].id, "variant_id": t["v25"].id, "quantity": 2, "unit_price": 120000,
+                       "discount": 0, "warehouse_id": t["wh"].id}],
+            "payment_type": "cash", "paid_amount": 240000, "paid_cash": 240000, "paid_card": 0, "paid_click": 0,
+            "paid_payme": 0, "payments": [{"type": "cash", "amount": 240000}], "discount_amount": 0}
+    r = client.login(t["cashier"]).post("/api/sales/", json=body)
+    assert r.status_code == 200, r.text
+    assert float(r.json()["total_amount"]) == pytest.approx(240000)
+    db.expire_all()
+    left = {s.variant_id: float(s.quantity) for s in db.query(StockLevel).filter_by(product_id=t["p"].id)}
+    assert left == {t["v25"].id: 8.0, t["v27"].id: 4.0}
