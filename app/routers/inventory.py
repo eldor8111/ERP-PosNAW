@@ -944,6 +944,8 @@ def receive_goods(
     yaratiladi va mahsulot tannarxi yangilanadi. Ta'minotchi qarzi o'zgarmaydi — qarzli xarid
     uchun "Xarid buyurtmasi" ishlatiladi."""
     require_action(current_user, "can_receive")   # xodim ruxsati (mobil ilova "Ruxsatlar")
+    from app.services.inventory_service import require_variant_for_sized
+    require_variant_for_sized(db, data.items)
     from app.models.batch import Batch
     from app.models.supplier import Supplier
     from app.services import supplier_ledger as ledger
@@ -1355,6 +1357,8 @@ def create_chiqim(
     require_action(current_user, "can_adjust_stock")   # xodim ruxsati (mobil ilova "Ruxsatlar")
     # T1.8: ombor majburiy (ko'rsatilmasa — foydalanuvchi ko'lamidagi yagona ombor, aks holda 400)
     wh_id = resolve_chiqim_warehouse(db, current_user, data.warehouse_id)
+    from app.services.inventory_service import require_variant_for_sized
+    require_variant_for_sized(db, data.items)
     ref_id = create_chiqim_batch(db, data.items, current_user.id, company_id=current_user.company_id,
                                  warehouse_id=wh_id)
     log_action_for(
@@ -1606,6 +1610,8 @@ def adjust_stock_level(
             get_company_variant(db, product.id, data.variant_id)
         except HTTPException:
             raise HTTPException(status_code=404, detail="Variant topilmadi")
+    from app.services.inventory_service import require_variant_for_sized
+    require_variant_for_sized(db, [data])
     m = adjust_stock(
         db=db,
         product_id=product.id,

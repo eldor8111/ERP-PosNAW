@@ -518,11 +518,55 @@ export function BulkStockEditModal({ selectedIds, products, warehouses, onClose,
     return products
       .filter(p => selectedIds.includes(p.id))
       .map(p => ({
+        key: String(p.id),
         product: p,
+        variant: null,
+        system: p.stock_quantity,
         fact: '',
         reason: ''
       }));
   });
+  const [loadingSizes, setLoadingSizes] = useState(false);
+
+  // O'lchamli tovar: har o'lcham alohida qator (qoldiq o'lcham bo'yicha yuritiladi, tanlangan ombor bo'yicha)
+  useEffect(() => {
+    const sized = products.filter(p => selectedIds.includes(p.id) && ['parent', 'variant'].includes(p.product_type));
+    if (!sized.length) return undefined;
+    let off = false;
+    setLoadingSizes(true);
+    const params = warehouseId ? { warehouse_id: Number(warehouseId) } : {};
+    Promise.all(sized.map(p => api.get(`/products/${p.id}`, { params }).then(r => r.data).catch(() => null)))
+      .then(details => {
+        if (off) return;
+        const byId = Object.fromEntries(details.filter(d => d && (d.variants || []).length).map(d => [d.id, d]));
+        setItems(prev => {
+          const out = [];
+          const done = new Set();
+          for (const it of prev) {
+            const d = byId[it.product.id];
+            if (!d) { out.push(it); continue; }
+            if (done.has(it.product.id)) continue;
+            done.add(it.product.id);
+            for (const v of d.variants) {
+              const old = prev.find(x => x.product.id === it.product.id && x.variant?.id === v.id);
+              out.push({
+                key: `${it.product.id}-${v.id}`,
+                product: it.product,
+                variant: v,
+                system: v.stock_quantity,
+                fact: old ? old.fact : '',
+                reason: old ? old.reason : '',
+              });
+            }
+          }
+          return out;
+        });
+      })
+      .finally(() => { if (!off) setLoadingSizes(false); });
+    return () => { off = true; };
+  }, [warehouseId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const sizeLabel = (v) => [v.size, v.color].filter(Boolean).join(' ') || v.name;
 
   const doSave = async () => {
     if (!warehouseId) { setErr("Omborni tanlang!"); return; }
@@ -537,6 +581,7 @@ export function BulkStockEditModal({ selectedIds, products, warehouses, onClose,
         note: note || 'Tezkor qoldiq tahrirlash',
         items: validItems.map(c => ({
           product_id: c.product.id,
+          variant_id: c.variant ? c.variant.id : null,
           counted_qty: Number(c.fact),
           variance_reason: c.reason || null
         })),
@@ -587,9 +632,12 @@ export function BulkStockEditModal({ selectedIds, products, warehouses, onClose,
             </thead>
             <tbody className="divide-y divide-slate-100">
               {items.map((it, idx) => (
-                <tr key={it.product.id} className="hover:bg-slate-50 transition-colors">
-                  <td className="px-4 py-3 font-medium text-slate-800">{it.product.name}</td>
-                  <td className="px-4 py-3 text-center text-slate-500 bg-slate-50/50">{fmt(it.product.stock_quantity)} {it.product.unit || 'dona'}</td>
+                <tr key={it.key} className="hover:bg-slate-50 transition-colors">
+                  <td className="px-4 py-3 font-medium text-slate-800">
+                    {it.product.name}
+                    {it.variant && <span className="ml-1.5 px-1.5 py-0.5 rounded bg-slate-100 text-xs font-semibold text-slate-600">{sizeLabel(it.variant)}</span>}
+                  </td>
+                  <td className="px-4 py-3 text-center text-slate-500 bg-slate-50/50">{fmt(it.system)} {it.product.unit || 'dona'}</td>
                   <td className="px-4 py-2">
                     <input type="number" min="0" step="any" value={it.fact}
                       onChange={e => {
@@ -612,6 +660,11 @@ export function BulkStockEditModal({ selectedIds, products, warehouses, onClose,
                   </td>
                 </tr>
               ))}
+              {loadingSizes && (
+                <tr>
+                  <td colSpan={4} className="px-4 py-2 text-center text-xs text-slate-400">O'lchamlar yuklanmoqda...</td>
+                </tr>
+              )}
               {items.length === 0 && (
                 <tr>
                   <td colSpan={4} className="px-4 py-8 text-center text-slate-500">Hech qanday mahsulot topilmadi</td>
@@ -625,7 +678,7 @@ export function BulkStockEditModal({ selectedIds, products, warehouses, onClose,
 
         <div className="flex justify-end gap-3 pt-2">
           <button onClick={onClose} className="px-5 py-2.5 text-sm font-semibold border border-slate-200 text-slate-600 rounded-xl hover:bg-slate-50 transition-colors">Bekor qilish</button>
-          <button onClick={doSave} disabled={saving || !items.some(i => i.fact !== '')} className="px-6 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-bold rounded-xl shadow-sm transition-all">
+          <button onClick={doSave} disabled={saving || loadingSizes || !items.some(i => i.fact !== '')} className="px-6 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-bold rounded-xl shadow-sm transition-all">
             {saving ? 'Saqlanmoqda...' : 'Saqlash va Yakunlash'}
           </button>
         </div>

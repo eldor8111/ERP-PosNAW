@@ -229,6 +229,8 @@ def courier_my_orders(
 
     customer_ids = {o.customer_id for o in orders}
     product_ids = {o.product_id for o in orders}
+    from app.services.shop_variants import order_size_suffix
+    size_of = order_size_suffix(db, orders)
     customers_by_id = {}
     if customer_ids:
         for c in db.query(Customer.id, Customer.name, Customer.phone).filter(Customer.id.in_(customer_ids)).all():
@@ -261,7 +263,7 @@ def courier_my_orders(
                 "items": [],
             }
         groups[key]["items"].append({
-            "product_name": products_by_id.get(o.product_id, "—"),
+            "product_name": products_by_id.get(o.product_id, "—") + size_of.get(o.id, ""),
             "quantity": o.quantity,
             "total_amount": float(o.total_amount),
         })

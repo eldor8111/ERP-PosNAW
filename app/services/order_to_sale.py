@@ -183,6 +183,7 @@ def maybe_create_sale_for_delivered_group(db: Session, orders: list, acting_user
         items = [
             SaleItemCreate(
                 product_id=o.product_id,
+                variant_id=getattr(o, "variant_id", None),   # o'lchamli tovar: qoldiq shu o'lchamdan
                 quantity=Decimal(str(o.quantity)),
                 unit_price=Decimal(str(o.unit_price or 0)),
                 discount=Decimal("0"),

@@ -99,7 +99,10 @@ def stop_detail(key: str, db: Session = Depends(get_db), current_user: User = De
         items = [{"name": n, "unit": u, "quantity": float(si.quantity), "amount": float(si.subtotal or 0)} for si, n, u in rows]
     else:
         names = {p.id: (p.name, p.unit) for p in db.query(Product).filter(Product.id.in_([o.product_id for o in st.orders])).all()}
-        items = [{"name": names.get(o.product_id, ("—", None))[0], "unit": names.get(o.product_id, (None, None))[1],
+        from app.services.shop_variants import order_size_suffix
+        size_of = order_size_suffix(db, st.orders)
+        items = [{"name": names.get(o.product_id, ("—", None))[0] + size_of.get(o.id, ""),
+                  "unit": names.get(o.product_id, (None, None))[1],
                   "quantity": float(o.quantity), "amount": float(o.total_amount or 0)} for o in st.orders]
     proofs = db.query(DeliveryProof).filter(DeliveryProof.company_id == current_user.company_id, DeliveryProof.stop_key == key).count()
     return {**summary, "items": items, "proof_count": proofs}

@@ -122,11 +122,14 @@ class ProductOut(BaseModel):
     available: int
     category: Optional[str] = None
     image_url: Optional[str] = None
+    # O'lchamli tovar: [{id, name, price, available, image_url}]; `price` — eng arzon o'lcham, `available` — yig'indi
+    variants: Optional[List[dict]] = None
 
 
 class CartItemIn(BaseModel):
     product_id: int
     quantity: int
+    variant_id: Optional[int] = None   # o'lchamli tovarda majburiy
 
 
 class SendFileIn(BaseModel):
@@ -221,8 +224,12 @@ def shop_products(
         Warehouse.type.notin_(NON_SELLABLE_TYPES),
     )
     stock_by_product = {}
+    stock_by_variant = {}
     for stock in stock_query.all():
         stock_by_product[stock.product_id] = stock_by_product.get(stock.product_id, 0) + float(stock.quantity or 0)
+        if stock.variant_id:
+            key = (stock.product_id, stock.variant_id)
+            stock_by_variant[key] = stock_by_variant.get(key, 0) + float(stock.quantity or 0)
 
     products_query = db.query(Product).filter(
         Product.company_id == company.id,
@@ -242,19 +249,31 @@ def shop_products(
             categories_by_id[cat.id] = cat.name
 
     allow_out_of_stock = company.shop_allow_out_of_stock_orders is not False
+    from app.services.shop_variants import shop_variants
+    sizes_by_product = shop_variants(db, products, stock_by_variant)
 
     result = []
     for prod in products:
-        available = max(0, int(stock_by_product.get(prod.id, 0)))
+        sizes = sizes_by_product.get(prod.id)
+        if sizes:
+            # Qoldiq faqat o'lchamlar bo'yicha (o'lchamsiz yozilgan qoldiq sotilmaydi)
+            if not allow_out_of_stock:
+                sizes = [v for v in sizes if v["available"] > 0]
+            available = sum(v["available"] for v in sizes)
+            price = min((v["price"] for v in sizes), default=float(prod.sale_price or 0))
+        else:
+            available = max(0, int(stock_by_product.get(prod.id, 0)))
+            price = float(prod.sale_price or 0)
         if available <= 0 and not allow_out_of_stock:
             continue
         result.append(ProductOut(
             id=prod.id,
             name=prod.name,
-            price=float(prod.sale_price or 0),
+            price=price,
             available=available,
             category=categories_by_id.get(prod.category_id),
             image_url=getattr(prod, "image_url", None),
+            variants=sizes or None,
         ))
 
     return result
@@ -292,6 +311,8 @@ def shop_my_orders(
     if product_ids:
         for p in db.query(Product.id, Product.name).filter(Product.id.in_(product_ids)).all():
             product_names[p.id] = p.name
+    from app.services.shop_variants import order_size_suffix
+    size_of = order_size_suffix(db, orders)
 
     # T3.13: olib ketish filiali nomi/manzili (bitta so'rov)
     branch_ids = {o.branch_id for o in orders if o.branch_id}
@@ -311,7 +332,7 @@ def shop_my_orders(
             "order_group_id": order.order_group_id,
             "branch_name": order_branch.name if order_branch else None,
             "pickup_address": order_branch.address if (order_branch and is_pickup) else None,
-            "product_name": product_names.get(order.product_id, "—"),
+            "product_name": product_names.get(order.product_id, "—") + size_of.get(order.id, ""),
             "quantity": order.quantity,
             "unit_price": float(order.unit_price),
             "total_amount": float(order.total_amount),
@@ -541,7 +562,10 @@ def shop_create_order(
     stock_by_product = {}
     if not allow_out_of_stock:
         for stock in db.query(StockLevel).filter(StockLevel.warehouse_id.in_(wh_ids)).all():
-            stock_by_product[stock.product_id] = stock_by_product.get(stock.product_id, 0) + float(stock.quantity or 0)
+            # o'lchamli tovar: (tovar, o'lcham) bo'yicha; oddiy tovar: tovar bo'yicha
+            for key in ((stock.product_id, stock.variant_id), stock.product_id):
+                stock_by_product[key] = stock_by_product.get(key, 0) + float(stock.quantity or 0)
+    from app.models.product_variant import ProductVariant
 
     created_orders = []
     for item in data.items:
@@ -554,8 +578,18 @@ def shop_create_order(
         if not product:
             continue
 
+        # O'lchamli tovar faqat o'lcham bilan; o'lcham narxi (bo'lmasa tovar narxi)
+        variant = None
+        has_sizes = db.query(ProductVariant.id).filter(ProductVariant.product_id == product.id).first() is not None
+        if has_sizes:
+            variant = db.query(ProductVariant).filter(
+                ProductVariant.id == item.variant_id, ProductVariant.product_id == product.id,
+            ).first() if item.variant_id else None
+            if not variant:
+                raise HTTPException(status_code=400, detail=f"{product.name}: o'lchamni tanlang")
+
         if not allow_out_of_stock:
-            available = stock_by_product.get(product.id, 0)
+            available = stock_by_product.get((product.id, variant.id) if variant else product.id, 0)
             if available < item.quantity:
                 raise HTTPException(
                     status_code=400,
@@ -564,7 +598,8 @@ def shop_create_order(
 
         # Sozlama yoqilgan bo'lsa: qoldiq yetarli bo'lmasa ham qabul qilinadi,
         # do'kon xodimi keyinroq tasdiqlash/rad etish orqali hal qiladi.
-        unit_price = Decimal(str(product.sale_price or 0))
+        unit_price = Decimal(str(variant.sale_price if variant is not None and variant.sale_price is not None
+                                 else (product.sale_price or 0)))
         total_amount = unit_price * item.quantity
 
         order = Order(
@@ -574,6 +609,7 @@ def shop_create_order(
             branch_id=default_branch_id,
             warehouse_id=fulfillment_wh.id,
             product_id=product.id,
+            variant_id=variant.id if variant else None,
             quantity=item.quantity,
             unit_price=unit_price,
             total_amount=total_amount,

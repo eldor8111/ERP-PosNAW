@@ -199,6 +199,10 @@ def update_count_items(db: Session, count_id: int, items_data: list, user_id: in
         if v_id is not None and variant_owner.get(v_id) != item_data.product_id:
             raise HTTPException(status_code=404, detail=f"Mahsulot ID={item_data.product_id} topilmadi")
 
+    # O'lchamli tovar faqat o'lcham bo'yicha sanaladi (o'lchamsiz sanoq qoldig'i hech bir o'lchamga tushmaydi)
+    from app.services.inventory_service import require_variant_for_sized
+    require_variant_for_sized(db, items_data)
+
     # Block sell products
     product_ids = [item.product_id for item in items_data]
     if product_ids:

@@ -152,7 +152,8 @@ export default function TelegramShop() {
   const [categories, setCategories] = useState([])
   const [activeCategory, setActiveCategory] = useState(null)
   const [search, setSearch] = useState('')
-  const [cart, setCart] = useState({})
+  const [cart, setCart] = useState({})   // kalit: "tovarId" yoki o'lchamli tovarda "tovarId:o'lchamId"
+  const [sizeProduct, setSizeProduct] = useState(null)   // o'lcham tanlash oynasi
   const [showCart, setShowCart] = useState(false)
   const [showOrders, setShowOrders] = useState(false)
   const [myOrders, setMyOrders] = useState([])
@@ -274,9 +275,17 @@ export default function TelegramShop() {
   const cartItems = useMemo(() => {
     return Object.entries(cart)
       .filter(([, qty]) => qty > 0)
-      .map(([id, qty]) => {
-        const product = products.find(p => p.id === Number(id))
-        return product ? { ...product, qty } : null
+      .map(([key, qty]) => {
+        const [pid, vid] = key.split(':').map(Number)
+        const product = products.find(p => p.id === pid)
+        if (!product) return null
+        if (!vid) return { ...product, key, qty }
+        const v = (product.variants || []).find(x => x.id === vid)
+        if (!v) return null
+        return {
+          ...product, key, qty, variant_id: v.id, name: `${product.name} · ${v.name}`,
+          price: v.price, available: v.available, image_url: v.image_url || product.image_url,
+        }
       })
       .filter(Boolean)
   }, [cart, products])
@@ -284,29 +293,35 @@ export default function TelegramShop() {
   const cartTotal = useMemo(() => cartItems.reduce((sum, i) => sum + i.price * i.qty, 0), [cartItems])
   const cartCount = useMemo(() => cartItems.reduce((sum, i) => sum + i.qty, 0), [cartItems])
 
-  const addToCart = useCallback((product) => {
+  // item: tovar ({id, available}) yoki savat/o'lcham qatori ({key, available})
+  const addToCart = useCallback((item) => {
     safeTg(tg => tg?.HapticFeedback?.impactOccurred?.('light'))
+    const key = item.key ?? String(item.id)
     setCart(prev => {
-      const current = prev[product.id] || 0
+      const current = prev[key] || 0
       // Qoldiqsiz buyurtma ruxsat etilgan bo'lsa qoldiq bilan cheklamaymiz —
       // do'kon xodimi keyin tasdiqlaydi/rad etadi (CRM sozlamasi).
-      const cap = allowOutOfStock ? 9999 : product.available
+      const cap = allowOutOfStock ? 9999 : item.available
       const next = Math.min(current + 1, cap)
-      return { ...prev, [product.id]: next }
+      return next > 0 ? { ...prev, [key]: next } : prev
     })
   }, [allowOutOfStock])
 
-  const removeFromCart = useCallback((productId) => {
+  const removeFromCart = useCallback((key) => {
+    key = String(key)
     safeTg(tg => tg?.HapticFeedback?.impactOccurred?.('light'))
     setCart(prev => {
-      const current = prev[productId] || 0
+      const current = prev[key] || 0
       if (current <= 1) {
-        const { [productId]: _, ...rest } = prev
+        const { [key]: _, ...rest } = prev
         return rest
       }
-      return { ...prev, [productId]: current - 1 }
+      return { ...prev, [key]: current - 1 }
     })
   }, [])
+
+  const sizedQty = (product) => Object.entries(cart)
+    .filter(([k]) => k.startsWith(`${product.id}:`)).reduce((s, [, q]) => s + q, 0)
 
   useEffect(() => {
     const tg = getTg()
@@ -438,7 +453,7 @@ export default function TelegramShop() {
     setOrderError(null)
     try {
       await api.post(`/shop/${companyId}/order`, {
-        items: cartItems.map(i => ({ product_id: i.id, quantity: i.qty })),
+        items: cartItems.map(i => ({ product_id: i.id, variant_id: i.variant_id || null, quantity: i.qty })),
         payment_type: 'cash',
         delivery_type: deliveryType,
         delivery_address: deliveryType === 'delivery' ? deliveryAddress.trim() : null,
@@ -594,7 +609,8 @@ export default function TelegramShop() {
         ) : (
           <div className="grid grid-cols-2 gap-3">
             {filteredProducts.map(product => {
-              const qty = cart[product.id] || 0
+              const sized = (product.variants || []).length > 0
+              const qty = sized ? sizedQty(product) : (cart[String(product.id)] || 0)
               return (
                 <div key={product.id} className="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden flex flex-col">
                   <div className="aspect-square bg-slate-50 flex items-center justify-center overflow-hidden">
@@ -606,14 +622,21 @@ export default function TelegramShop() {
                   </div>
                   <div className="p-2.5 flex-1 flex flex-col gap-1.5">
                     <p className="text-xs font-medium text-slate-700 line-clamp-2 min-h-[32px]">{product.name}</p>
-                    <p className="text-sm font-bold text-blue-600">{fmt(product.price)} so'm</p>
+                    <p className="text-sm font-bold text-blue-600">{sized && new Set(product.variants.map(v => v.price)).size > 1 ? `${fmt(product.price)} so'mdan` : `${fmt(product.price)} so'm`}</p>
                     {product.available > 0 ? (
-                      <p className="text-[10px] text-slate-400">Qoldiq: {fmt(product.available)} ta</p>
+                      <p className="text-[10px] text-slate-400">Qoldiq: {fmt(product.available)} ta{sized ? ` · ${product.variants.length} o'lcham` : ''}</p>
                     ) : (
                       <p className="text-[10px] text-orange-500 font-medium">Tugagan — buyurtma berish mumkin</p>
                     )}
 
-                    {qty === 0 ? (
+                    {sized ? (
+                      <button
+                        onClick={() => setSizeProduct(product)}
+                        className={`mt-1 w-full py-1.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1 active:scale-95 transition-transform ${qty > 0 ? 'bg-blue-50 text-blue-700' : 'bg-blue-500 hover:bg-blue-600 text-white'}`}
+                      >
+                        {qty > 0 ? `Savatda ${qty} ta · o'zgartirish` : "O'lchamni tanlash"}
+                      </button>
+                    ) : qty === 0 ? (
                       <button
                         onClick={() => addToCart(product)}
                         className="mt-1 w-full py-1.5 bg-blue-500 hover:bg-blue-600 text-white rounded-lg text-xs font-semibold flex items-center justify-center gap-1 active:scale-95 transition-transform"
@@ -622,7 +645,7 @@ export default function TelegramShop() {
                       </button>
                     ) : (
                       <div className="mt-1 flex items-center justify-between bg-blue-50 rounded-lg px-1 py-1">
-                        <button onClick={() => removeFromCart(product.id)} className="w-6 h-6 flex items-center justify-center text-blue-600 active:scale-90">
+                        <button onClick={() => removeFromCart(String(product.id))} className="w-6 h-6 flex items-center justify-center text-blue-600 active:scale-90">
                           <Minus className="w-3.5 h-3.5" />
                         </button>
                         <span className="text-xs font-bold text-blue-700">{qty}</span>
@@ -722,6 +745,73 @@ export default function TelegramShop() {
         </div>
       )}
 
+      {/* O'lcham tanlash: har o'lcham narxi, qoldig'i va savatdagi soni */}
+      {sizeProduct && (
+        <div className="fixed inset-0 z-50 flex items-end">
+          <div className="absolute inset-0 bg-black/40" onClick={() => setSizeProduct(null)} />
+          <div className="relative w-full bg-white rounded-t-3xl max-h-[80vh] flex flex-col animate-[slideUp_0.25s_ease-out]">
+            <div className="flex items-center justify-between px-5 pt-5 pb-3 border-b border-slate-100">
+              <div className="min-w-0">
+                <h2 className="text-base font-bold text-slate-800 truncate">{sizeProduct.name}</h2>
+                <p className="text-xs text-slate-400">O'lchamni tanlang</p>
+              </div>
+              <button onClick={() => setSizeProduct(null)} className="w-8 h-8 flex items-center justify-center rounded-full bg-slate-100 shrink-0">
+                <X className="w-4 h-4 text-slate-500" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto px-5 py-2">
+              {sizeProduct.variants.map(v => {
+                const key = `${sizeProduct.id}:${v.id}`
+                const q = cart[key] || 0
+                const canAdd = allowOutOfStock || q < v.available
+                return (
+                  <div key={v.id} className="flex items-center gap-3 py-3 border-b border-slate-50 last:border-0">
+                    <div className="w-12 h-12 rounded-xl bg-slate-50 flex items-center justify-center shrink-0 overflow-hidden">
+                      {(v.image_url || sizeProduct.image_url) ? (
+                        <img src={v.image_url || sizeProduct.image_url} alt={v.name} className="w-full h-full object-cover" />
+                      ) : (
+                        <Package className="w-5 h-5 text-slate-300" />
+                      )}
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-semibold text-slate-800">{v.name}</p>
+                      <p className="text-xs text-slate-500">{fmt(v.price)} so'm</p>
+                      <p className={`text-[10px] ${v.available > 0 ? 'text-slate-400' : 'text-orange-500 font-medium'}`}>
+                        {v.available > 0 ? `Qoldiq: ${fmt(v.available)} ta` : 'Tugagan'}
+                      </p>
+                    </div>
+                    {q === 0 ? (
+                      <button
+                        disabled={!canAdd}
+                        onClick={() => addToCart({ key, available: v.available })}
+                        className="px-3 py-1.5 bg-blue-500 disabled:bg-slate-200 disabled:text-slate-400 text-white rounded-lg text-xs font-semibold flex items-center gap-1 active:scale-95"
+                      >
+                        <Plus className="w-3.5 h-3.5" /> Savatga
+                      </button>
+                    ) : (
+                      <div className="flex items-center gap-2 bg-blue-50 rounded-lg px-1.5 py-1">
+                        <button onClick={() => removeFromCart(key)} className="w-6 h-6 flex items-center justify-center text-blue-600 active:scale-90">
+                          <Minus className="w-3.5 h-3.5" />
+                        </button>
+                        <span className="text-xs font-bold w-4 text-center text-blue-700">{q}</span>
+                        <button disabled={!canAdd} onClick={() => addToCart({ key, available: v.available })} className="w-6 h-6 flex items-center justify-center text-blue-600 disabled:text-slate-300 active:scale-90">
+                          <Plus className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+            <div className="px-5 py-4 border-t border-slate-100">
+              <button onClick={() => setSizeProduct(null)} className="w-full py-3 bg-blue-600 text-white rounded-xl text-sm font-bold active:scale-[0.98]">
+                Tayyor
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Cart drawer */}
       {showCart && (
         <div className="fixed inset-0 z-50 flex items-end">
@@ -749,7 +839,7 @@ export default function TelegramShop() {
               <>
                 <div className="flex-1 overflow-y-auto px-5 py-3 space-y-3">
                   {cartItems.map(item => (
-                    <div key={item.id} className="flex items-center gap-3 py-2 border-b border-slate-50 last:border-0">
+                    <div key={item.key} className="flex items-center gap-3 py-2 border-b border-slate-50 last:border-0">
                       <div className="w-12 h-12 rounded-xl bg-slate-50 flex items-center justify-center shrink-0 overflow-hidden">
                         {item.image_url ? (
                           <img src={item.image_url} alt={item.name} className="w-full h-full object-cover" />
@@ -762,7 +852,7 @@ export default function TelegramShop() {
                         <p className="text-xs text-slate-400">{fmt(item.price)} so'm × {item.qty}</p>
                       </div>
                       <div className="flex items-center gap-2 bg-slate-100 rounded-lg px-1.5 py-1">
-                        <button onClick={() => removeFromCart(item.id)} className="w-6 h-6 flex items-center justify-center text-slate-600 active:scale-90">
+                        <button onClick={() => removeFromCart(item.key)} className="w-6 h-6 flex items-center justify-center text-slate-600 active:scale-90">
                           <Minus className="w-3.5 h-3.5" />
                         </button>
                         <span className="text-xs font-bold w-4 text-center">{item.qty}</span>

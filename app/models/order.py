@@ -34,6 +34,7 @@ class Order(Base):
     # sotuvga aylantirishda filialning savdo ombori tanlanadi.
     warehouse_id = Column(Integer, ForeignKey("warehouses.id"), nullable=True, index=True)
     product_id = Column(Integer, ForeignKey("products.id"), nullable=False)
+    variant_id = Column(Integer, ForeignKey("product_variants.id"), nullable=True)  # o'lchamli tovar o'lchami
     quantity = Column(Integer, nullable=False)
     unit_price = Column(Numeric(16, 4), nullable=False)
     total_amount = Column(Numeric(20, 4), nullable=False)

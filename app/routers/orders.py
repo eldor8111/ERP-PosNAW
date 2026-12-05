@@ -191,6 +191,8 @@ def list_orders(
 
     customer_ids = {o.customer_id for o in orders}
     product_ids = {o.product_id for o in orders}
+    from app.services.shop_variants import order_size_suffix
+    size_of = order_size_suffix(db, orders)   # "Tovar · 25 m"
     courier_ids = {o.courier_id for o in orders if getattr(o, "courier_id", None)}
     couriers_by_id = {}
     if courier_ids:
@@ -249,7 +251,8 @@ def list_orders(
         groups[key]["items"].append({
             "id": order.id,
             "product_id": order.product_id,
-            "product_name": products_by_id.get(order.product_id, "—"),
+            "variant_id": getattr(order, "variant_id", None),
+            "product_name": products_by_id.get(order.product_id, "—") + size_of.get(order.id, ""),
             "quantity": order.quantity,
             "unit_price": float(order.unit_price),
             "total_amount": float(order.total_amount),
@@ -569,6 +572,8 @@ def get_pending_orders_for_branch(
 
     customer_ids = {o.customer_id for o in orders}
     product_ids = {o.product_id for o in orders}
+    from app.services.shop_variants import order_size_suffix
+    size_of = order_size_suffix(db, orders)   # "Tovar · 25 m"
     customers_by_id = {}
     if customer_ids:
         for c in db.query(Customer.id, Customer.name, Customer.phone).filter(
@@ -590,7 +595,7 @@ def get_pending_orders_for_branch(
             "id": order.id,
             "customer_name": customer.name if customer else "—",
             "customer_phone": customer.phone if customer else "—",
-            "product_name": products_by_id.get(order.product_id, "—"),
+            "product_name": products_by_id.get(order.product_id, "—") + size_of.get(order.id, ""),
             "quantity": order.quantity,
             "unit_price": float(order.unit_price),
             "total_amount": float(order.total_amount),

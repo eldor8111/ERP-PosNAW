@@ -61,6 +61,19 @@ def first_active_warehouse_id(db: Session, company_id: Optional[int]) -> Optiona
     return row[0] if row else None
 
 
+def require_variant_for_sized(db: Session, items) -> None:
+    """O'lchamli (variantli) tovar ombor amalida (kirim, chiqim, revizya, tuzatish, transfer) o'lchamsiz
+    kelsa 400. Aks holda qoldiq hech bir o'lchamga yozilmay qoladi: sotuvda o'lchamlar 0 ko'rinadi."""
+    pids = {i.product_id for i in items if not getattr(i, "variant_id", None)}
+    if not pids:
+        return
+    from app.models.product_variant import ProductVariant
+    sized = (db.query(Product.name).join(ProductVariant, ProductVariant.product_id == Product.id)
+             .filter(Product.id.in_(pids)).first())
+    if sized:
+        raise HTTPException(status_code=400, detail=f"«{sized[0]}» o'lchamli tovar: o'lchamni tanlang")
+
+
 def get_or_create_stock(
     db: Session,
     product_id: int,

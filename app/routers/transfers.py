@@ -250,6 +250,8 @@ def create_new_transfer(
 ):
     require_action(current_user, "can_transfer")   # xodim ruxsati (mobil ilova "Ruxsatlar")
     cid = _company_scope(current_user)
+    from app.services.inventory_service import require_variant_for_sized
+    require_variant_for_sized(db, data.items)
     # Korxona va filial (manba ombor) tekshiruvi servis ichida, commitdan OLDIN bajariladi
     transfer = create_transfer(db, data, current_user.id, cid, user=current_user, ctx=ctx)
     db.commit()
