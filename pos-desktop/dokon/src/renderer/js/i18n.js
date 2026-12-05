@@ -673,6 +673,8 @@ const I18N = (() => {
       'set.tab_update': 'Yangilanish',
       'set.tab_favorites': 'Sevimlilar',
       'set.tab_screen': 'Ekran',
+      'set.tab_price': 'Narx turi',
+      'pos.wholesale_badge': 'ULGURJI NARX',
       'set.printer_title': '🖨️ Printer sozlamalari',
       'set.printer_choose': 'Chek printeri',
       'set.printer_choose_sub': 'Chek chiqarish uchun printerni tanlang',
@@ -1639,6 +1641,8 @@ const I18N = (() => {
       'set.tab_update': 'Обновление',
       'set.tab_favorites': 'Избранное',
       'set.tab_screen': 'Экран',
+      'set.tab_price': 'Тип цены',
+      'pos.wholesale_badge': 'ОПТОВАЯ ЦЕНА',
       'set.printer_title': '🖨️ Настройки принтера',
       'set.printer_choose': 'Принтер чеков',
       'set.printer_choose_sub': 'Выберите принтер для печати чеков',
@@ -2605,6 +2609,8 @@ const I18N = (() => {
       'set.tab_update': 'Updates',
       'set.tab_favorites': 'Favorites',
       'set.tab_screen': 'Display',
+      'set.tab_price': 'Price type',
+      'pos.wholesale_badge': 'WHOLESALE PRICE',
       'set.printer_title': '🖨️ Printer Settings',
       'set.printer_choose': 'Receipt Printer',
       'set.printer_choose_sub': 'Choose printer for printing receipts',
@@ -2939,17 +2945,20 @@ const I18N = (() => {
         slot.classList.add('lang-sw-host');
       }
     });
+    // Lug'atda yo'q kalit ekranga "set.tab_price" kabi xom chiqmasin: HTML dagi asl matn qoladi
+    const tk = (k) => { const v = t(k); return v === k ? null : v; };
     root.querySelectorAll('[data-i18n]').forEach(el => {
-      el.textContent = t(el.dataset.i18n);
+      const v = tk(el.dataset.i18n);
+      if (v !== null) el.textContent = v;
     });
     root.querySelectorAll('[data-i18n-html]').forEach(el => {
       el.innerHTML = t(el.dataset.i18nHtml);
     });
     root.querySelectorAll('[data-i18n-ph]').forEach(el => {
-      el.placeholder = t(el.dataset.i18nPh);
+      { const v = tk(el.dataset.i18nPh); if (v !== null) el.placeholder = v; }
     });
     root.querySelectorAll('[data-i18n-title]').forEach(el => {
-      el.title = t(el.dataset.i18nTitle);
+      { const v = tk(el.dataset.i18nTitle); if (v !== null) el.title = v; }
     });
     root.querySelectorAll('[data-i18n-label]').forEach(el => {
       el.setAttribute('data-label', t(el.dataset.i18nLabel));

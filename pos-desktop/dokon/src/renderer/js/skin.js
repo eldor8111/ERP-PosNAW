@@ -29,13 +29,14 @@
     scale:     svg('<path d="M12 3v18M5 21h14M5 7h14"/><path d="M5 7l-3 7a3 3 0 0 0 6 0zM19 7l-3 7a3 3 0 0 0 6 0z"/>'),
     box:       svg('<path d="M21 8l-9-5-9 5 9 5 9-5z"/><path d="M3 8v8l9 5 9-5V8"/><path d="M12 13v8"/>'),
     monitor:   svg('<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>'),
+    tag:       svg('<path d="M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1.5"/>'),
   };
   // Funksional emoji -> ikona
   const MAP = {
     '👁': 'eye', '🖨': 'printer', '✏': 'edit', '🔍': 'search', '🏢': 'building', '👤': 'user', '➕': 'plus',
     '🧾': 'receipt', '🛒': 'cart', '⭐': 'star', '🔄': 'refresh', '⟳': 'refresh', '💾': 'save', '📊': 'chart',
     '💰': 'wallet', '⚙': 'gear', '⏱': 'clock', '🔑': 'key', '▶': 'play', '⏹': 'stop', '🚪': 'logout',
-    '📋': 'clipboard', '🔗': 'link', '⚖': 'scale', '📦': 'box', '🖥': 'monitor',
+    '📋': 'clipboard', '🔗': 'link', '⚖': 'scale', '📦': 'box', '🖥': 'monitor', '🏷': 'tag',
   };
   const DOTS = { '🔴': 'dot-red', '🟣': 'dot-purple', '🟢': 'dot-green' };
 
