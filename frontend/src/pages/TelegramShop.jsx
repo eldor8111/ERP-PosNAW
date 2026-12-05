@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useCallback } from 'react'
 import axios from 'axios'
-import { ShoppingCart, Search, Plus, Minus, X, Package, CheckCircle2, Loader2, ClipboardList, Clock, Truck, AlertCircle, Wallet, CreditCard, Copy, Receipt, Menu, Store, ChevronRight, Download } from 'lucide-react'
+import { ShoppingCart, Search, Plus, Minus, X, Package, CheckCircle2, Loader2, ClipboardList, Clock, Truck, AlertCircle, Wallet, CreditCard, Copy, Receipt, Menu, Store, ChevronRight, Download, Banknote } from 'lucide-react'
 import { ECodeIconLight } from '../components/ECodeLogo'
 import { loadXLSX } from '../utils/excelLazy'
 import RestaurantShop from './RestaurantShop'
@@ -164,6 +164,9 @@ export default function TelegramShop() {
   const [purchases, setPurchases] = useState([])
   const [purchasesLoading, setPurchasesLoading] = useState(false)
   const [showCard, setShowCard] = useState(false)
+  const [showDebts, setShowDebts] = useState(false)
+  const [debts, setDebts] = useState(null)
+  const [debtsLoading, setDebtsLoading] = useState(false)
   const [copied, setCopied] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
@@ -344,6 +347,17 @@ export default function TelegramShop() {
     setShowBalance(true)
     loadMe()
   }, [loadMe])
+
+  // Qarzlarim: bot dagi "💰 Qarzlarim" bilan bir xil (umumiy qarz, boshlang'ich qarz, to'lanmagan xaridlar)
+  const openDebts = useCallback(() => {
+    setShowMenu(false)
+    setShowDebts(true)
+    setDebtsLoading(true)
+    api.get(`/shop/${companyId}/debts`)
+      .then(r => setDebts(r.data))
+      .catch(() => setDebts(null))
+      .finally(() => setDebtsLoading(false))
+  }, [api, companyId])
 
   const openCard = useCallback(() => {
     setShowMenu(false)
@@ -695,6 +709,7 @@ export default function TelegramShop() {
 
               <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider px-3 mb-1.5">Hisobim</p>
               <div className="space-y-0.5">
+                <MenuItem icon={Banknote} color="rose" label="Qarzlarim" sub="To'lanmagan xaridlar va muddatlar" onClick={openDebts} />
                 <MenuItem icon={Wallet} color="green" label="Balansim" sub="Qarz, bonus, muddatlar" onClick={openBalance} />
                 <MenuItem icon={CreditCard} color="violet" label="Loyallik kartam" sub="Shtrix kod va keshbek" onClick={openCard} />
               </div>
@@ -904,6 +919,97 @@ export default function TelegramShop() {
                     </div>
                   )
                 })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Qarzlarim drawer */}
+      {showDebts && (
+        <div className="fixed inset-0 z-50 flex items-end">
+          <div className="absolute inset-0 bg-black/40" onClick={() => setShowDebts(false)} />
+          <div className="relative w-full bg-white rounded-t-3xl max-h-[85vh] flex flex-col animate-[slideUp_0.25s_ease-out]">
+            <div className="flex items-center justify-between px-5 pt-5 pb-3 border-b border-slate-100">
+              <h2 className="text-base font-bold text-slate-800">Qarzlarim</h2>
+              <button onClick={() => setShowDebts(false)} className="w-8 h-8 flex items-center justify-center rounded-full bg-slate-100">
+                <X className="w-4 h-4 text-slate-500" />
+              </button>
+            </div>
+
+            {debtsLoading ? (
+              <div className="flex items-center justify-center py-16">
+                <Loader2 className="w-6 h-6 text-blue-500 animate-spin" />
+              </div>
+            ) : !debts ? (
+              <div className="flex flex-col items-center justify-center gap-2 py-16 text-slate-400">
+                <Banknote className="w-10 h-10" />
+                <p className="text-sm">Ma'lumot topilmadi</p>
+              </div>
+            ) : !debts.has_debt ? (
+              <div className="flex flex-col items-center justify-center gap-2 py-16 text-emerald-600">
+                <CheckCircle2 className="w-10 h-10" />
+                <p className="text-sm font-semibold">Sizda qarz yo'q</p>
+                {debts.total < 0 && (
+                  <p className="text-xs text-slate-500">Oldindan to'lov: {fmt(-debts.total)} so'm</p>
+                )}
+              </div>
+            ) : (
+              <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4 pb-6">
+                <div className="rounded-2xl p-4 bg-red-50">
+                  <p className="text-xs text-slate-500 mb-1">Umumiy qarz</p>
+                  {Object.keys(debts.by_currency || {}).length > 0 ? (
+                    Object.entries(debts.by_currency).map(([code, amt]) => (
+                      <p key={code} className="text-xl font-extrabold text-red-600">
+                        {code === 'UZS' ? `${fmt(amt)} so'm` : `${Number(amt).toLocaleString('uz-UZ', { maximumFractionDigits: 2 })} ${code}`}
+                      </p>
+                    ))
+                  ) : (
+                    <p className="text-2xl font-extrabold text-red-600">{fmt(debts.total)} so'm</p>
+                  )}
+                  {debts.debt_limit > 0 && (
+                    <p className="text-xs text-slate-400 mt-1">Limit: {fmt(debts.debt_limit)} so'm</p>
+                  )}
+                </div>
+
+                {debts.unlinked > 0 && (
+                  <div className="flex items-center justify-between text-sm bg-slate-50 rounded-xl px-3 py-3">
+                    <span className="text-slate-600">Boshlang'ich / qo'lda kiritilgan qarz</span>
+                    <span className="font-bold text-slate-800 shrink-0 ml-2">{fmt(debts.unlinked)} so'm</span>
+                  </div>
+                )}
+
+                {debts.sales?.length > 0 && (
+                  <div>
+                    <p className="text-xs font-semibold text-slate-500 mb-2">To'lanmagan xaridlar</p>
+                    <div className="space-y-1.5">
+                      {debts.sales.map(d => {
+                        const overdue = d.days_left !== null && d.days_left < 0
+                        const today = d.days_left === 0
+                        const soon = d.days_left > 0 && d.days_left <= 3
+                        const dueCls = overdue ? 'text-red-600' : today ? 'text-orange-600' : soon ? 'text-amber-600' : 'text-emerald-600'
+                        return (
+                          <div key={d.id} className="bg-slate-50 rounded-xl px-3 py-2.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs text-slate-500 truncate">
+                                {d.created_at ? new Date(d.created_at).toLocaleDateString('uz-UZ') : ''} · №{d.number}
+                              </span>
+                              <span className="text-sm font-bold text-slate-800 shrink-0">
+                                {d.currency === 'UZS' ? `${fmt(d.amount)} so'm` : `${Number(d.amount).toLocaleString('uz-UZ', { maximumFractionDigits: 2 })} ${d.currency}`}
+                              </span>
+                            </div>
+                            {d.due_date && (
+                              <p className={`text-[11px] mt-0.5 font-medium ${dueCls}`}>
+                                Muddat {new Date(d.due_date).toLocaleDateString('uz-UZ')}
+                                {overdue ? `: ${Math.abs(d.days_left)} kun o'tdi` : today ? ': bugun' : `: ${d.days_left} kun qoldi`}
+                              </p>
+                            )}
+                          </div>
+                        )
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </div>

@@ -157,3 +157,21 @@ def test_qarzlarim_no_opening_line_when_sales_cover_debt(db, w):
     _sale(db, w, 7000, 0)
     msg, _ = _run(tg._handle_qarzlarim, db, w, w.cust)
     assert "Boshlang'ich" not in msg
+
+
+def test_mini_app_debts_endpoint(client, db, w):
+    """Mini App "Qarzlarim": bot bilan bir xil ma'lumot (/api/shop/{id}/debts)."""
+    w.cust.debt_balance = D("12000")
+    w.cust.debt_balances = {"UZS": 12000.0}
+    db.flush()
+    s1 = _sale(db, w, 5000, 0, due=date.today() + timedelta(days=3))
+    _sale(db, w, 4000, 4000)
+    params = {"u": "4242", "t": tg._generate_shop_token("4242", TOKEN)}
+    r = client.get(f"/api/shop/{w.ca.id}/debts", params=params)
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["has_debt"] is True and d["total"] == 12000 and d["unlinked"] == 7000
+    assert [x["number"] for x in d["sales"]] == [s1.number]
+    assert d["sales"][0]["amount"] == 5000 and d["sales"][0]["currency"] == "UZS"
+    assert d["sales"][0]["days_left"] in (2, 3)          # UTC/mahalliy sana farqi
+    assert client.get(f"/api/shop/{w.ca.id}/debts", params={"u": "4242", "t": "bad"}).status_code in (401, 403)

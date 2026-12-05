@@ -280,38 +280,6 @@ async def _handle_balans(db: Session, token: str, chat_id: str, company, custome
     bg.add_task(send_telegram_message, token, chat_id, "\n".join(lines), _build_main_keyboard(company, chat_id))
 
 
-def _open_debt_filter(customer):
-    """`customer_ledger._apply_fifo` bilan bir xil: to'lov aynan shu sotuvlarga FIFO taqsimlanadi.
-    Birliklar: `total_amount` — UZS, `paid_amount` — sotuv valyutasida (kursga bo'lingan)."""
-    from app.models.sale import SaleStatus
-    from app.utils.report_utils import is_return_doc, sale_rate
-    from sqlalchemy import not_
-    return (
-        Sale.customer_id == customer.id,
-        Sale.company_id == customer.company_id,
-        Sale.status.in_((SaleStatus.completed, SaleStatus.partial_refund)),
-        not_(is_return_doc()),
-        func.coalesce(Sale.total_amount, 0) - func.coalesce(Sale.paid_amount, 0) * sale_rate() > 0.01,
-    )
-
-
-def open_debt_sales(db: Session, customer, limit: int = 15):
-    """To'lanmagan qarzli sotuvlar (yangilari avval): (sotuv, qoldiq sotuv valyutasida, valyuta kodi),
-    hamda BARCHA shunday sotuvlar qoldig'ining UZS dagi yig'indisi."""
-    from app.utils.report_utils import sale_rate
-    flt = _open_debt_filter(customer)
-    rows = db.query(Sale).filter(*flt).order_by(Sale.created_at.desc()).limit(limit).all()
-    out = []
-    for s in rows:
-        exr = float(s.exchange_rate or 1) or 1.0
-        code = (s.currency.code if getattr(s, "currency", None) else "UZS") or "UZS"
-        rest_uzs = float(s.total_amount or 0) - float(s.paid_amount or 0) * exr
-        out.append((s, rest_uzs if code == "UZS" else rest_uzs / exr, code))
-    total_uzs = db.query(func.coalesce(func.sum(
-        func.coalesce(Sale.total_amount, 0) - func.coalesce(Sale.paid_amount, 0) * sale_rate()), 0)).filter(*flt).scalar()
-    return out, float(total_uzs or 0)
-
-
 def _money(amount, code: str) -> str:
     if (code or "UZS") == "UZS":
         return f"{FMT(amount)} so'm"
@@ -336,36 +304,33 @@ async def _handle_qarzlarim(db: Session, token: str, chat_id: str, company, cust
             _build_main_keyboard(company, chat_id))
         return
 
-    total = float(customer.debt_balance or 0)
-    by_cur = {k: float(v or 0) for k, v in (customer.debt_balances or {}).items() if abs(float(v or 0)) > 0.01}
+    from app.services.customer_debts import debt_summary
+    sm = debt_summary(db, customer)
+    total, by_cur = sm["total"], sm["by_currency"]
     lines = [f"💰 <b>{_h(customer.name)}: qarzlarim</b>", ""]
-    if total <= 0.01 and not any(v > 0.01 for v in by_cur.values()):
+    if not sm["has_debt"]:
         lines.append("✅ Sizda qarz yo'q.")
         if total < -0.01:
             lines.append(f"Haqingiz (oldindan to'lov): <b>{FMT(-total)} so'm</b>")
         bg.add_task(send_telegram_message, token, chat_id, "\n".join(lines), _build_main_keyboard(company, chat_id))
         return
 
-    if by_cur and set(by_cur) != {"UZS"}:
+    if by_cur:
         lines.append("📌 Umumiy qarz:")
         for code, amt in sorted(by_cur.items()):
             lines.append(f"   • <b>{_money(amt, code)}</b>")
     else:
         lines.append(f"📌 Umumiy qarz: <b>{FMT(total)} so'm</b>")
-    if float(customer.debt_limit or 0) > 0:
-        lines.append(f"📊 Qarz limiti: {FMT(customer.debt_limit)} so'm")
+    if sm["debt_limit"] > 0:
+        lines.append(f"📊 Qarz limiti: {FMT(sm['debt_limit'])} so'm")
+    # Savdoga bog'lanmagan qarz: mijoz qo'shilganda kiritilgan boshlang'ich qarz yoki qo'lda kiritilgan qarz
+    if sm["unlinked"] > 0:
+        lines += ["", f"📝 Boshlang'ich / qo'lda kiritilgan qarz: <b>{FMT(sm['unlinked'])} so'm</b>"]
 
     today = datetime.now(timezone.utc).date()
-    open_sales, sales_uzs = open_debt_sales(db, customer)
-    # Savdoga bog'lanmagan qarz: mijoz qo'shilganda kiritilgan boshlang'ich qarz yoki qo'lda kiritilgan qarz
-    # (qarz to'lovi avval sotuvlarga FIFO yopiladi, qolgani shu qismdan)
-    if not by_cur or set(by_cur) == {"UZS"}:
-        unlinked = total - sales_uzs
-        if unlinked > 1:
-            lines += ["", f"📝 Boshlang'ich / qo'lda kiritilgan qarz: <b>{FMT(unlinked)} so'm</b>"]
-    if open_sales:
+    if sm["sales"]:
         lines += ["", f"🧾 <b>To'lanmagan {_w(company, 'buyurtmalar', 'xaridlar')}:</b>"]
-        for s, rest, code in open_sales:
+        for s, rest, code in sm["sales"]:
             d = s.created_at.strftime("%d.%m.%Y") if s.created_at else ""
             lines.append(f"🔖 {d} · №{_h(s.number)}: <b>{_money(rest, code)}</b>")
             if s.debt_due_date:

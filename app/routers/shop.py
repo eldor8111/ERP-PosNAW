@@ -431,6 +431,40 @@ def shop_me(
     }
 
 
+@router.get("/{company_id}/debts")
+def shop_debts(
+    company_id: int,
+    u: Optional[str] = None,
+    t: Optional[str] = None,
+    db: Session = Depends(get_db),
+    x_init_data: Optional[str] = Header(None, alias="X-Init-Data"),
+):
+    """Mini App "Qarzlarim": bot dagi "💰 Qarzlarim" bilan bir xil hisob (app/services/customer_debts.py)."""
+    from app.services.customer_debts import debt_summary
+    _company, customer = _resolve_shop_context(db, company_id, x_init_data, u, t)
+    sm = debt_summary(db, customer, limit=50)
+    today = datetime.now(timezone.utc).date()
+    return {
+        "has_debt": sm["has_debt"],
+        "total": sm["total"],
+        "by_currency": sm["by_currency"],
+        "debt_limit": sm["debt_limit"],
+        "unlinked": sm["unlinked"],
+        "sales": [
+            {
+                "id": s.id,
+                "number": s.number,
+                "created_at": s.created_at.isoformat() if s.created_at else None,
+                "amount": round(rest, 2),
+                "currency": code,
+                "due_date": s.debt_due_date.isoformat() if s.debt_due_date else None,
+                "days_left": (s.debt_due_date - today).days if s.debt_due_date else None,
+            }
+            for s, rest, code in sm["sales"]
+        ],
+    }
+
+
 @router.get("/{company_id}/purchases")
 def shop_purchases(
     company_id: int,
