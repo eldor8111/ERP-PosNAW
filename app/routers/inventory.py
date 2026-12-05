@@ -822,6 +822,16 @@ def delete_return_movement(
 
     # ── 2. SOTUV REFUNDI BEKOR (sale_refund – eski logika) ─────────────────
     elif rt == "sale_refund":
+        # Sotuvdan qisman qaytarish ("R..." hujjat): butun hujjat to'liq bekor qilinadi — qoldiq, pul, qarz,
+        # sotuvdagi qaytarilgan miqdor va holat. Avval faqat qoldiq kamayardi, pul/chek/holat joyida qolardi.
+        from app.models.sale import Sale as _Sale
+        from app.services.sale_return_revert import is_partial_return_doc, revert_partial_return
+        ret_doc = db.query(_Sale).filter(_Sale.id == m.reference_id, _Sale.company_id == current_user.company_id) \
+            .with_for_update().first() if m.reference_id else None
+        if is_partial_return_doc(ret_doc):
+            result = revert_partial_return(db, ret_doc, current_user)
+            db.commit()
+            return {"message": f"Qaytaruv to'liq bekor qilindi ({ret_doc.number})", "count": result["count"]}
         # Aynan shu ombor va variant qatori; qoldiq yetmasa 400 (jim o'tkazilmaydi)
         stock = get_or_create_stock(db, m.product_id, m.warehouse_id, m.variant_id)
         if Decimal(str(stock.quantity or 0)) < qty:

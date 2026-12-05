@@ -200,6 +200,43 @@ def reverse_sale_loyalty(customer: Customer, sale: Sale, ratio=_D1, ratio_before
         customer.total_spent = max(_D0, (customer.total_spent or _D0) - spent)
 
 
+def reapply_sale_loyalty(customer: Customer, sale: Sale, ratio_from, ratio_to) -> None:
+    """`reverse_sale_loyalty` ning teskarisi: qaytarish bekor qilinganda, qaytarilgan ulush `ratio_from` dan
+    `ratio_to` ga (kichikroq) tushadi va shu farq bo'yicha sodiqlik ta'siri qayta qo'llanadi
+    (sarflangan keshbek/ball yana ayiriladi, topilgani yana qo'shiladi, total_spent oshadi)."""
+    ra = max(_D0, min(_D1, Decimal(str(ratio_from))))
+    rb = max(_D0, min(_D1, Decimal(str(ratio_to))))
+    if ra <= rb:
+        return
+
+    def part_money(x) -> Decimal:
+        x = Decimal(str(x or 0))
+        return _q(x * ra) - _q(x * rb)
+
+    def part_int(x) -> int:
+        x = Decimal(str(x or 0))
+        return int((x * ra).to_integral_value(ROUND_HALF_UP)) - int((x * rb).to_integral_value(ROUND_HALF_UP))
+
+    used_cb = part_money(getattr(sale, "paid_cashback", 0))
+    if used_cb > 0:
+        customer.bonus_balance = max(_D0, (customer.bonus_balance or _D0) - used_cb)
+    used_pts = part_int(getattr(sale, "loyalty_points_used", 0))
+    if used_pts > 0:
+        customer.loyalty_points = max(0, (customer.loyalty_points or 0) - used_pts)
+    earned_cb = part_money(getattr(sale, "cashback_earned", 0))
+    if earned_cb > 0:
+        customer.bonus_balance = (customer.bonus_balance or _D0) + earned_cb
+    earned_pts = part_int(getattr(sale, "loyalty_points_earned", 0))
+    if earned_pts > 0:
+        customer.loyalty_points = (customer.loyalty_points or 0) + earned_pts
+    base = getattr(sale, "loyalty_base", None)
+    if base is None:
+        base = getattr(sale, "total_amount", 0)
+    spent = part_money(base)
+    if spent > 0:
+        customer.total_spent = (customer.total_spent or _D0) + spent
+
+
 def reverse_return_without_sale(customer: Customer, amount_uzs, rules: LoyaltyRules) -> dict:
     """Asl sotuvga bog'lanmagan POS "Vazvrat": qaytarilgan summa bo'yicha mijozdan taxminiy ayiriladi
     (`bonus -= summa * cashback%`, `ball -= int(summa * points%)`, `total_spent -= summa`; 0 dan pastga tushmaydi).
