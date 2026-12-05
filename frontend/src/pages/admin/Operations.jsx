@@ -871,14 +871,19 @@ function QaytarishlarTab({ products, suppliers, warehouses }) {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-50">
-              {returns.map((r, i) => (
-                <tr key={r.id || i} className="hover:bg-slate-50">
+              {returns.map((r, i) => {
+                const voided = (r.reason || '').includes('[bekor qilingan]');
+                return (
+                <tr key={r.id || i} className={voided ? 'text-slate-400' : 'hover:bg-slate-50'}>
                   <td className="px-5 py-3.5 text-slate-500">{new Date(r.created_at).toLocaleString('uz-UZ')}</td>
                   <td className="px-5 py-3.5 font-semibold">{r.product_name}</td>
                   <td className="px-5 py-3.5 text-center text-red-500 font-bold">{fmt(r.quantity)}</td>
                   <td className="px-5 py-3.5 text-slate-500 text-xs whitespace-nowrap">{r.warehouse_name || '—'}</td>
                   <td className="px-5 py-3.5 text-slate-500 text-xs">{r.reason}</td>
                   <td className="px-5 py-4 text-slate-700 text-sm">
+                    {voided ? (
+                      <span className="inline-block px-2 py-0.5 text-xs font-semibold rounded-sm bg-slate-100 text-slate-500">Bekor qilingan</span>
+                    ) : (
                     <div className="flex gap-2">
                       <button onClick={() => handleEditReturn(r.id)} className="flex items-center gap-1 px-3 py-1 text-xs rounded-sm font-semibold border transition-all cursor-pointer border-blue-300 text-blue-600">
                         <Pen size={16} />
@@ -889,9 +894,11 @@ function QaytarishlarTab({ products, suppliers, warehouses }) {
                         {t('common.delete')}
                       </button>
                     </div>
+                    )}
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         )}

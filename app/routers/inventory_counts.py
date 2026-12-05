@@ -178,6 +178,47 @@ def create_count(
     )
 
 
+ABANDONED_DRAFT_MINUTES = 10
+
+
+def _drop_abandoned_draft(db: Session, warehouse_id: int, company_id: Optional[int], user: User) -> None:
+    """Eski 4 qadamli tezkor tuzatish (internet uzilganda) qoldirgan tashlandiq qoralama: hech qachon boshlanmagan,
+    birorta qatori sanalmagan va 10 daqiqadan eski. U ombordagi keyingi tuzatishlarni bloklamasligi uchun
+    audit yozuvi bilan olib tashlanadi. Yangi yaratilgan (foydalanuvchi hozir boshlamoqchi) qoralamaga tegilmaydi."""
+    from datetime import datetime, timedelta
+    from sqlalchemy import func
+    existing = find_open_count(db, warehouse_id)
+    if existing is None or existing.status != CountStatus.draft or existing.started_at is not None:
+        return
+    wh = db.get(Warehouse, existing.warehouse_id)
+    if company_id is not None and (wh is None or wh.company_id != company_id):
+        return
+    if db.query(InventoryCountItem.id).filter(InventoryCountItem.count_id == existing.id,
+                                              InventoryCountItem.counted_qty.isnot(None)).first():
+        return
+    now = db.query(func.now()).scalar()   # bazadagi vaqt: created_at ham baza sessiyasi vaqt zonasida saqlanadi
+    if isinstance(now, str):
+        now = datetime.fromisoformat(now)
+    created = existing.created_at
+    if created is None or now is None:
+        return
+    if now.tzinfo is not None and created.tzinfo is None:
+        now = now.replace(tzinfo=None)
+    elif now.tzinfo is None and created.tzinfo is not None:
+        created = created.replace(tzinfo=None)
+    if now - created < timedelta(minutes=ABANDONED_DRAFT_MINUTES):
+        return
+    log_action_for(
+        db, user, "COUNT_DELETE", "inventory_count", existing.id,
+        old_values={"number": existing.number, "warehouse_id": existing.warehouse_id, "status": "draft",
+                    "reason": "tashlandiq qoralama (boshlanmagan, sanalmagan) tezkor tuzatishda olib tashlandi"},
+        branch_id=wh.branch_id if wh else None, company_id=wh.company_id if wh else None,
+    )
+    db.query(InventoryCountItem).filter(InventoryCountItem.count_id == existing.id).delete()
+    db.delete(existing)
+    db.flush()
+
+
 @router.post("/quick", response_model=InventoryCountListOut)
 def quick_count(
     data: QuickCountCreate,
@@ -188,6 +229,7 @@ def quick_count(
     uzilsa revizya yarim (ochiq) qolib, omborda keyingi barcha tuzatishlarni bloklardi."""
     require_action(current_user, "can_adjust_stock")
     cid = _write_cid(current_user)
+    _drop_abandoned_draft(db, data.warehouse_id, cid, current_user)
     with db.begin_nested():   # xato bo'lsa (masalan, begona tovar) yarim revizya qolmaydi
         count = create_inventory_count(
             db, CountCreate(warehouse_id=data.warehouse_id, note=data.note, prepopulate=False), current_user.id, cid)

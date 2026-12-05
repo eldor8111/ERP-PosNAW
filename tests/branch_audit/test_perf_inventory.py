@@ -164,3 +164,40 @@ def test_quick_count_failure_leaves_no_open_count(client, db, w):
     db.expire_all()
     assert db.query(InventoryCount).filter(InventoryCount.warehouse_id == w["wha"].id).count() == 0
     assert api.post("/api/inventory-counts/quick", json={"warehouse_id": w["wha"].id, "items": []}).status_code == 422
+
+
+def test_quick_count_drops_abandoned_draft_but_not_fresh_one(client, db, w):
+    """Eski 4 qadamli oqim (internet uzilgan) qoldirgan qoralama tezkor tuzatishni abadiy bloklamasin."""
+    from datetime import datetime, timedelta
+    from app.models.inventory_count import InventoryCount, CountStatus
+    p = _product(db, w["ca"])
+    _stock(db, p, w["wha"], 81)
+    api = client.login(w["admin"])
+    body = {"warehouse_id": w["wha"].id, "items": [{"product_id": p.id, "counted_qty": 82}]}
+
+    fresh = create_inventory_count(db, CountCreate(warehouse_id=w["wha"].id), w["admin"].id, w["ca"].id)
+    db.flush()
+    assert api.post("/api/inventory-counts/quick", json=body).status_code == 409   # yangi qoralamaga tegilmaydi
+
+    fresh.created_at = datetime.utcnow() - timedelta(hours=20)                     # tashlandiq
+    old_number = fresh.number
+    db.flush()
+    r = api.post("/api/inventory-counts/quick", json=body)
+    assert r.status_code == 200, r.text
+    db.expire_all()
+    rows = db.query(InventoryCount).filter(InventoryCount.warehouse_id == w["wha"].id).all()
+    assert [c.status for c in rows] == [CountStatus.completed] and rows[0].number != old_number
+    assert db.query(StockLevel).filter(StockLevel.product_id == p.id).one().quantity == D("82")
+
+
+def test_quick_count_keeps_started_or_counted_draft(client, db, w):
+    from datetime import datetime, timedelta
+    p = _product(db, w["ca"])
+    _stock(db, p, w["wha"], 5)
+    c = create_inventory_count(db, CountCreate(warehouse_id=w["wha"].id), w["admin"].id, w["ca"].id)
+    start_inventory_count(db, c.id, w["ca"].id)                                     # boshlangan revizya
+    c.created_at = datetime.utcnow() - timedelta(days=2)
+    db.flush()
+    r = client.login(w["admin"]).post("/api/inventory-counts/quick", json={
+        "warehouse_id": w["wha"].id, "items": [{"product_id": p.id, "counted_qty": 1}]})
+    assert r.status_code == 409
