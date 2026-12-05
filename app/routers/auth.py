@@ -34,40 +34,36 @@ from app.core.limiter import limiter  # type: ignore
 
 router = APIRouter(prefix="/auth", tags=["Auth"])
 
-# ─── OTP in-memory store ────────────────────────────────────────────────────
-# OTP qiymati hech qachon mijozga qaytariladigan tokenga (JWT) solinmaydi —
-# faqat shu serverdagi xotirada, tasodifiy session-id bo'yicha saqlanadi.
-# {session_id: {"phone": str, "otp": str, "purpose": str, "expires": datetime, "attempts": int}}
-_otp_store: dict = {}
-
+# ─── OTP sessiyalari ────────────────────────────────────────────────────────
+# OTP qiymati hech qachon mijozga qaytariladigan tokenga (JWT) solinmaydi — bazadagi otp_sessions
+# jadvalida tasodifiy session-id bo'yicha saqlanadi. Xotirada emas: backend 6 ta gunicorn worker'da
+# ishlaydi, kod yuborgan va tekshirgan so'rovlar turli worker'ga tushadi (avval shu sabab tekshiruv
+# ko'pincha "OTP sessiyasi noto'g'ri" bilan rad etilardi).
 MAX_OTP_ATTEMPTS = 5
 OTP_SESSION_TTL_MINUTES = 5
 
 
+def _otp_db():
+    # Har chaqiruvda modul atributidan olinadi (testlar SessionLocal'ni almashtiradi)
+    from app import database as _database  # type: ignore
+    return _database.SessionLocal()
+
+
 def _generate_otp() -> str:
-    import random
-    return str(random.randint(1000, 9999))
-
-
-def _cleanup_otp_store() -> None:
-    now = datetime.now(timezone.utc)
-    expired = [k for k, v in _otp_store.items() if v["expires"] < now]
-    for k in expired:
-        _otp_store.pop(k, None)
+    return str(1000 + secrets.randbelow(9000))
 
 
 def _create_otp_session(phone: str, otp: str, purpose: str) -> str:
     """OTP kodini serverda saqlaydi, mijozga faqat tasodifiy (taxmin qilib bo'lmaydigan)
     session-id qaytaradi — OTP qiymatining o'zi hech qachon mijozga yuborilmaydi."""
-    _cleanup_otp_store()
+    from app.models.otp_session import OtpSession  # type: ignore
+    now = datetime.now(timezone.utc)
     session_id = secrets.token_urlsafe(32)
-    _otp_store[session_id] = {
-        "phone": phone,
-        "otp": otp,
-        "purpose": purpose,
-        "expires": datetime.now(timezone.utc) + timedelta(minutes=OTP_SESSION_TTL_MINUTES),
-        "attempts": 0,
-    }
+    with _otp_db() as s:
+        s.query(OtpSession).filter(OtpSession.expires_at < now).delete(synchronize_session=False)
+        s.add(OtpSession(id=session_id, phone=phone, otp=otp, purpose=purpose, attempts=0,
+                         expires_at=now + timedelta(minutes=OTP_SESSION_TTL_MINUTES)))
+        s.commit()
     return session_id
 
 
@@ -75,31 +71,39 @@ def _verify_otp_session(session_id: Optional[str], phone: str, provided_otp: str
                          required_purpose: Optional[str] = None) -> None:
     """OTP sessiyasini tekshiradi. Muvaffaqiyatsiz bo'lsa HTTPException chiqaradi.
     Muvaffaqiyatli tekshiruvdan so'ng sessiya bir martalik bo'lgani uchun o'chiriladi."""
+    from app.models.otp_session import OtpSession  # type: ignore
     if not session_id:
         raise HTTPException(status_code=400, detail="otp_session talab qilinadi. Qaytadan yuborish tugmasini bosing.")
 
-    session = _otp_store.get(session_id)
-    if not session:
-        raise HTTPException(status_code=400,
-                             detail="OTP sessiyasi noto'g'ri yoki muddati o'tgan. Qaytadan yuborish tugmasini bosing.")
+    with _otp_db() as s:
+        # FOR UPDATE: bir vaqtdagi urinishlar hisoblagichni chetlab o'tmasin
+        row = s.query(OtpSession).filter(OtpSession.id == session_id).with_for_update().first()
+        if not row:
+            raise HTTPException(status_code=400,
+                                 detail="OTP sessiyasi noto'g'ri yoki muddati o'tgan. Qaytadan yuborish tugmasini bosing.")
 
-    if session["expires"] < datetime.now(timezone.utc):
-        _otp_store.pop(session_id, None)
-        raise HTTPException(status_code=400, detail="OTP sessiyasi muddati o'tgan. Qaytadan yuborish tugmasini bosing.")
+        expires = row.expires_at if row.expires_at.tzinfo else row.expires_at.replace(tzinfo=timezone.utc)
+        if expires < datetime.now(timezone.utc):
+            s.delete(row)
+            s.commit()
+            raise HTTPException(status_code=400, detail="OTP sessiyasi muddati o'tgan. Qaytadan yuborish tugmasini bosing.")
 
-    if session["phone"] != phone or (required_purpose and session["purpose"] != required_purpose):
-        raise HTTPException(status_code=400, detail="OTP sessiyasi bu telefon uchun emas.")
+        if row.phone != phone or (required_purpose and row.purpose != required_purpose):
+            raise HTTPException(status_code=400, detail="OTP sessiyasi bu telefon uchun emas.")
 
-    if session["attempts"] >= MAX_OTP_ATTEMPTS:
-        _otp_store.pop(session_id, None)
-        raise HTTPException(status_code=429, detail="Juda ko'p noto'g'ri urinish. Qaytadan yuborish tugmasini bosing.")
+        if row.attempts >= MAX_OTP_ATTEMPTS:
+            s.delete(row)
+            s.commit()
+            raise HTTPException(status_code=429, detail="Juda ko'p noto'g'ri urinish. Qaytadan yuborish tugmasini bosing.")
 
-    session["attempts"] += 1
-    if not secrets.compare_digest(session["otp"], provided_otp):
-        raise HTTPException(status_code=400, detail="OTP noto'g'ri. Qayta urinib ko'ring.")
+        if not secrets.compare_digest(row.otp, provided_otp):
+            row.attempts += 1
+            s.commit()
+            raise HTTPException(status_code=400, detail="OTP noto'g'ri. Qayta urinib ko'ring.")
 
-    # To'g'ri kiritildi — bir martalik foydalanish, sessiyani o'chiramiz
-    _otp_store.pop(session_id, None)
+        # To'g'ri kiritildi — bir martalik foydalanish, sessiyani o'chiramiz
+        s.delete(row)
+        s.commit()
 
 def get_active_user_by_phone(db: Session, phone: str):
     normalized = phone.strip().replace("+", "").replace(" ", "").replace("-", "")
