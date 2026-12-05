@@ -126,3 +126,41 @@ def test_finalize_query_count_flat_and_composite_skipped(db, w):
     assert qty(prods[0]) == D("2")
     assert qty(prods[1]) == D("5")
     assert qty(conv_target) == D("5")      # konversiya natijasi revizya qilinmaydi
+
+
+# ── Tezkor tuzatish bitta atomar so'rovda (telefonda internet uzilsa ochiq revizya qolmasin) ──
+
+def test_quick_count_one_request_adjusts_stock(client, db, w):
+    from app.models.inventory_count import InventoryCount, CountStatus
+    p = _product(db, w["ca"])
+    other = _product(db, w["ca"])
+    _stock(db, p, w["wha"], 81)
+    _stock(db, other, w["wha"], 4)
+    api = client.login(w["admin"])
+    body = {"warehouse_id": w["wha"].id, "note": "Tezkor", "items": [{"product_id": p.id, "counted_qty": 82}]}
+    r = api.post("/api/inventory-counts/quick", json=body)
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "completed" and r.json()["item_count"] == 1
+    db.expire_all()
+    q = lambda x: db.query(StockLevel).filter(StockLevel.product_id == x.id,  # noqa: E731
+                                              StockLevel.warehouse_id == w["wha"].id).one().quantity
+    assert q(p) == D("82") and q(other) == D("4")
+    # ketma-ket ikkinchi tuzatish ham o'tadi (ochiq revizya qolmagan)
+    body["items"][0]["counted_qty"] = 80
+    assert api.post("/api/inventory-counts/quick", json=body).status_code == 200
+    db.expire_all()
+    assert q(p) == D("80")
+    assert db.query(InventoryCount).filter(InventoryCount.warehouse_id == w["wha"].id,
+                                           InventoryCount.status != CountStatus.completed).count() == 0
+
+
+def test_quick_count_failure_leaves_no_open_count(client, db, w):
+    from app.models.inventory_count import InventoryCount
+    foreign = _product(db, w["cb"])
+    api = client.login(w["admin"])
+    r = api.post("/api/inventory-counts/quick", json={"warehouse_id": w["wha"].id,
+                                                      "items": [{"product_id": foreign.id, "counted_qty": 1}]})
+    assert r.status_code == 404
+    db.expire_all()
+    assert db.query(InventoryCount).filter(InventoryCount.warehouse_id == w["wha"].id).count() == 0
+    assert api.post("/api/inventory-counts/quick", json={"warehouse_id": w["wha"].id, "items": []}).status_code == 422

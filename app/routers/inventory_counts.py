@@ -11,7 +11,7 @@ from app.models.inventory_count import CountStatus, InventoryCount, InventoryCou
 from app.models.user import User, UserRole
 from app.models.warehouse import Warehouse
 from app.schemas.inventory_count import (
-    CountCreate, CountItemUpdate, InventoryCountListOut, InventoryCountOut, CountItemOut
+    CountCreate, CountItemUpdate, InventoryCountListOut, InventoryCountOut, CountItemOut, QuickCountCreate
 )
 from app.services.inventory_count_service import (
     create_inventory_count, finalize_inventory_count, find_open_count,
@@ -176,6 +176,26 @@ def create_count(
         created_at=c.created_at,
         item_count=items_created,
     )
+
+
+@router.post("/quick", response_model=InventoryCountListOut)
+def quick_count(
+    data: QuickCountCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(*ALLOWED)),
+):
+    """Tezkor qoldiq tuzatish bitta tranzaksiyada. Avval 4 ta alohida so'rov edi: telefonda internet
+    uzilsa revizya yarim (ochiq) qolib, omborda keyingi barcha tuzatishlarni bloklardi."""
+    require_action(current_user, "can_adjust_stock")
+    cid = _write_cid(current_user)
+    with db.begin_nested():   # xato bo'lsa (masalan, begona tovar) yarim revizya qolmaydi
+        count = create_inventory_count(
+            db, CountCreate(warehouse_id=data.warehouse_id, note=data.note, prepopulate=False), current_user.id, cid)
+        start_inventory_count(db, count.id, cid)
+        update_count_items(db, count.id, data.items, current_user.id, cid)
+        finalize_inventory_count(db, count.id, current_user.id, cid)
+    db.commit()
+    return _list_out(db, count.id, cid)
 
 
 @router.get("/{count_id}", response_model=InventoryCountOut)

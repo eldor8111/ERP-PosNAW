@@ -531,19 +531,16 @@ export function BulkStockEditModal({ selectedIds, products, warehouses, onClose,
 
     setSaving(true); setErr('');
     try {
-      const { data: count } = await api.post('/inventory-counts', {
+      // bitta so'rov, bitta tranzaksiya: internet uzilsa ham ochiq revizya qolmaydi
+      await api.post('/inventory-counts/quick', {
         warehouse_id: Number(warehouseId),
         note: note || 'Tezkor qoldiq tahrirlash',
-        category_ids: null
+        items: validItems.map(c => ({
+          product_id: c.product.id,
+          counted_qty: Number(c.fact),
+          variance_reason: c.reason || null
+        })),
       });
-      await api.post(`/inventory-counts/${count.id}/start`);
-      const itemsPayload = validItems.map(c => ({
-        product_id: c.product.id,
-        counted_qty: Number(c.fact),
-        variance_reason: c.reason || null
-      }));
-      await api.post(`/inventory-counts/${count.id}/items`, itemsPayload);
-      await api.post(`/inventory-counts/${count.id}/finalize`);
 
       toast.success("Qoldiq muvaffaqiyatli yangilandi");
       onSuccess();

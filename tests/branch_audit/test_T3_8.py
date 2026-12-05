@@ -863,8 +863,10 @@ def test_customer_detail_uses_server_filters():
 
 
 def test_quick_count_sends_prepopulate_false():
+    # tezkor revizya endi bitta atomar so'rov (/inventory-counts/quick) — server prepopulate=False bilan yaratadi
     s = _read("pages/admin/InventoryCounts.jsx")
-    assert "prepopulate: false" in s
+    assert "'/inventory-counts/quick'" in s
+    assert "prepopulate=False" in (ROOT / "app" / "routers" / "inventory_counts.py").read_text(encoding="utf-8")
 
 
 def test_i18n_pending_keys_parity():

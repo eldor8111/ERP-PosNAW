@@ -422,34 +422,21 @@ function ReviziyaCreateView({ onBack, onSaved }) {
     if (!form.warehouse_id) { setErr(t('inventoryCount.selectWarehouseError')); return; }
     if (!cart.length) { setErr(t('inventoryCount.addAtLeastOneProduct')); return; }
     setSaving(true); setErr('');
-    let createdId = null;
     try {
-      // 1. Create count
-      const { data: count } = await api.post('/inventory-counts', {
+      // bitta so'rov, bitta tranzaksiya (yaratish + boshlash + qatorlar + yakunlash): internet uzilsa ochiq revizya qolmaydi
+      await api.post('/inventory-counts/quick', {
         warehouse_id: Number(form.warehouse_id),
         note: form.note || null,
-        category_ids: null,
-        prepopulate: false // T3.8: tezkor revizya — faqat sanalgan qatorlar (items POST) yoziladi, butun katalog emas
+        items: cart.map(c => ({
+          product_id: c.product.id,
+          variant_id: c.variant?.id || null,
+          counted_qty: c.counted_qty,
+          variance_reason: c.variance_reason || null
+        })),
       });
-      createdId = count.id;
-      // 2. Start count
-      await api.post(`/inventory-counts/${count.id}/start`);
-      // 3. Update items
-      const itemsPayload = cart.map(c => ({
-        product_id: c.product.id,
-        variant_id: c.variant?.id || null,
-        counted_qty: c.counted_qty,
-        variance_reason: c.variance_reason || null
-      }));
-      await api.post(`/inventory-counts/${count.id}/items`, itemsPayload);
-      // 4. Finalize
-      await api.post(`/inventory-counts/${count.id}/finalize`);
       toast.success(t('inventoryCount.countFinished'));
       onSaved();
     } catch (e) {
-      // Yaratilgan, lekin yakunlanmagan revizyani tozalaymiz — aks holda ombor ochiq revizya bilan bloklanib qoladi
-      // (faqat server xato javob bergan bo'lsa — tarmoq uzilganda yakunlangan bo'lishi mumkin)
-      if (createdId && e.response) { try { await api.delete(`/inventory-counts/${createdId}`); } catch (_) { /* e'tibor berilmaydi */ } }
       setErr(e.response?.data?.detail || t('inventoryCount.saveError'));
     } finally {
       setSaving(false);

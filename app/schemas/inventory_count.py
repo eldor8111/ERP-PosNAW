@@ -20,6 +20,13 @@ class CountCreate(BaseModel):
     prepopulate: bool = True
 
 
+class QuickCountCreate(BaseModel):
+    """Tezkor qoldiq tuzatish: yaratish + boshlash + qatorlar + yakunlash BITTA so'rovda (atomar)."""
+    warehouse_id: int
+    note: Optional[str] = None
+    items: List[CountItemUpdate] = Field(min_length=1)
+
+
 class CountItemOut(BaseModel):
     id: int
     product_id: int
