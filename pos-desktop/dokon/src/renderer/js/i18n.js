@@ -511,6 +511,8 @@ const I18N = (() => {
 
       // Returns page
       'ret.title': 'Qaytarish',
+      'pos.ret_btn': 'Qaytarish',
+      'pos.ret_btn_title': 'Qilingan sotuvdan qaytarish (vozvrat)',
       'ret.new_btn': '+ Yangi qaytarish',
       'ret.search_lbl': 'Qidirish (raqam)',
       'ret.search_ph': 'Chek raqami yoki mijoz...',
@@ -557,6 +559,19 @@ const I18N = (() => {
       'ret.qty_hint': 'Qaytariladigan miqdorni "Qaytarish" ustunida kiriting.',
       'ret.modal_do_btn': '🔄 Qaytarish',
       'ret.modal_sale_title': '📋 Sotuv: {num}',
+      'ret.row_btn': 'Qaytarish',
+      'ret.th_ret_qty_full': 'Qaytarish miqdori',
+      'ret.th_ret_sum': 'Qaytarish summasi',
+      'ret.type_lbl': 'Qaytarish turi:',
+      'ret.type_cash': 'Naqd pul qaytarish (Kassadan)',
+      'ret.type_debt': 'Qarzdan chegirish (Mijoz balansi)',
+      'ret.print_lbl': 'Chek chop etish',
+      'ret.total_lbl': 'Jami qaytarilmoqda',
+      'ret.cancel_btn': 'Bekor qilish',
+      'ret.confirm': 'Tasdiqlash',
+      'ret.modal_title_partial': 'Qisman qaytarish — #{num}',
+      'ret.no_items': "Tovarlar yo'q",
+      'status.partial_refund': 'Qisman qaytarilgan',
       'ret.none': "Sotuvlar yo'q",
 
       // Products page
@@ -1462,6 +1477,8 @@ const I18N = (() => {
 
       // Returns page
       'ret.title': 'Возвраты',
+      'pos.ret_btn': 'Возврат',
+      'pos.ret_btn_title': 'Возврат по проведённой продаже',
       'ret.new_btn': '+ Новый возврат',
       'ret.search_lbl': 'Поиск (номер)',
       'ret.search_ph': 'Номер чека или клиент...',
@@ -1508,6 +1525,19 @@ const I18N = (() => {
       'ret.qty_hint': 'Укажите количество к возврату в столбце «Возврат».',
       'ret.modal_do_btn': '🔄 Возврат',
       'ret.modal_sale_title': '📋 Продажа: {num}',
+      'ret.row_btn': 'Возврат',
+      'ret.th_ret_qty_full': 'Кол-во возврата',
+      'ret.th_ret_sum': 'Сумма возврата',
+      'ret.type_lbl': 'Тип возврата:',
+      'ret.type_cash': 'Возврат наличными (из кассы)',
+      'ret.type_debt': 'Списание с долга (баланс клиента)',
+      'ret.print_lbl': 'Печать чека',
+      'ret.total_lbl': 'Итого возвращается',
+      'ret.cancel_btn': 'Отмена',
+      'ret.confirm': 'Подтвердить',
+      'ret.modal_title_partial': 'Частичный возврат — #{num}',
+      'ret.no_items': 'Нет товаров',
+      'status.partial_refund': 'Частичный возврат',
       'ret.none': 'Продажи не найдены',
 
       // Products page
@@ -2413,6 +2443,8 @@ const I18N = (() => {
 
       // Returns page
       'ret.title': 'Returns',
+      'pos.ret_btn': 'Return',
+      'pos.ret_btn_title': 'Return from a completed sale',
       'ret.new_btn': '+ New Return',
       'ret.search_lbl': 'Search (number)',
       'ret.search_ph': 'Receipt # or customer...',
@@ -2459,6 +2491,19 @@ const I18N = (() => {
       'ret.qty_hint': 'Enter quantity to return in the "Return" column.',
       'ret.modal_do_btn': '🔄 Return',
       'ret.modal_sale_title': '📋 Sale: {num}',
+      'ret.row_btn': 'Return',
+      'ret.th_ret_qty_full': 'Return qty',
+      'ret.th_ret_sum': 'Return amount',
+      'ret.type_lbl': 'Return type:',
+      'ret.type_cash': 'Cash refund (from cash register)',
+      'ret.type_debt': 'Deduct from debt (customer balance)',
+      'ret.print_lbl': 'Print receipt',
+      'ret.total_lbl': 'Total being refunded',
+      'ret.cancel_btn': 'Cancel',
+      'ret.confirm': 'Confirm',
+      'ret.modal_title_partial': 'Partial return — #{num}',
+      'ret.no_items': 'No items',
+      'status.partial_refund': 'Partially refunded',
       'ret.none': 'No sales found',
 
       // Products page

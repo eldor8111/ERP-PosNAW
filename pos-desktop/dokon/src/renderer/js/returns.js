@@ -1,6 +1,10 @@
 // ── Returns Module ─────────────────────────────────────────────────────────
+// Qaytarish faqat ro'yxatdagi qilingan sotuvdan (webdagi "Qisman qaytarish" oynasi bilan bir xil):
+// har qatorga miqdor, jonli summa, qaytarish turi, chek chop etish, Tasdiqlash -> POST /sales/{id}/return-items
 const Returns = (() => {
   let allData = [];
+  const RETURNABLE = ['completed', 'partial_refund'];
+  const canReturnSale = (s) => !!s && RETURNABLE.includes(s.status);
 
   async function load() {
     const today = (new Date(Date.now() - new Date().getTimezoneOffset() * 60000)).toISOString().split('T')[0];
@@ -17,15 +21,18 @@ const Returns = (() => {
     tbody.innerHTML = `<tr><td colspan="11" style="text-align:center;padding:20px;color:var(--text2)">${_t('common.loading_plain', 'Yuklanmoqda...')}</td></tr>`;
 
     try {
-      const resp = await API.sales.list(params);
-      if (Array.isArray(resp))                      allData = resp;
-      else if (resp && Array.isArray(resp.items))   allData = resp.items;
-      else if (resp && Array.isArray(resp.results)) allData = resp.results;
-      else                                          allData = [];
+      allData = _arr(await API.sales.list(params));
       render(allData);
     } catch (e) {
-      tbody.innerHTML = `<tr><td colspan="11" style="color:var(--red);padding:16px">${e.message}</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="11" style="color:var(--red);padding:16px">${esc(e.message)}</td></tr>`;
     }
+  }
+
+  function _arr(resp) {
+    if (Array.isArray(resp)) return resp;
+    if (resp && Array.isArray(resp.items)) return resp.items;
+    if (resp && Array.isArray(resp.results)) return resp.results;
+    return [];
   }
 
   function filterLocal(q) {
@@ -46,9 +53,9 @@ const Returns = (() => {
       return;
     }
 
-    const completed = list.filter(s => s.status === 'completed');
+    const avail = list.filter(canReturnSale);
     document.getElementById('ret-total-badge').textContent =
-      _t('ret.badge', '{total} ta sotuv | Qaytarishga {avail} ta mavjud', { total: list.length, avail: completed.length });
+      _t('ret.badge', '{total} ta sotuv | Qaytarishga {avail} ta mavjud', { total: list.length, avail: avail.length });
 
     tbody.innerHTML = list.map((s, i) => `
       <tr style="font-size:14px">
@@ -63,86 +70,149 @@ const Returns = (() => {
         <td style="padding:12px 8px">${statusBadge(s.status)}</td>
         <td style="padding:12px 8px;font-size:12px;color:var(--text2)">${fmtDate(s.created_at)}</td>
         <td style="padding:8px">
-          <div style="display:flex;gap:6px;align-items:center">
-            <button onclick="Returns.openModal(${s.id})" title="${_t('ret.view_title', "Ko'rish")}"
-              style="min-width:44px;height:44px;border:1px solid var(--border);border-radius:8px;background:var(--bg2);cursor:pointer;font-size:18px;display:flex;align-items:center;justify-content:center">👁</button>
-            ${s.status === 'returned'
-              ? `<span style="font-size:12px;color:var(--text2);padding:4px 8px;background:var(--bg2);border-radius:6px">${_t('status.returned', 'Qaytarilgan')}</span>`
-              : ''}
-          </div>
+          ${canReturnSale(s)
+            ? `<button class="btn btn-danger" onclick="Returns.openModal(${s.id})" style="height:40px;padding:0 14px;font-size:13px">${_t('ret.row_btn', 'Qaytarish')}</button>`
+            : `<button class="btn btn-outline" onclick="Returns.openModal(${s.id})" style="height:40px;padding:0 14px;font-size:13px">${_t('ret.view_title', "Ko'rish")}</button>`}
         </td>
       </tr>`).join('');
   }
 
+  // ── Qaytarish oynasi (web PartialReturnModal bilan bir xil) ──
   let _currentSale = null;
   let _needLot = false;   // dorixona: server asl partiyani topmasa — seriya va muddat so'raladi
+  let _idemKey = null;    // bir urinish uchun bitta kalit: tarmoq uzilib qayta bosilsa dublikat bo'lmaydi
 
-  // Sotuvni ko'rish + shu sotuvdan qaytarish (sotilgan miqdordan oshmaydi)
+  const _sold    = (item) => Number(item.quantity) || 0;
+  const _already = (item) => Number(item.returned_quantity ?? item.returned_qty ?? 0) || 0;
+  const _maxQty  = (item) => Math.max(0, Math.round((_sold(item) - _already(item)) * 1000) / 1000);
+  // Server bilan bir xil: qaytarish narxi = qator summasi / miqdor (chegirma hisobga olinadi)
+  const _price   = (item) => {
+    const sub = Number(item.subtotal);
+    return item.subtotal != null && isFinite(sub) && _sold(item) > 0 ? sub / _sold(item) : (Number(item.unit_price) || 0);
+  };
+  const _name    = (item) => item.name || item.product_name || item.product?.name || _t('ret.unknown_item', "Noma'lum");
+
   async function openModal(id, keep) {
     let s;
     try {
       s = await API.sales.get(id);
     } catch (e) { Toast.error(e.message); return; }
     _currentSale = s;
-    if (!keep) _needLot = false;
+    if (!keep) { _needLot = false; _idemKey = null; }
 
-    const canReturn = s.status === 'completed';
+    const canReturn = canReturnSale(s);
     const cur = _cur();
     const defUnit = _t('common.unit_pcs', 'dona');
     const itemsHtml = (s.items || []).map((item, i) => {
-      const sold    = Number(item.quantity) || 0;
-      const already = Number(item.returned_quantity ?? item.returned_qty ?? 0) || 0;
-      const maxQty  = Math.max(0, Math.round((sold - already) * 1000) / 1000);
+      const sold    = _sold(item);
+      const already = _already(item);
+      const maxQty  = _maxQty(item);
       // Dorixona: quti/blister bilan sotilgan qator — "2 quti (60 dona)"; qaytarish miqdori asosiy birlikda
       const ui = item.unit_info && item.unit_info.unit_id ? item.unit_info : null;
-      const soldTxt = ui ? `${fmtNum(ui.unit_qty)} ${esc(ui.unit_name)} (${fmtNum(sold)} ${esc(item.unit || defUnit)})` : `${sold} ${esc(item.unit || '')}`;
+      const soldTxt = ui ? `${fmtNum(ui.unit_qty)} ${esc(ui.unit_name)} (${fmtNum(sold)} ${esc(item.unit || defUnit)})` : `${fmtNum(sold)} ${esc(item.unit || '')}`;
       const keepVal = (k) => (keep && keep[i] && keep[i][k]) || '';
       return `
       <tr>
-        <td>${esc(item.name || item.product_name || item.product?.name || _t('ret.unknown_item', "Noma'lum"))}</td>
-        <td style="text-align:center">${soldTxt}${already > 0 ? ` <span style="color:var(--red);font-size:11px">(${_t('ret.already_ret', 'qaytarilgan: {n}', { n: already })})</span>` : ''}</td>
-        <td style="text-align:right;color:var(--accent2)">${fmtNum(item.unit_price)} ${cur}</td>
-        <td style="text-align:right;font-weight:700">${fmtNum(Math.round(item.unit_price * item.quantity))} ${cur}</td>
-        ${canReturn ? `<td style="text-align:center"><input id="rqty-${i}" type="number" min="0" max="${maxQty}" step="any" value="${keepVal('qty') || 0}" ${maxQty <= 0 ? 'disabled' : ''}
-            style="width:72px;padding:4px;border:1px solid var(--border);border-radius:6px;text-align:center"/>${ui ? `<div style="font-size:10px;color:var(--text2)">${_t('ret.in_unit', '{unit}da', { unit: esc(item.unit || defUnit) })}</div>` : ''}
-            ${_needLot && maxQty > 0 ? `<div style="display:flex;flex-direction:column;gap:3px;margin-top:4px">
-              <input id="rlot-${i}" placeholder="${_t('ret.series_ph', 'Seriya')}" value="${esc(keepVal('lot'))}" style="width:120px;padding:3px;border:1px solid var(--border);border-radius:6px;font-size:12px"/>
-              <input id="rexp-${i}" type="date" title="${_t('ret.exp_title', 'Yaroqlilik muddati')}" value="${esc(keepVal('exp'))}" style="width:120px;padding:3px;border:1px solid var(--border);border-radius:6px;font-size:12px"/></div>` : ''}</td>` : ''}
+        <td style="font-weight:600">${esc(_name(item))}
+          ${canReturn && _needLot && maxQty > 0 ? `<div style="display:flex;gap:6px;margin-top:6px">
+            <input id="rlot-${i}" placeholder="${_t('ret.series_ph', 'Seriya')}" value="${esc(keepVal('lot'))}" style="width:120px;padding:4px 6px;border:1px solid var(--border);border-radius:6px;font-size:12px"/>
+            <input id="rexp-${i}" type="date" title="${_t('ret.exp_title', 'Yaroqlilik muddati')}" value="${esc(keepVal('exp'))}" style="width:130px;padding:4px 6px;border:1px solid var(--border);border-radius:6px;font-size:12px"/></div>` : ''}
+        </td>
+        <td style="text-align:right">${soldTxt}${already > 0 ? `<div style="color:var(--red);font-size:11px;font-weight:600">${_t('ret.already_ret', 'qaytarilgan: {n}', { n: fmtNum(already) })}</div>` : ''}</td>
+        <td style="text-align:right">${fmtNum(Math.round(_price(item)))} ${cur}</td>
+        ${canReturn ? `
+        <td style="text-align:right">
+          <input id="rqty-${i}" type="number" min="0" max="${maxQty}" step="any" value="${keepVal('qty')}" placeholder="0" ${maxQty <= 0 ? 'disabled' : ''}
+            oninput="Returns._recalc()"
+            style="width:90px;padding:6px 8px;border:1px solid var(--border);border-radius:6px;text-align:right;font-size:14px"/>
+          ${ui ? `<div style="font-size:10px;color:var(--text2)">${_t('ret.in_unit', '{unit}da', { unit: esc(item.unit || defUnit) })}</div>` : ''}
+        </td>
+        <td id="rsum-${i}" style="text-align:right;font-weight:700;color:var(--accent2)">0 ${cur}</td>` : `
+        <td style="text-align:right;font-weight:700">${fmtNum(Math.round(_price(item) * sold))} ${cur}</td>`}
       </tr>`;
     }).join('');
 
     const infoGrid = `
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:14px;font-size:13px;background:#f9fafb;padding:12px;border-radius:10px">
-        <div><span style="color:var(--text2)">${_t('ret.info_num', 'Raqam:')}</span> <strong>${esc(s.number)}</strong></div>
+      <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px 12px;margin-bottom:12px;font-size:13px;background:var(--bg2);padding:10px 12px;border-radius:8px">
         <div><span style="color:var(--text2)">${_t('ret.info_date', 'Sana:')}</span> ${fmtDate(s.created_at)}</div>
-        <div><span style="color:var(--text2)">${_t('ret.info_cashier', 'Kassir:')}</span> ${esc(s.cashier_name || '—')}</div>
         <div><span style="color:var(--text2)">${_t('ret.info_cust', 'Mijoz:')}</span> ${esc(s.customer_name || '—')}</div>
-        <div><span style="color:var(--text2)">${_t('ret.info_total', 'Jami:')}</span> <strong style="color:var(--accent2)">${fmtNum(s.total_amount)} ${cur}</strong></div>
         <div><span style="color:var(--text2)">${_t('ret.info_pay', "To'lov:")}</span> ${payLabel(s.payment_type)}</div>
+        <div><span style="color:var(--text2)">${_t('ret.info_cashier', 'Kassir:')}</span> ${esc(s.cashier_name || '—')}</div>
+        <div><span style="color:var(--text2)">${_t('ret.info_total', 'Jami:')}</span> <strong>${fmtNum(s.total_amount)} ${cur}</strong></div>
+        <div>${statusBadge(s.status)}</div>
       </div>`;
 
-    const reasonHtml = canReturn ? `
+    const head = canReturn
+      ? `<th>${_t('common.product', 'Mahsulot')}</th><th style="text-align:right">${_t('ret.th_sold', 'Sotilgan')}</th><th style="text-align:right">${_t('common.price', 'Narx')}</th><th style="text-align:right">${_t('ret.th_ret_qty_full', 'Qaytarish miqdori')}</th><th style="text-align:right">${_t('ret.th_ret_sum', 'Qaytarish summasi')}</th>`
+      : `<th>${_t('common.product', 'Mahsulot')}</th><th style="text-align:right">${_t('ret.th_sold', 'Sotilgan')}</th><th style="text-align:right">${_t('common.price', 'Narx')}</th><th style="text-align:right">${_t('common.amount', 'Summa')}</th>`;
+
+    const payType = (keep && keep.payType) || 'cash';
+    const doPrint = keep && 'print' in keep ? keep.print : true;
+    const footer = canReturn ? `
       ${_needLot ? `<div style="margin-top:10px;padding:8px 10px;border-radius:8px;background:#fef2f2;color:#b91c1c;font-size:12px;font-weight:700">
         ${_t('ret.lot_warn', 'Asl sotuv partiyasi topilmadi. Qaytarilayotgan dori uchun seriya va yaroqlilik muddatini kiriting.')}</div>` : ''}
-      <div style="margin-top:12px">
-        <label style="font-size:13px;color:var(--text2);font-weight:600">${_t('ret.reason_title', 'Qaytarish sababi')}</label>
-        <input id="ret-reason" type="text" placeholder="${_t('ret.reason_opt_ph', 'Sabab (ixtiyoriy)')}" value="${esc((keep && keep.reason) || '')}" style="width:100%;padding:10px;border:1px solid var(--border);border-radius:8px;margin-top:4px"/>
-        <div style="font-size:11px;color:var(--text2);margin-top:6px">${_t('ret.qty_hint', 'Qaytariladigan miqdorni "Qaytarish" ustunida kiriting.')}</div>
+      <div style="margin-top:12px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;background:var(--bg2);border:1px solid var(--border);padding:12px 14px;border-radius:8px">
+        <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">
+          <span style="font-size:13px;font-weight:700">${_t('ret.type_lbl', 'Qaytarish turi:')}</span>
+          <select id="ret-paytype" style="padding:7px 10px;border:1px solid var(--border);border-radius:6px;font-size:13px;background:#fff">
+            <option value="cash" ${payType === 'cash' ? 'selected' : ''}>${_t('ret.type_cash', 'Naqd pul qaytarish (Kassadan)')}</option>
+            <option value="debt" ${payType === 'debt' ? 'selected' : ''}>${_t('ret.type_debt', 'Qarzdan chegirish (Mijoz balansi)')}</option>
+          </select>
+          <label style="display:flex;align-items:center;gap:6px;font-size:13px;font-weight:700;cursor:pointer;user-select:none">
+            <input id="ret-print" type="checkbox" ${doPrint ? 'checked' : ''} style="width:16px;height:16px"/>
+            ${_t('ret.print_lbl', 'Chek chop etish')}
+          </label>
+        </div>
+        <div style="text-align:right">
+          <div style="font-size:12px;color:var(--text2);font-weight:700;text-transform:uppercase">${_t('ret.total_lbl', 'Jami qaytarilmoqda')}</div>
+          <div id="ret-total" style="font-size:22px;font-weight:800">0 ${cur}</div>
+        </div>
       </div>` : '';
 
-    const actions = [];
-    if (canReturn) actions.push({ label: _t('ret.modal_do_btn', '🔄 Qaytarish'), cls: 'btn-danger', fn: () => doReturn() });
-    actions.push({ label: _t('common.close', 'Yopish'), cls: 'btn-secondary', fn: Modal.close });
+    const actions = [{ label: canReturn ? _t('ret.cancel_btn', 'Bekor qilish') : _t('common.close', 'Yopish'), cls: 'btn-secondary', fn: Modal.close }];
+    if (canReturn) actions.push({ label: _t('ret.confirm', 'Tasdiqlash'), cls: 'btn-primary', fn: () => doReturn() });
 
     Modal.show(
-      _t('ret.modal_sale_title', '📋 Sotuv: {num}', { num: s.number }),
+      _t('ret.modal_title_partial', 'Qisman qaytarish — #{num}', { num: s.number }),
       `${infoGrid}
        <table class="data-table">
-         <thead><tr><th>${_t('common.product', 'Tovar')}</th><th style="text-align:center">${_t('common.qty', 'Miqdor')}</th><th style="text-align:right">${_t('common.price', 'Narx')}</th><th style="text-align:right">${_t('common.amount', 'Summa')}</th>${canReturn ? `<th style="text-align:center">${_t('ret.th_ret_qty', 'Qaytarish')}</th>` : ''}</tr></thead>
-         <tbody>${itemsHtml}</tbody>
-       </table>${reasonHtml}`,
-      actions
+         <thead><tr>${head}</tr></thead>
+         <tbody>${itemsHtml || `<tr><td colspan="5" style="text-align:center;color:var(--text2);padding:16px">${_t('ret.no_items', "Tovarlar yo'q")}</td></tr>`}</tbody>
+       </table>${footer}`,
+      actions,
+      { wide: true }
     );
+    if (canReturn) {
+      const btn = document.getElementById('modal-actions')?.lastElementChild;
+      if (btn) btn.id = 'ret-confirm';
+      _recalc();
+      setTimeout(() => document.querySelector('#modal-body input[id^="rqty-"]:not([disabled])')?.focus(), 50);
+    }
+  }
+
+  // Jonli summa: miqdor [0, qolgan] oralig'ida, qator summasi va jami darhol yangilanadi
+  function _recalc() {
+    const sale = _currentSale;
+    if (!sale) return 0;
+    const cur = _cur();
+    let total = 0;
+    (sale.items || []).forEach((item, i) => {
+      const el = document.getElementById(`rqty-${i}`);
+      if (!el) return;
+      let qty = parseFloat(el.value);
+      const max = _maxQty(item);
+      if (qty > max) { qty = max; el.value = String(max); }
+      if (!(qty > 0)) qty = 0;
+      const sum = _price(item) * qty;
+      total += sum;
+      const cell = document.getElementById(`rsum-${i}`);
+      if (cell) cell.textContent = `${fmtNum(Math.round(sum))} ${cur}`;
+    });
+    const tEl = document.getElementById('ret-total');
+    if (tEl) tEl.textContent = `${fmtNum(Math.round(total))} ${cur}`;
+    const btn = document.getElementById('ret-confirm');
+    if (btn && !_returning) btn.disabled = total <= 0;
+    return total;
   }
 
   let _returning = false;
@@ -150,44 +220,54 @@ const Returns = (() => {
     const sale = _currentSale;
     if (!sale || _returning) return;
     const items = [];
-    const fiscalItems = [];
-    const keep = { reason: document.getElementById('ret-reason')?.value || '' };   // xato bo'lsa oynada qoladi
+    const rows = [];   // chek va fiskal uchun
+    const keep = {
+      payType: document.getElementById('ret-paytype')?.value || 'cash',
+      print: !!document.getElementById('ret-print')?.checked,
+    };
     let bad = null;
     (sale.items || []).forEach((item, i) => {
       const qty = parseFloat(document.getElementById(`rqty-${i}`)?.value || 0);
       const lot = (document.getElementById(`rlot-${i}`)?.value || '').trim();
       const exp = document.getElementById(`rexp-${i}`)?.value || '';
       keep[i] = { qty: qty > 0 ? qty : '', lot, exp };
-      if (!(qty > 0)) return;
-      const sold    = Number(item.quantity) || 0;
-      const already = Number(item.returned_quantity ?? item.returned_qty ?? 0) || 0;
-      if (qty > sold - already + 1e-9) { bad = _t('ret.max_err', '"{name}": qaytariladigan miqdor {max} dan oshmasligi kerak', { name: item.name || item.product_name, max: sold - already }); return; }
-      if (_needLot && !exp) { bad = _t('ret.need_exp', '"{name}": yaroqlilik muddatini kiriting', { name: item.name || item.product_name }); return; }
+      if (!(qty > 0) || bad) return;
+      const max = _maxQty(item);
+      if (qty > max + 1e-9) { bad = _t('ret.max_err', '"{name}": qaytariladigan miqdor {max} dan oshmasligi kerak', { name: _name(item), max }); return; }
+      if (_needLot && !exp) { bad = _t('ret.need_exp', '"{name}": yaroqlilik muddatini kiriting', { name: _name(item) }); return; }
       // Server: sotuv qatori bo'yicha, miqdor asosiy birlikda; seriya/muddat — faqat server so'raganda
       items.push({
         sale_item_id: item.id,
         quantity:     qty,
         ...(_needLot && exp ? { lot_number: lot || `RET-${sale.number}`, expiry_date: exp } : {}),
       });
-      fiscalItems.push({
-        name: item.name || item.product_name || '', barcode: item.barcode || '',
-        spic: item.spic || item.mxik_code || '', package_code: item.package_code || '',
-        quantity: qty, unit_price: item.unit_price, vat_percent: item.vat_percent ?? null,
-      });
+      rows.push({ item, qty, price: _price(item) });
     });
 
     if (bad) { Toast.error(bad); return; }
     if (!items.length) { Toast.error(_t('ret.no_item', 'Qaytariladigan tovar tanlanmadi')); return; }
 
-    const reason = document.getElementById('ret-reason')?.value || '';
+    if (!_idemKey) _idemKey = Sync.newIdemKey();
     _returning = true;
+    const btn = document.getElementById('ret-confirm');
+    if (btn) btn.disabled = true;
     try {
-      await API.sales.returnItems(sale.id, { items, note: reason || undefined }, Sync.newIdemKey());
+      await API.sales.returnItems(sale.id, { items, payment_type: keep.payType }, _idemKey);
+      _idemKey = null;
       Modal.close();
       Toast.success(_t('ret.success', '✅ {num}: qaytarish amalga oshirildi', { num: sale.number }));
 
+      if (keep.print) {
+        try { _printReturn(sale, rows); } catch { /* chek chiqmasa ham qaytarish bekor bo'lmaydi */ }
+      }
+
       // Fiskal qaytarish cheki (Hippo yoqilgan bo'lsa)
       if (typeof Fiscal !== 'undefined' && Fiscal.isEnabled()) {
+        const fiscalItems = rows.map(({ item, qty, price }) => ({
+          name: _name(item), barcode: item.barcode || '',
+          spic: item.spic || item.mxik_code || '', package_code: item.package_code || '',
+          quantity: qty, unit_price: price, vat_percent: item.vat_percent ?? null,
+        }));
         const sum = fiscalItems.reduce((t, i) => t + Math.round(i.unit_price * i.quantity), 0);
         const cardPay = /card|uzcard|humo|click|payme|uzum|terminal|transfer/i.test(String(sale.payment_type || ''));
         Fiscal.fiscalizeRefund({
@@ -199,8 +279,10 @@ const Returns = (() => {
             else if (r && !r.skipped) Toast.warn(_t('ret.fiscal_warn', '⚠️ Qaytarish fiskalizatsiyasi: {err}', { err: r.error || _t('status.pending', 'kutilmoqda') }));
           }).catch(() => {});
       }
-      load();
+      if (document.getElementById('ret-tbody')) load();
     } catch (e) {
+      // 4xx — hujjat yaratilmagan, keyingi urinishga yangi kalit; tarmoq xatosida kalit saqlanadi (dublikat bo'lmaydi)
+      if (e.status >= 400 && e.status < 500) _idemKey = null;
       // Dorixona: asl partiya topilmadi — seriya va muddat maydonlari bilan oyna qayta ochiladi (kiritilganlar saqlanadi)
       if (!_needLot && /lot_number|seriya raqami/i.test(e.message || '')) {
         _needLot = true;
@@ -212,176 +294,34 @@ const Returns = (() => {
       Toast.error(_t('common.error_prefix', 'Xato: ') + e.message);
     } finally {
       _returning = false;
+      if (document.getElementById('ret-confirm')) _recalc();
     }
   }
 
-  // ── MANUAL RETURN CREATION ────────────────────────────────────────
-  // Quyidagi o'zgaruvchilar eski helper funksiyalar uchun saqlab qolindi
-  let _retItems  = [];   // { name, product_id, qty, unit_price }
-  let _retCustId = null;
-
-  async function openCreateModal() {
-    // POS sahifasini qaytarish rejimida ochamiz
-    App.nav('pos');
-    // POS loadFromDB ga vaqt beramiz, so'ng return mode ga o'tamiz
-    setTimeout(async () => {
-      await POS.loadFromDB();
-      POS.enterReturnMode();
-    }, 200);
-  }
-
-  function buildCreateHtml() {
-    const rows = _retItems.map((it, i) => `
-      <tr>
-        <td style="padding:6px 8px">${it.name}</td>
-        <td style="padding:6px 8px;text-align:right">${fmtNum(it.unit_price)}</td>
-        <td style="padding:6px 8px;text-align:center">
-          <input type="number" min="0.001" step="any" value="${it.qty}"
-            onchange="Returns._updateRetQty(${i},this.value)"
-            style="width:70px;padding:4px;border:1px solid var(--border);border-radius:6px;text-align:center"/>
-        </td>
-        <td style="padding:6px 8px;text-align:right">${fmtNum(it.qty * it.unit_price)}</td>
-        <td style="padding:6px 8px">
-          <button onclick="Returns._removeRetItem(${i})" style="background:var(--red);color:#fff;border:none;border-radius:6px;padding:4px 8px;cursor:pointer">✕</button>
-        </td>
-      </tr>`).join('');
-
-    const total = _retItems.reduce((s, it) => s + it.qty * it.unit_price, 0);
-
-    return `
-      <div style="display:flex;flex-direction:column;gap:14px">
-        <div>
-          <label style="font-size:13px;color:var(--text2);font-weight:600">Mijoz</label>
-          <div style="position:relative;margin-top:4px">
-            <input type="text" id="ret-cust-input" placeholder="Mijoz qidirish..."
-              oninput="Returns._searchRetCust(this.value)"
-              style="width:100%;padding:10px;border:1px solid var(--border);border-radius:8px;font-size:14px;outline:none"/>
-            <div id="ret-cust-drop" style="display:none;position:absolute;top:100%;left:0;right:0;background:#fff;border:1px solid var(--border);border-radius:8px;z-index:10;max-height:160px;overflow-y:auto;box-shadow:0 4px 12px rgba(0,0,0,.1)"></div>
-          </div>
-        </div>
-        <div>
-          <label style="font-size:13px;color:var(--text2);font-weight:600">Tovar qidirish</label>
-          <div style="display:flex;gap:8px;margin-top:4px">
-            <input type="text" id="ret-prod-input" placeholder="Tovar nomi yoki barkod..."
-              style="flex:1;padding:10px;border:1px solid var(--border);border-radius:8px;font-size:14px;outline:none"
-              oninput="Returns._searchRetProd(this.value)"/>
-          </div>
-          <div id="ret-prod-drop" style="display:none;border:1px solid var(--border);border-radius:8px;margin-top:4px;max-height:160px;overflow-y:auto;background:#fff;box-shadow:0 4px 12px rgba(0,0,0,.1)"></div>
-        </div>
-        ${_retItems.length ? `
-        <table style="width:100%;border-collapse:collapse;font-size:13px">
-          <thead><tr style="background:var(--bg3)">
-            <th style="padding:6px 8px;text-align:left">Tovar</th>
-            <th style="padding:6px 8px;text-align:right">Narx</th>
-            <th style="padding:6px 8px;text-align:center">Miqdor</th>
-            <th style="padding:6px 8px;text-align:right">Summa</th>
-            <th></th>
-          </tr></thead>
-          <tbody>${rows}</tbody>
-          <tfoot><tr>
-            <td colspan="3" style="padding:8px;font-weight:700;text-align:right">Jami:</td>
-            <td style="padding:8px;font-weight:900;color:var(--red)">${fmtNum(total)} so'm</td>
-            <td></td>
-          </tr></tfoot>
-        </table>` : `<div style="text-align:center;color:var(--text3);padding:16px;border:1px dashed var(--border);border-radius:8px">Qaytariladigan tovarlarni qo'shing</div>`}
-        <div>
-          <label style="font-size:13px;color:var(--text2);font-weight:600">Sabab (ixtiyoriy)</label>
-          <input type="text" id="ret-manual-reason" placeholder="Qaytarish sababi..."
-            style="width:100%;padding:10px;border:1px solid var(--border);border-radius:8px;font-size:14px;outline:none;margin-top:4px"/>
-        </div>
-      </div>`;
-  }
-
-  function _refreshCreateModal() {
-    const body = document.querySelector('#modal-body');
-    if (body) {
-      body.innerHTML = buildCreateHtml();
-      setTimeout(() => {
-        document.getElementById('ret-prod-input')?.focus();
-      }, 50);
-    }
-  }
-
-  async function _searchRetCust(q) {
-    const drop = document.getElementById('ret-cust-drop');
-    if (!drop || !q) { if (drop) drop.style.display = 'none'; return; }
-    try {
-      const raw = await API.customers.list({ search: q, limit: 15 });
-      const arr = Array.isArray(raw) ? raw : (raw.items || raw.results || []);
-      drop.style.display = arr.length ? 'block' : 'none';
-      drop.innerHTML = arr.map(c => `
-        <div onclick="Returns._selectRetCust(${c.id},'${(c.name||'').replace(/'/g,"\\'")}')"
-          style="padding:10px 14px;cursor:pointer;border-bottom:1px solid var(--border);font-size:13px"
-          onmouseover="this.style.background='var(--bg3)'" onmouseout="this.style.background=''">
-          <strong>${c.name}</strong> <span style="color:var(--text3)">${c.phone||''}</span>
-        </div>`).join('');
-    } catch {}
-  }
-
-  function _selectRetCust(id, name) {
-    _retCustId = id;
-    const inp = document.getElementById('ret-cust-input');
-    if (inp) inp.value = name;
-    const drop = document.getElementById('ret-cust-drop');
-    if (drop) drop.style.display = 'none';
-  }
-
-  async function _searchRetProd(q) {
-    const drop = document.getElementById('ret-prod-drop');
-    if (!drop || !q) { if (drop) drop.style.display = 'none'; return; }
-    try {
-      const raw = await API.products.list({ search: q, limit: 15 });
-      const arr = Array.isArray(raw) ? raw : (raw.items || raw.results || []);
-      arr.forEach(p => { if (p.sale_price == null) p.sale_price = p.retail_price ?? p.price ?? 0; });
-      drop.style.display = arr.length ? 'block' : 'none';
-      drop.innerHTML = arr.map(p => `
-        <div onclick="Returns._addRetProd(${p.id},'${(p.name||'').replace(/'/g,"\\'")}',${p.sale_price||0})"
-          style="padding:10px 14px;cursor:pointer;border-bottom:1px solid var(--border);font-size:13px"
-          onmouseover="this.style.background='var(--bg3)'" onmouseout="this.style.background=''">
-          <strong>${p.name}</strong> <span style="color:var(--text3)">${fmtNum(p.sale_price)} so'm</span>
-        </div>`).join('');
-    } catch {}
-  }
-
-  function _addRetProd(id, name, price) {
-    const ex = _retItems.find(x => x.product_id === id);
-    if (ex) { ex.qty += 1; } else { _retItems.push({ product_id: id, name, unit_price: price, qty: 1 }); }
-    const inp = document.getElementById('ret-prod-input');
-    if (inp) inp.value = '';
-    const drop = document.getElementById('ret-prod-drop');
-    if (drop) drop.style.display = 'none';
-    _refreshCreateModal();
-  }
-
-  function _updateRetQty(i, val) {
-    const q = parseFloat(val);
-    if (_retItems[i]) _retItems[i].qty = q > 0 ? q : 1;
-  }
-
-  function _removeRetItem(i) {
-    _retItems.splice(i, 1);
-    _refreshCreateModal();
-  }
-
-  async function submitManualReturn() {
-    if (!_retItems.length) { Toast.error('Tovar qo\'shing'); return; }
-    const reason = document.getElementById('ret-manual-reason')?.value || '';
-    const body = {
-      customer_id: _retCustId,
-      reason,
-      items: _retItems.map(it => ({
-        product_id: it.product_id,
-        quantity: it.qty,
-        unit_price: it.unit_price,
-      })),
+  function _printReturn(sale, rows) {
+    if (typeof POS === 'undefined' || !POS.buildReceiptHtml) return;
+    const now = new Date();
+    const pad = n => String(n).padStart(2, '0');
+    const items = rows.map(({ item, qty, price }) => ({
+      name: _name(item), quantity: qty, unit_price: price, total: Math.round(price * qty), unit: item.unit,
+    }));
+    const total = items.reduce((t, i) => t + i.total, 0);
+    const receipt = {
+      receipt_number: `RET-${sale.number || ''}-${pad(now.getHours())}${pad(now.getMinutes())}`,
+      date: now.toISOString(),
+      cashier: DB.get('user')?.name || _t('nav.cashier_def', 'Kassir'),
+      customer_name: sale.customer_name || '',
+      items, total, discount: 0, paid: 0, paid_amount: 0,
+      payment_type: 'return',
     };
-    try {
-      await API.sales.return(body);
-      Modal.close();
-      Toast.success('✅ Qaytarish amalga oshirildi');
-      load();
-    } catch (e) { Toast.error('Xato: ' + e.message); }
+    const width = DB.get('printerWidth', '76mm');
+    const html  = POS.buildReceiptHtml(receipt, DB.get('receiptTemplate', {}), width, true);
+    if (window.electron && window.electron.print && window.electron.print.receipt) {
+      window.electron.print.receipt(html, width, DB.get('printerName', '') || undefined).then(res => {
+        if (res && !res.success) Toast.error(_t('pos.receipt_err', 'Chek chiqarilmadi: {err}', { err: res.failureReason || res.error || _t('pos.printer_err', 'Printer xatosi') }));
+      }).catch(() => {});
+    }
   }
 
-  return { load, render, filterLocal, openModal, doReturn, openCreateModal, _searchRetCust, _selectRetCust, _searchRetProd, _addRetProd, _updateRetQty, _removeRetItem };
+  return { load, render, filterLocal, openModal, doReturn, _recalc };
 })();

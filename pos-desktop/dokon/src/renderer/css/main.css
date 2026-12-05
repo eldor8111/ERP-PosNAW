@@ -1913,7 +1913,7 @@ th {
 }
 .stc-group { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
 .stc-grow { flex: 1 1 210px; min-width: 0; }
-.stc-group:not(.stc-grow) { flex: 1 1 auto; justify-content: flex-end; flex-wrap: wrap; min-width: 0; }
+.stc-group:not(.stc-grow) { flex: 0 1 auto; justify-content: flex-end; flex-wrap: wrap; min-width: 0; }
 .soft-top-controls .pos-search-btn {
   flex: 1 1 130px; min-width: 110px; max-width: 440px; height: 34px;
   padding: 0 6px 0 9px; font-size: 12.5px !important;
@@ -1935,9 +1935,11 @@ th {
 .soft-top-controls .pos-plu-btn:hover kbd { background: rgba(255,255,255,.22); color: #fff; }
 .soft-top-controls .pos-new-btn { height: 34px; padding: 0 10px; font-size: 12.5px !important; flex-shrink: 0; }
 .soft-top-controls .soft-pill { height: 34px; min-width: 0; max-width: 100%; padding: 0 5px 0 9px !important; }
-.pos-cust-pill { flex: 1 1 120px; min-width: 108px; max-width: 230px; }
+.soft-top-controls .pos-cust-pill { flex: 0 1 175px; min-width: 110px; max-width: 175px; }
 #pos-cust-input { width: 100%; min-width: 0; flex: 1 1 70px; font-size: 12.5px; }
-.pos-wh-pill { flex: 0 1 180px; min-width: 88px; max-width: 200px; }
+.soft-top-controls .pos-wh-pill { flex: 0 1 145px; min-width: 82px; max-width: 145px; }
+.soft-top-controls .pos-ret-btn { color: #d93a43; }
+.soft-top-controls .pos-ret-btn:hover { border-color: #d93a43; color: #d93a43; background: #fdecec; }
 .pos-wh-pill .dd { min-width: 0; max-width: 100%; flex: 1; }
 .pos-wh-pill .dd-btn { min-width: 0 !important; width: 100%; max-width: 100%; gap: 4px; font-size: 12.5px !important; }
 .lang-sw-pos { flex-shrink: 0; }
@@ -1963,8 +1965,9 @@ th {
   .pos-search-btn kbd, .pos-plu-btn kbd { display: none; }
   .soft-top-controls .pos-search-btn { min-width: 96px; }
   .soft-top-controls .pos-plu-btn { padding: 0 8px; }
-  .pos-cust-pill { min-width: 100px; }
-  .pos-wh-pill { min-width: 82px; max-width: 155px; }
+  .soft-top-controls .pos-cust-pill { min-width: 100px; max-width: 150px; }
+  .soft-top-controls .pos-wh-pill { min-width: 78px; max-width: 125px; }
+  .pos-ret-btn span { display: none; }
   .scc-table .ci-del-cell { width: 28px; }
   .scc-table .ci-num-cell { width: 84px; }
   .scc-table .ci-unit-price { width: 76px; }

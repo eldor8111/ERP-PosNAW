@@ -264,14 +264,37 @@
   };
   await Returns.openModal(31); await sleep(30);
   ok(/2 quti \(60 dona\)/.test(byId('modal-body').textContent), "qator '2 quti (60 dona)' ko'rinishida");
-  byId('rqty-0').value = '30';
+  ok(byId('ret-confirm')?.disabled === true && !!byId('ret-paytype') && byId('ret-print')?.checked === true,
+    "web kabi: Tasdiqlash 0 da o'chiq, qaytarish turi va chek chop etish bor");
+  byId('rqty-0').value = '999'; Returns._recalc();
+  ok(byId('rqty-0').value === '60', "miqdor qolgan miqdordan oshmaydi (60)");
+  byId('rqty-0').value = '30'; Returns._recalc();
+  ok(byId('ret-confirm').disabled === false && /25/.test(byId('ret-total').textContent) && /25/.test(byId('rsum-0').textContent),
+    'jonli summa: 30 x 833.33 = 25 000');
   await Returns.doReturn(); await sleep(60);
-  ok(Stub.calls.returnItems[0]?.items?.[0]?.sale_item_id === 55 && Stub.calls.returnItems[0].items[0].quantity === 30, 'POST /sales/31/return-items: sale_item_id, miqdor donada');
+  ok(Stub.calls.returnItems[0]?.items?.[0]?.sale_item_id === 55 && Stub.calls.returnItems[0].items[0].quantity === 30
+    && Stub.calls.returnItems[0].payment_type === 'cash', 'POST /sales/31/return-items: sale_item_id, miqdor donada, payment_type cash');
   ok(!!byId('rexp-0') && byId('rqty-0').value === '30', "server seriya so'radi — muddat maydoni chiqdi, miqdor saqlandi");
   byId('rexp-0').value = isoIn(200); byId('rlot-0').value = 'LOT-9';
   await Returns.doReturn(); await sleep(60);
   const ri = Stub.calls.returnItems[1]?.items?.[0] || {};
   ok(ri.lot_number === 'LOT-9' && ri.expiry_date === isoIn(200), 'qayta yuborildi seriya va muddat bilan');
+
+  console.log("10b) Qisman qaytarilgan sotuvdan yana qaytarish, qarzdan chegirish");
+  await reset(OFF, [bread()]);
+  Stub.saleGet = { id: 40, number: 'S-40', status: 'partial_refund', total_amount: 9000, paid_amount: 0, payment_type: 'debt',
+    items: [{ id: 70, product_id: 2, name: 'Non', quantity: 3, unit_price: 3000, subtotal: 8100, unit: 'dona', returned_quantity: 1 }] };
+  Returns.render([{ id: 40, number: 'S-40', status: 'partial_refund', total_amount: 9000 },
+    { id: 42, number: 'S-42', status: 'cancelled', total_amount: 100 }]);
+  const retBtns = [...document.querySelectorAll('#ret-tbody button')].map(b => b.textContent.trim());
+  ok(retBtns[0] === 'Qaytarish' && retBtns[1] !== 'Qaytarish', "ro'yxatda qaytarish tugmasi faqat qaytarish mumkin bo'lgan sotuvda");
+  await Returns.openModal(40); await sleep(40);
+  ok(!!byId('rqty-0') && byId('rqty-0').max === '2', "qisman qaytarilgan sotuv ochildi, qolgan 2 ta");
+  byId('rqty-0').value = '2'; Returns._recalc();
+  ok(/5[\s ,.]?400/.test(byId('ret-total').textContent), 'narx chegirmali: 8100 / 3 x 2 = 5 400');
+  byId('ret-paytype').value = 'debt';
+  await Returns.doReturn(); await sleep(60);
+  ok(Stub.calls.returnItems[0]?.payment_type === 'debt' && Stub.calls.returnItems[0].items[0].quantity === 2, "qarzdan chegirish yuborildi");
 
   console.log("11) Yangi tovar (+ Yangi): dorixonada muddat ixtiyoriy");
   await reset(PH, [drug()]);

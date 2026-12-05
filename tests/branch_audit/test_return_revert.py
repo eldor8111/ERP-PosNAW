@@ -148,3 +148,19 @@ def test_revert_blocked_when_company_forbids_negative_stock(client, db, w):
     db.expire_all()
     assert _stock(db, p, w.wh).quantity == D("1") and ret.status == SaleStatus.refunded
     assert D(str(w.wallet.balance)) == D("98000")
+
+
+@pytest.mark.parametrize("allow_negative", [True, False])
+def test_partial_return_works_when_stock_is_negative(client, db, w, allow_negative):
+    """POS "Qaytarish" (web bilan bir xil /return-items): qoldiq minusda bo'lsa ham qaytarish xatosiz o'tadi."""
+    w.ca.pos_allow_negative_stock = allow_negative
+    p = _product(db, w.ca)
+    sale = _sale(db, w.ca, w.cashier, w.wh, p, qty=3)
+    st = _stock(db, p, w.wh)
+    st.quantity = D("-5")
+    db.flush()
+    _partial(client, w, sale, 1)
+    _partial(client, w, sale, 2)                       # qisman qaytarilgan sotuvdan yana qaytarish
+    db.expire_all()
+    assert _stock(db, p, w.wh).quantity == D("-2")
+    assert sale.status == SaleStatus.refunded and D(str(w.wallet.balance)) == D("97000")

@@ -211,5 +211,8 @@ function statusBadge(s) {
   if (s === 'completed') return `<span class="badge badge-green">${_t('status.completed', 'Bajarilgan')}</span>`;
   if (s === 'returned')  return `<span class="badge badge-red">${_t('status.returned', 'Qaytarilgan')}</span>`;
   if (s === 'pending')   return `<span class="badge badge-yellow">${_t('status.pending', 'Kutilmoqda')}</span>`;
+  if (s === 'partial_refund') return `<span class="badge badge-yellow">${_t('status.partial_refund', 'Qisman qaytarilgan')}</span>`;
+  if (s === 'refunded')  return `<span class="badge badge-red">${_t('status.returned', 'Qaytarilgan')}</span>`;
+  if (s === 'cancelled') return `<span class="badge badge-gray">${_t('status.cancelled', 'Bekor qilingan')}</span>`;
   return `<span class="badge badge-gray">${esc(s)}</span>`;
 }

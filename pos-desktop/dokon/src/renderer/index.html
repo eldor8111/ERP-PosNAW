@@ -259,6 +259,10 @@
                 <button class="cd-add" onclick="POS.openAddCustomerModal()" title="Yangi mijoz qo'shish" data-i18n-title="pos.new_cust_title">+</button>
                 <div id="pos-cust-drop" style="display:none"></div>
               </div>
+              <button id="pos-ret-btn" class="pos-new-btn pos-ret-btn" onclick="App.nav('returns')" title="Qilingan sotuvdan qaytarish (vozvrat)" data-i18n-title="pos.ret_btn_title">
+                <svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/></svg>
+                <span data-i18n="pos.ret_btn">Qaytarish</span>
+              </button>
               <div class="soft-pill pos-wh-pill">
                 <svg class="sp-svg" viewBox="0 0 24 24"><path d="M4 9l1.6-5h12.8L20 9"/><path d="M5 9v11h14V9"/><path d="M9 20v-6h6v6"/></svg>
                 <select id="pos-warehouse-select" data-dd-fluid onchange="POS.changeWarehouse(parseInt(this.value))">
@@ -558,7 +562,6 @@
       <div class="page-hdr">
         <h1 data-i18n="ret.title">Qaytarish</h1>
         <div class="page-hdr-right">
-          <button class="btn btn-danger" onclick="Returns.openCreateModal()" data-i18n="ret.new_btn">+ Yangi qaytarish</button>
           <button class="btn btn-outline" onclick="Returns.load()" data-i18n="common.refresh">⟳ Yangilash</button>
           <div data-lang-sw></div>
         </div>
