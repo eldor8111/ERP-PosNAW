@@ -47,13 +47,14 @@ from app.models.product import NO_STOCK_ITEM_KINDS  # R5: restoran turlari (o'z 
 def _send_sale_debt_notice(db: Session, sale, token: str, chat_id: str, new_debt) -> bool:
     """Qarzga (to'liq yoki qisman) sotuvdan keyin mijoz botiga aniq qarz xabari. Qarz bo'lmasa — hech narsa."""
     try:
-        debt_uzs = float(sale.total_amount or 0) - float(sale.paid_amount or 0)
+        # Birliklar (customer_ledger._apply_fifo kabi): total_amount — UZS, paid_amount — sotuv valyutasida
+        exr = float(sale.exchange_rate or 1) or 1.0
+        debt_uzs = float(sale.total_amount or 0) - float(sale.paid_amount or 0) * exr
         if debt_uzs <= 0.01:
             return False
         from datetime import date as _date
         from app.routers.telegram import _build_main_keyboard, _due_text, _h, _money, FMT as _FMT
         code = (sale.currency.code if getattr(sale, "currency", None) else "UZS") or "UZS"
-        exr = float(sale.exchange_rate or 1) or 1.0
         amount = debt_uzs if code == "UZS" else debt_uzs / exr
         lines = [
             "🔖 <b>Qarzga yozildi</b>",

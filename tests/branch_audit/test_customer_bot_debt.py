@@ -133,3 +133,27 @@ def test_pos_debt_sale_sends_receipt_and_debt_notice(client, db, w, monkeypatch)
     assert len(sent) == 2, sent
     assert "Sotuv cheki" in sent[0]
     assert "Qarzga yozildi" in sent[1] and "3 000 so'm" in sent[1] and "7 kun qoldi" in sent[1]
+
+
+def test_qarzlarim_shows_opening_debt_not_linked_to_sales(db, w):
+    """Mijoz qo'shilganda kiritilgan boshlang'ich qarz ham ko'rinadi: jami = sotuvlar qoldig'i + savdosiz qarz."""
+    w.cust.debt_balance = D("12000")                           # 5 000 sotuvdan + 7 000 boshlang'ich
+    w.cust.debt_balances = {"UZS": 12000.0}
+    db.flush()
+    s1 = _sale(db, w, 5000, 0)
+    msg, _ = _run(tg._handle_qarzlarim, db, w, w.cust)
+    assert "Umumiy qarz: <b>12 000 so'm</b>" in msg
+    assert "Boshlang'ich / qo'lda kiritilgan qarz: <b>7 000 so'm</b>" in msg
+    assert f"№{s1.number}: <b>5 000 so'm</b>" in msg
+
+
+def test_qarzlarim_only_opening_debt(db, w):
+    msg, _ = _run(tg._handle_qarzlarim, db, w, w.cust)        # sotuv yo'q, 7 000 faqat boshlang'ich qarz
+    assert "Boshlang'ich / qo'lda kiritilgan qarz: <b>7 000 so'm</b>" in msg
+    assert "To'lanmagan" not in msg
+
+
+def test_qarzlarim_no_opening_line_when_sales_cover_debt(db, w):
+    _sale(db, w, 7000, 0)
+    msg, _ = _run(tg._handle_qarzlarim, db, w, w.cust)
+    assert "Boshlang'ich" not in msg
