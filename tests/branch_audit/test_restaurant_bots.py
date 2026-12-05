@@ -31,14 +31,14 @@ def test_customer_bot_keyboard_restaurant_vs_shop(rp, mk):
     rp.c.tg_bot_token = "123:abc"
     kb = tg._build_main_keyboard(rp.c, "555")
     labels = [b["text"] for row in kb["keyboard"] for b in row]
-    assert labels == ["🍽 Menyu", "🎫 Mening kartam"]
+    assert labels == ["🍽 Menyu", "🎫 Mening kartam", "💰 Qarzlarim"]
     assert kb["keyboard"][0][0]["web_app"]["url"].endswith(tg._generate_shop_token("555", "123:abc"))
     assert tg.COMMAND_MAP["🍽 menyu"] is tg._handle_dokon
-    # do'kon: o'zgarmagan
+    # do'kon: qarzlarim + karta, sozlamalar alohida qatorda
     shop = mk.company()
     shop.tg_bot_token = "456:def"
     labels = [b["text"] for row in tg._build_main_keyboard(shop, "555")["keyboard"] for b in row]
-    assert labels == ["🏪 Dokon", "🎫 Mening kartam", "⚙️ Sozlamalar"]
+    assert labels == ["🏪 Dokon", "💰 Qarzlarim", "🎫 Mening kartam", "⚙️ Sozlamalar"]
 
 
 def test_customer_bot_texts_restaurant(rp, db, monkeypatch):

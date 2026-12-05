@@ -26,6 +26,15 @@ def generate_return_number(db: Session, company_id: int, branch_id=None) -> str:
     return next_document_number(db, company_id=company_id, branch_id=branch_id, doc_type="R")
 
 
+def _tg_ok(res, method, chat_id) -> bool:
+    """Telegram javobi 200 bo'lmasa jurnalga yoziladi (avval xato jim yo'qolardi: masalan HTML xatosi, bloklangan bot)."""
+    if res is not None and res.status_code == 200:
+        return True
+    body = (getattr(res, "text", "") or "")[:200]
+    _logger.warning("[TG] %s yuborilmadi (chat %s): HTTP %s %s", method, chat_id, getattr(res, "status_code", "?"), body)
+    return False
+
+
 def send_tg_sync(token, chat_id, text, filepath=None, protect_content=False, reply_markup=None):
     try:
         if filepath and os.path.exists(filepath):
@@ -35,25 +44,33 @@ def send_tg_sync(token, chat_id, text, filepath=None, protect_content=False, rep
                     data["protect_content"] = "true"
                 if reply_markup:
                     data["reply_markup"] = json.dumps(reply_markup) if isinstance(reply_markup, dict) else reply_markup
-                requests.post(
+                res = requests.post(
                     f"https://api.telegram.org/bot{token}/sendDocument",
                     data=data,
                     files={"document": doc},
                     timeout=15
                 )
-        else:
-            payload = {"chat_id": str(chat_id), "text": text, "parse_mode": "HTML"}
-            if protect_content:
-                payload["protect_content"] = True
-            if reply_markup:
-                payload["reply_markup"] = reply_markup
-            requests.post(
-                f"https://api.telegram.org/bot{token}/sendMessage",
-                json=payload,
-                timeout=10
-            )
+                return _tg_ok(res, "sendDocument", chat_id)
+        payload = {"chat_id": str(chat_id), "text": text, "parse_mode": "HTML"}
+        if protect_content:
+            payload["protect_content"] = True
+        if reply_markup:
+            payload["reply_markup"] = reply_markup
+        res = requests.post(
+            f"https://api.telegram.org/bot{token}/sendMessage",
+            json=payload,
+            timeout=10
+        )
+        if res.status_code == 400 and "parse" in (res.text or "").lower():
+            # HTML belgilash buzilgan (masalan tovar nomida "<" yoki "&") — xabar yo'qolmasin, oddiy matnda qayta
+            import re as _re
+            plain = dict(payload, text=_re.sub(r"<[^>]+>", "", text))
+            plain.pop("parse_mode", None)
+            res = requests.post(f"https://api.telegram.org/bot{token}/sendMessage", json=plain, timeout=10)
+        return _tg_ok(res, "sendMessage", chat_id)
     except Exception as e:
         _logger.error("[TG] Telegram xabarnomasi yuborishda xato: %s", e)
+    return False
 
 
 def send_tg_photo(token, chat_id, photo_path, caption=None, protect_content=False, reply_markup=None):
@@ -75,7 +92,7 @@ def send_tg_photo(token, chat_id, photo_path, caption=None, protect_content=Fals
                     files={"photo": photo},
                     timeout=20
                 )
-                return res.status_code == 200
+                return _tg_ok(res, "sendPhoto", chat_id)
     except Exception as e:
         _logger.error("[TG] sendPhoto xato: %s", e)
     return False
@@ -100,7 +117,7 @@ def send_tg_document(token, chat_id, doc_path, caption=None, protect_content=Fal
                     files={"document": doc},
                     timeout=20
                 )
-                return res.status_code == 200
+                return _tg_ok(res, "sendDocument", chat_id)
     except Exception as e:
         _logger.error("[TG] sendDocument xato: %s", e)
     return False

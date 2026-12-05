@@ -44,6 +44,34 @@ from app.services.tenant_guards import NO_BRANCH_COMPANY
 from app.models.product import NO_STOCK_ITEM_KINDS  # R5: restoran turlari (o'z qoldig'isiz)
 
 
+def _send_sale_debt_notice(db: Session, sale, token: str, chat_id: str, new_debt) -> bool:
+    """Qarzga (to'liq yoki qisman) sotuvdan keyin mijoz botiga aniq qarz xabari. Qarz bo'lmasa — hech narsa."""
+    try:
+        debt_uzs = float(sale.total_amount or 0) - float(sale.paid_amount or 0)
+        if debt_uzs <= 0.01:
+            return False
+        from datetime import date as _date
+        from app.routers.telegram import _build_main_keyboard, _due_text, _h, _money, FMT as _FMT
+        code = (sale.currency.code if getattr(sale, "currency", None) else "UZS") or "UZS"
+        exr = float(sale.exchange_rate or 1) or 1.0
+        amount = debt_uzs if code == "UZS" else debt_uzs / exr
+        lines = [
+            "🔖 <b>Qarzga yozildi</b>",
+            f"🧾 Savdo №{_h(sale.number)}: <b>{_money(amount, code)}</b>",
+        ]
+        if sale.debt_due_date:
+            lines.append(f"📅 {_due_text(sale.debt_due_date, _date.today())}")
+        lines.append(f"📌 Umumiy qarzingiz: <b>{_FMT(new_debt)} so'm</b>")
+        lines.append("\nBatafsil: «💰 Qarzlarim» tugmasi")
+        company = db.get(Company, sale.company_id)
+        return send_tg_sync(token, chat_id, "\n".join(lines),
+                            protect_content=bool(getattr(company, "tg_protect_content", False)),
+                            reply_markup=_build_main_keyboard(company, chat_id))
+    except Exception as e:  # xabar yuborilmasa ham sotuv joyida qoladi
+        print("[TG] Qarz xabari xatosi:", e)
+        return False
+
+
 def _is_open_box_line(unit_ctx) -> bool:
     """CD.1: dorixona, qatorda `unit_id` bor va butun quti sotuvi emas (dona/blister) — qutidan bo'lib sotish."""
     return unit_ctx is not None and not unit_ctx["whole_boxes"]
@@ -1210,6 +1238,10 @@ def create_sale(
                                     ]
                                 }
                                 send_tg_sync(token, chat_id, receipt, protect_content=protect, reply_markup=settings_kb)
+
+                            # Qarzga sotuv: chekdan keyin alohida aniq xabar (qancha qarz, muddat, umumiy qarz) —
+                            # pastki klaviatura ham yangilanadi ("💰 Qarzlarim" tugmasi chiqadi)
+                            _send_sale_debt_notice(_db, _sale, token, chat_id, new_debt)
                         finally:
                             _db.close()
                     except Exception as e:

@@ -208,7 +208,7 @@ def _build_main_keyboard(company=None, chat_id=None):
         dokon_button = {"text": label, "web_app": {"url": url}}
     if _rest(company):
         # restoran: Mini App restoran menyusini ochadi; chek faqat matnda, shuning uchun "Sozlamalar" yo'q
-        return {"keyboard": [[dokon_button], [{"text": "🎫 Mening kartam"}]], "resize_keyboard": True}
+        return {"keyboard": [[dokon_button], [{"text": "🎫 Mening kartam"}, {"text": "💰 Qarzlarim"}]], "resize_keyboard": True}
 
     # Barcha funksiyalar (Balans, Kartam, Buyurtmalarim, Xaridlar tarixi)
     # endi Mini App ichida (hamburger menyu) — pastki klaviaturada faqat
@@ -217,7 +217,8 @@ def _build_main_keyboard(company=None, chat_id=None):
     return {
         "keyboard": [
             [dokon_button],
-            [{"text": "🎫 Mening kartam"}, {"text": "⚙️ Sozlamalar"}],
+            [{"text": "💰 Qarzlarim"}, {"text": "🎫 Mening kartam"}],
+            [{"text": "⚙️ Sozlamalar"}],
         ],
         "resize_keyboard": True,
     }
@@ -276,6 +277,87 @@ async def _handle_balans(db: Session, token: str, chat_id: str, company, custome
             else:
                 lines.append(f"🟢 {s.debt_due_date.strftime('%d.%m.%Y')} — {delta} kun qoldi")
 
+    bg.add_task(send_telegram_message, token, chat_id, "\n".join(lines), _build_main_keyboard(company, chat_id))
+
+
+def open_debt_sales(db: Session, customer, limit: int = 15):
+    """Mijozning to'lanmagan qarzli sotuvlari: (sotuv, qoldiq sotuv valyutasida, valyuta kodi), yangilari avval.
+    Qarz to'lovi sotuvlarga FIFO taqsimlanadi (`paid_amount` oshadi), qoldiq = jami - to'langan."""
+    from app.models.sale import SaleStatus
+    rows = (
+        db.query(Sale)
+        .filter(
+            Sale.customer_id == customer.id,
+            Sale.company_id == customer.company_id,
+            Sale.original_sale_id.is_(None),
+            Sale.status.in_([SaleStatus.completed, SaleStatus.partial_refund]),
+            (func.coalesce(Sale.total_amount, 0) - func.coalesce(Sale.paid_amount, 0)) > 0.01,
+        )
+        .order_by(Sale.created_at.desc())
+        .limit(limit)
+        .all()
+    )
+    out = []
+    for s in rows:
+        rest_uzs = float(s.total_amount or 0) - float(s.paid_amount or 0)
+        code = (s.currency.code if getattr(s, "currency", None) else "UZS") or "UZS"
+        exr = float(s.exchange_rate or 1) or 1.0
+        out.append((s, rest_uzs if code == "UZS" else rest_uzs / exr, code))
+    return out
+
+
+def _money(amount, code: str) -> str:
+    if (code or "UZS") == "UZS":
+        return f"{FMT(amount)} so'm"
+    return f"{float(amount or 0):,.2f} {code}".replace(",", " ")
+
+
+def _due_text(due, today) -> str:
+    delta = (due - today).days
+    d = due.strftime("%d.%m.%Y")
+    if delta < 0:
+        return f"🔴 muddat {d}: {abs(delta)} kun o'tdi"
+    if delta == 0:
+        return f"🟠 muddat {d}: <b>bugun</b>"
+    return f"{'🟡' if delta <= 3 else '🟢'} muddat {d}: {delta} kun qoldi"
+
+
+async def _handle_qarzlarim(db: Session, token: str, chat_id: str, company, customer, bg: BackgroundTasks):
+    """"💰 Qarzlarim": umumiy qarz (valyutalar bo'yicha) va to'lanmagan xaridlar ro'yxati."""
+    if not customer:
+        bg.add_task(send_telegram_message, token, chat_id,
+            "💰 Profilingiz topilmadi. /start buyrug'i bilan ro'yxatdan o'ting.",
+            _build_main_keyboard(company, chat_id))
+        return
+
+    total = float(customer.debt_balance or 0)
+    by_cur = {k: float(v or 0) for k, v in (customer.debt_balances or {}).items() if abs(float(v or 0)) > 0.01}
+    lines = [f"💰 <b>{_h(customer.name)}: qarzlarim</b>", ""]
+    if total <= 0.01 and not any(v > 0.01 for v in by_cur.values()):
+        lines.append("✅ Sizda qarz yo'q.")
+        if total < -0.01:
+            lines.append(f"Haqingiz (oldindan to'lov): <b>{FMT(-total)} so'm</b>")
+        bg.add_task(send_telegram_message, token, chat_id, "\n".join(lines), _build_main_keyboard(company, chat_id))
+        return
+
+    if by_cur and set(by_cur) != {"UZS"}:
+        lines.append("📌 Umumiy qarz:")
+        for code, amt in sorted(by_cur.items()):
+            lines.append(f"   • <b>{_money(amt, code)}</b>")
+    else:
+        lines.append(f"📌 Umumiy qarz: <b>{FMT(total)} so'm</b>")
+    if float(customer.debt_limit or 0) > 0:
+        lines.append(f"📊 Qarz limiti: {FMT(customer.debt_limit)} so'm")
+
+    today = datetime.now(timezone.utc).date()
+    open_sales = open_debt_sales(db, customer)
+    if open_sales:
+        lines += ["", f"🧾 <b>To'lanmagan {_w(company, 'buyurtmalar', 'xaridlar')}:</b>"]
+        for s, rest, code in open_sales:
+            d = s.created_at.strftime("%d.%m.%Y") if s.created_at else ""
+            lines.append(f"🔖 {d} · №{_h(s.number)}: <b>{_money(rest, code)}</b>")
+            if s.debt_due_date:
+                lines.append(f"   └ {_due_text(s.debt_due_date, today)}")
     bg.add_task(send_telegram_message, token, chat_id, "\n".join(lines), _build_main_keyboard(company, chat_id))
 
 
@@ -476,6 +558,10 @@ async def _handle_barcode_search(db: Session, token: str, chat_id: str, company,
 
 
 COMMAND_MAP = {
+    "💰 qarzlarim": _handle_qarzlarim,
+    "qarzlarim": _handle_qarzlarim,
+    "/qarzlarim": _handle_qarzlarim,
+    "/qarz": _handle_qarzlarim,
     "/balans": _handle_balans,
     "💰 balans": _handle_balans,
     "💰 qarz va to'lovlar": _handle_balans,
@@ -812,7 +898,9 @@ async def telegram_webhook(
         txt = text.lower()
         handler = COMMAND_MAP.get(txt)
         if not handler:
-            if any(k in txt for k in ("balans", "qarz", "tolov", "to'lov")):
+            if "qarzlar" in txt:
+                handler = _handle_qarzlarim
+            elif any(k in txt for k in ("balans", "qarz", "tolov", "to'lov")):
                 handler = _handle_balans
             elif any(k in txt for k in ("xarid", "sotuv", "tarix")):
                 handler = _handle_sotuvlar
@@ -845,6 +933,7 @@ async def telegram_webhook(
                 "/menyu — 🍽 Menyu va buyurtma\n"
                 "/karta — 🎫 Loyallik kartam\n"
                 "/balans — 💰 Balans va qarz\n"
+                "/qarz — 🔖 Qarzlarim\n"
                 "/sotuvlar — 📦 Oxirgi buyurtmalar\n"
                 "/yordam — ❓ Yordam\n"
                 "/start — 🔄 Qayta ro'yxatdan o'tish"
@@ -854,6 +943,7 @@ async def telegram_webhook(
             help_msg = (
                 "📋 <b>Mavjud buyruqlar:</b>\n\n"
                 "/balans — 💰 Qarz va balans\n"
+                "/qarz — 🔖 Qarzlarim (to'lanmagan xaridlar)\n"
                 "/karta — 🎫 Loyallik kartam\n"
                 "/sozlamalar — ⚙️ Chek sozlamalari (Rasm / PDF / Matn)\n"
                 "/sotuvlar — 📦 Oxirgi xaridlar\n"
