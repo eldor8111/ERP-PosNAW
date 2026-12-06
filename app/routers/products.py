@@ -628,6 +628,20 @@ def get_barcode_limit_stats(
     return get_company_barcode_stats(db, current_user.company_id)
 
 
+@router.get("/new-barcode")
+def get_new_barcode(
+        count: int = 1,
+        db: Session = Depends(get_db),
+        current_user: User = Depends(get_current_user),
+):
+    """Yangi shtrix-kod(lar): EAN-8, korxonada band emas (ilova formasidagi "yaratish" tugmasi)."""
+    from app.services.barcodes import new_barcode
+    out: list = []
+    for _ in range(max(1, min(count, 50))):
+        out.append(new_barcode(db, current_user.company_id, out))
+    return {"barcode": out[0], "barcodes": out}
+
+
 @router.get("/barcode/{barcode}", response_model=ProductOut)
 def get_by_barcode(
         barcode: str,
@@ -836,6 +850,11 @@ def create_product(
             from app.services.restaurant_menu import _new_code
             data.barcode = _new_code(db, current_user.company_id, "29", Product.barcode)
             product_data["barcode"] = data.barcode
+    if not (data.barcode or "").strip():
+        # Bo'sh shtrix-kod saqlanmaydi: avval "" yozilib, keyingi shunday tovar "allaqachon mavjud" xatosini berardi
+        from app.services.barcodes import new_barcode
+        data.barcode = new_barcode(db, current_user.company_id)
+        product_data["barcode"] = data.barcode
 
     # Serialize images list → JSON string for DB storage
     if product_data.get("images") is not None:
@@ -938,7 +957,11 @@ def create_product(
         from app.models.product_variant import ProductVariant
         for idx, v in enumerate(data.variants):
             child_sku = v.sku or f"{product.sku}-{idx+1}"
-            child_barcode = v.barcode or f"200{int(time.time())}{idx}"[-13:]
+            if not (v.barcode or "").strip():
+                # o'lcham kodi berilmasa — o'ziga xos EAN-8 (avval vaqt asosidagi kod bir soniyada takrorlanardi)
+                from app.services.barcodes import new_barcode
+                v.barcode = new_barcode(db, current_user.company_id, [product.barcode or ""])
+            child_barcode = v.barcode
             
             child = ProductVariant(
                 product_id=product.id,
@@ -1229,6 +1252,9 @@ def update_product(
                     db.query(VariantAttributeValue).filter(VariantAttributeValue.variant_id == child.id).delete()
                     existing_by_id.pop(v.id)
                 else:
+                    if not (v.barcode or "").strip():
+                        from app.services.barcodes import new_barcode
+                        v.barcode = new_barcode(db, current_user.company_id, [product.barcode or ""])
                     child = ProductVariant(
                         product_id=product_id,
                         name=child_name,
