@@ -150,3 +150,69 @@ def test_frontend_print_station_printers_wired():
     page = open(os.path.join(ROOT, 'frontend/src/pages/admin/restaurant/RestaurantPrintStation.jsx'), encoding='utf-8').read()
     for token in ("/restaurant/station-printers", "/restaurant/stations"):
         assert token in page, token
+
+
+# ── E-Code Waiter: telefon kassa orqali ulanadi, keyin Wi-Fi'siz internet orqali; kassa navbatni qurilma tokeni bilan ──
+TP = "/api/restaurant/terminal"
+
+
+def _pos_token(client, rp):
+    res = client.login(rp.admin).post("/api/restaurant/terminals", json={"branch_id": rp.b.id, "name": "Kassa", "kind": "pos"})
+    assert res.status_code == 201, res.text
+    return res.json()["token"]
+
+
+def test_phone_pairs_via_pos_and_logs_in_with_code(rp, client, db):
+    from app.models.restaurant import RestaurantTerminal
+    pos = _pos_token(client, rp)
+    assert client.login(rp.mgr).put(f"/api/restaurant/terminals/staff-codes/{rp.cashier.id}", json={"code": "45"}).status_code == 200
+    # faqat kassa qurilmasi ulaydi; tokensiz yoki telefon tokeni bilan emas
+    assert client.post(f"{TP}/pair-phone", json={"name": "Ali telefoni"}).status_code == 401
+    res = client.post(f"{TP}/pair-phone", headers={"X-Terminal-Token": pos}, json={"name": "Ali telefoni"})
+    assert res.status_code == 200, res.text
+    ph = res.json()["token"]
+    row = db.query(RestaurantTerminal).filter_by(id=res.json()["id"]).one()
+    assert row.kind == "phone" and row.branch_id == rp.b.id and row.name == "Ali telefoni" and ph not in row.token_hash
+    assert client.post(f"{TP}/pair-phone", headers={"X-Terminal-Token": ph}, json={}).status_code == 401
+    # qayta ulanishda o'sha token qaytadi (yangi qurilma yaratilmaydi)
+    again = client.post(f"{TP}/pair-phone", headers={"X-Terminal-Token": pos}, json={"token": ph}).json()
+    assert again["token"] == ph and again["id"] == row.id
+    assert db.query(RestaurantTerminal).filter_by(kind="phone").count() == 1
+    # telefon kassasiz (internet orqali) kod bilan kiradi
+    h = {"X-Terminal-Token": ph}
+    assert client.get(f"{TP}/info", headers=h).json()["kind"] == "phone"
+    lg = client.post(f"{TP}/code-login", headers=h, json={"code": "45"})
+    assert lg.status_code == 200, lg.text
+    assert lg.json()["user"]["id"] == rp.cashier.id and lg.json()["branch_id"] == rp.b.id
+    # telefon kassa navbatini ololmaydi; ERP ro'yxatida ko'rinadi va bekor qilinsa kira olmaydi
+    assert client.get(f"{TP}/print/queue", headers=h).status_code == 401
+    lst = client.login(rp.admin).get("/api/restaurant/terminals").json()
+    assert any(x["kind"] == "phone" and x["name"] == "Ali telefoni" for x in lst)
+    assert client.login(rp.admin).delete(f"/api/restaurant/terminals/{row.id}").status_code == 200
+    assert client.post(f"{TP}/code-login", headers=h, json={"code": "45"}).status_code == 401
+
+
+def test_pos_prints_queue_with_device_token(rp, client, db, mk):
+    cl = client.login(rp.cashier)
+    rp.ready_check(cl, {"product_id": rp.osh.id}, {"product_id": rp.cola.id})
+    pos = _pos_token(client, rp)
+    h = {"X-Terminal-Token": pos}
+    q = client.get(f"{TP}/print/queue", headers=h)
+    assert q.status_code == 200, q.text
+    assert len(q.json()) == 2 and {t["station_name"] for t in q.json()} == {"Issiq sex", None}
+    hot = client.get(f"{TP}/print/queue", headers=h, params={"station": str(rp.hot.id)}).json()
+    assert [t["station_name"] for t in hot] == ["Issiq sex"]
+    ids = [t["id"] for t in q.json()]
+    first = client.post(f"{TP}/print/claim", headers=h, json={"ticket_ids": ids}).json()
+    assert sorted(t["id"] for t in first) == sorted(ids)
+    assert client.post(f"{TP}/print/claim", headers=h, json={"ticket_ids": ids}).json() == []
+    assert client.get(f"{TP}/print/queue", headers=h).json() == []
+    assert client.post(f"{TP}/print/{ids[0]}/reprint", headers=h).json() == {"ok": True}
+    assert [t["id"] for t in client.get(f"{TP}/print/queue", headers=h).json()] == [ids[0]]
+    assert client.get(f"{TP}/print/queue").status_code == 401
+    # boshqa restoran kassasi bu tiketlarni ko'rmaydi va egallay olmaydi
+    other = RP(db, mk)
+    oh = {"X-Terminal-Token": _pos_token(client, other)}
+    assert client.get(f"{TP}/print/queue", headers=oh).json() == []
+    assert client.post(f"{TP}/print/claim", headers=oh, json={"ticket_ids": [ids[0]]}).json() == []
+    assert client.post(f"{TP}/print/{ids[0]}/reprint", headers=oh).status_code == 404

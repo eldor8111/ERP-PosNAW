@@ -6385,6 +6385,8 @@ export default {
   'restTerm.imgRemove': 'Remove',
   'restTerm.uploading': 'Uploading...',
   'restTerm.kind_pos': 'Cashier (E-Code POS Restoran)',
+  'restTerm.kind_phone': 'Waiter phone (E-Code Waiter)',
+  'restTerm.kindHint_phone': 'The phone pairs once through the register, then works over the internet without Wi-Fi.',
   'restTerm.kindHint_pos': 'The cashier computer connects from the app itself.',
   'restTerm.codesTitle': 'Cashier login codes',
   'restTerm.codesHint': 'At the cashier (E-Code POS Restoran) staff type only this code: 1 to 6 digits, for example 1, 07 or 1234. The code is unique within the restaurant; the cashier device is bound to its restaurant, so the same code in another restaurant never collides.',

@@ -6371,6 +6371,8 @@ export default {
   'restTerm.imgRemove': 'O\'chirish',
   'restTerm.uploading': 'Yuklanmoqda...',
   'restTerm.kind_pos': 'Kassa (E-Code POS Restoran)',
+  'restTerm.kind_phone': 'Ofitsiant telefoni (E-Code Waiter)',
+  'restTerm.kindHint_phone': 'Telefon kassa orqali bir marta ulanadi, keyin Wi-Fi\'siz ham internet orqali ishlaydi.',
   'restTerm.kindHint_pos': 'Kassa kompyuteri ilovaning o\'zidan ulanadi.',
   'restTerm.codesTitle': 'Kassaga kirish kodlari',
   'restTerm.codesHint': 'Xodim kassada (E-Code POS Restoran) faqat shu kodni teradi: 1 dan 6 tagacha raqam, masalan 1, 07 yoki 1234. Kod shu restoran ichida noyob; kassa qurilmasi o\'z restoraniga ulangani uchun boshqa restorandagi xuddi shu kod bilan aralashmaydi.',

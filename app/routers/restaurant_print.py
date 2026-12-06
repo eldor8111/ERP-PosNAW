@@ -58,7 +58,8 @@ def _branch(db: Session, user: User, ctx: BranchContext, branch_id: Optional[int
     return svc.branch_for(db, user, ctx, branch_id)
 
 
-def _station_filter(q, db: Session, user: User, station: Optional[str]):
+def _station_filter(q, db: Session, user, station: Optional[str]):
+    """user: foydalanuvchi yoki company_id bo'lgan har qanday obyekt (kassa qurilmasi ham)."""
     if station in (None, "", "all"):
         return q
     if station == "none":
@@ -101,32 +102,25 @@ def _out(db: Session, tickets: list) -> list:
     return out
 
 
-@router.get("/queue")
-def queue(branch_id: Optional[int] = None, station: Optional[str] = Query(None, description="id, 'id,id', 'none'"),
-          db: Session = Depends(get_db), user: User = Depends(get_current_user),
-          ctx: BranchContext = Depends(get_branch_context)):
-    _guard(db, user)
-    bid = _branch(db, user, ctx, branch_id)
+def queue_rows(db: Session, owner, branch_id: int, station: Optional[str]) -> list:
+    """Filialning chop etilmagan tiketlari (owner.company_id: foydalanuvchi yoki kassa qurilmasi)."""
     edge = _now_naive() - timedelta(hours=QUEUE_HOURS)
-    q = db.query(KitchenTicket).filter(KitchenTicket.company_id == user.company_id, KitchenTicket.branch_id == bid,
+    q = db.query(KitchenTicket).filter(KitchenTicket.company_id == owner.company_id, KitchenTicket.branch_id == branch_id,
                                        KitchenTicket.printed_at.is_(None), KitchenTicket.created_at >= edge)
-    q = _station_filter(q, db, user, station)
+    q = _station_filter(q, db, owner, station)
     return _out(db, q.order_by(KitchenTicket.id).limit(100).all())
 
 
-@router.post("/claim")
-def claim(payload: ClaimIn, db: Session = Depends(get_db), user: User = Depends(get_current_user),
-          ctx: BranchContext = Depends(get_branch_context)):
-    """Atomar egallash: faqat hali hech kim egallamagan tiketlar shu so'rovga beriladi."""
-    _guard(db, user)
-    ids = list(dict.fromkeys(payload.ticket_ids or []))[:100]
+def claim_rows(db: Session, company_id: int, branch_ids, ticket_ids) -> list:
+    """Atomar egallash (branch_ids None: korxonaning barcha filiallari)."""
+    ids = list(dict.fromkeys(ticket_ids or []))[:100]
     if not ids:
         return []
     now = _now_naive()
-    q = db.query(KitchenTicket).filter(KitchenTicket.id.in_(ids), KitchenTicket.company_id == user.company_id,
+    q = db.query(KitchenTicket).filter(KitchenTicket.id.in_(ids), KitchenTicket.company_id == company_id,
                                        KitchenTicket.printed_at.is_(None))
-    if ctx.allowed_branch_ids is not None:
-        q = q.filter(KitchenTicket.branch_id.in_(ctx.allowed_branch_ids))
+    if branch_ids is not None:
+        q = q.filter(KitchenTicket.branch_id.in_(branch_ids))
     candidates = [t.id for t in q.all()]
     claimed = []
     for tid in candidates:
@@ -138,6 +132,22 @@ def claim(payload: ClaimIn, db: Session = Depends(get_db), user: User = Depends(
     db.commit()
     rows = db.query(KitchenTicket).filter(KitchenTicket.id.in_(claimed or [0])).order_by(KitchenTicket.id).all()
     return _out(db, rows)
+
+
+@router.get("/queue")
+def queue(branch_id: Optional[int] = None, station: Optional[str] = Query(None, description="id, 'id,id', 'none'"),
+          db: Session = Depends(get_db), user: User = Depends(get_current_user),
+          ctx: BranchContext = Depends(get_branch_context)):
+    _guard(db, user)
+    return queue_rows(db, user, _branch(db, user, ctx, branch_id), station)
+
+
+@router.post("/claim")
+def claim(payload: ClaimIn, db: Session = Depends(get_db), user: User = Depends(get_current_user),
+          ctx: BranchContext = Depends(get_branch_context)):
+    """Atomar egallash: faqat hali hech kim egallamagan tiketlar shu so'rovga beriladi."""
+    _guard(db, user)
+    return claim_rows(db, user.company_id, ctx.allowed_branch_ids, payload.ticket_ids)
 
 
 @router.post("/{ticket_id}/reprint")

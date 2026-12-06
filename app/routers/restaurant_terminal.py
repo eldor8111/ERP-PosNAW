@@ -285,7 +285,7 @@ def _code_fails(db: Session, terminal_id: int) -> int:
 def terminal_info(request: Request, x_terminal_token: Optional[str] = Header(None), db: Session = Depends(get_db)):
     """Qurilma qaysi korxona va filialga ulangan (kassa qulf ekrani uchun)."""
     from app.models.restaurant import RestaurantStaffCode
-    t = _terminal(db, x_terminal_token, kinds=("pos", "waiter"))
+    t = _terminal(db, x_terminal_token, kinds=("pos", "waiter", "phone"))
     c = db.get(Company, t.company_id)
     b = db.get(Branch, t.branch_id)
     from app.services.restaurant import restaurant_settings_of
@@ -303,7 +303,7 @@ def terminal_code_login(request: Request, payload: CodeLoginIn, x_terminal_token
                         db: Session = Depends(get_db)):
     """Kod bilan kirish: kod faqat shu qurilma ulangan korxona ichida qidiriladi. 10 ta xato kod: 5 daqiqa blok."""
     from app.services import restaurant_codes as codes
-    t = _terminal(db, x_terminal_token, kinds=("pos", "waiter"))
+    t = _terminal(db, x_terminal_token, kinds=("pos", "waiter", "phone"))
     code = codes.normalize(payload.code)
     if _code_fails(db, t.id) >= CODE_MAX_FAILS:
         raise HTTPException(status_code=429, detail=f"Xato kod ko'p kiritildi. {CODE_LOCK_MINUTES} daqiqadan keyin urinib ko'ring")
@@ -319,6 +319,94 @@ def terminal_code_login(request: Request, payload: CodeLoginIn, x_terminal_token
     log_action(db=db, action="REST_CODE_LOGIN_DEVICE", entity_type="restaurant_terminal", entity_id=t.id,
                user_id=user.id, company_id=t.company_id, branch_id=t.branch_id)
     return _issue_session(db, request, t, user, m, "REST_CODE_LOGIN")
+
+
+# ───────────────────────── ofitsiant telefoni (E-Code Waiter) ─────────────────────────
+# Telefon birinchi marta kassa bilan bitta Wi-Fi'da kiradi: kassa (pos) uni shu yerda ulaydi va telefon o'z tokenini
+# oladi (kind 'phone'). Keyin telefon kassa Wi-Fi'sida bo'lmasa ham shu token bilan internet orqali kod bilan kiradi.
+# ERP > Restoran > Qurilmalar ro'yxatida ko'rinadi va bekor qilinadi (sessiyalar ham darhol yaroqsiz).
+# Ofitsiant planshetlari tarif limitiga kirmaydi: bu xodimning shaxsiy telefoni, kassaga bog'langan.
+
+PHONE_DEFAULT_NAME = "Ofitsiant telefoni"
+
+
+class PairPhoneIn(BaseModel):
+    name: Optional[str] = None
+    token: Optional[str] = None        # telefonda avval berilgan token: qayta ulanishda yangisi yaratilmaydi
+
+
+@public.post("/pair-phone")
+@limiter.limit("20/minute")
+def terminal_pair_phone(request: Request, payload: PairPhoneIn, x_terminal_token: Optional[str] = Header(None),
+                        db: Session = Depends(get_db)):
+    t = _terminal(db, x_terminal_token, kinds=("pos",))
+    name = (payload.name or "").strip()[:100] or PHONE_DEFAULT_NAME
+    if payload.token and len(payload.token) <= 200:
+        old = db.query(RestaurantTerminal).filter(RestaurantTerminal.token_hash == _hash(payload.token),
+                                                  RestaurantTerminal.kind == "phone",
+                                                  RestaurantTerminal.company_id == t.company_id,
+                                                  RestaurantTerminal.revoked_at.is_(None)).first()
+        if old is not None:
+            old.branch_id = t.branch_id                  # boshqa filial kassasiga ulangan bo'lsa shu filialga o'tadi
+            old.last_used_at = _now()
+            db.commit()
+            return {"token": payload.token, "id": old.id, "name": old.name}
+    if db.query(RestaurantTerminal).filter(RestaurantTerminal.company_id == t.company_id,
+                                           RestaurantTerminal.revoked_at.is_(None)).count() >= 50:
+        raise HTTPException(status_code=400, detail="Faol qurilmalar soni 50 tadan oshmasin: keraksizlarini ERP da bekor qiling")
+    token = secrets.token_urlsafe(32)
+    p = RestaurantTerminal(company_id=t.company_id, branch_id=t.branch_id, name=name, token_hash=_hash(token),
+                           kind="phone", created_by=None, created_at=_now())
+    db.add(p)
+    db.flush()
+    log_action(db=db, action="REST_TERMINAL_PAIR_PHONE", entity_type="restaurant_terminal", entity_id=p.id, user_id=None,
+               company_id=t.company_id, branch_id=t.branch_id,
+               ip_address=request.client.host if request.client else None,
+               new_values={"name": name, "via_terminal": t.id})
+    db.commit()
+    return {"token": token, "id": p.id, "name": name}
+
+
+# ───────────────────────── kassa: oshxona tiketlari navbati (qurilma tokeni bilan) ─────────────────────────
+# Kassa qulf ekranida ham (xodim kirmagan) navbatni kuzatadi: ofitsiant telefoni internet orqali yuborgan
+# tiketlar sex printerlarida chiqadi.
+
+class TerminalClaimIn(BaseModel):
+    ticket_ids: list[int]
+
+
+@public.get("/print/queue")
+@limiter.limit("120/minute")
+def terminal_print_queue(request: Request, station: Optional[str] = None, x_terminal_token: Optional[str] = Header(None),
+                         db: Session = Depends(get_db)):
+    from app.routers import restaurant_print as rp
+    t = _terminal(db, x_terminal_token, kinds=("pos",))
+    return rp.queue_rows(db, t, t.branch_id, station)
+
+
+@public.post("/print/claim")
+@limiter.limit("120/minute")
+def terminal_print_claim(request: Request, payload: TerminalClaimIn, x_terminal_token: Optional[str] = Header(None),
+                         db: Session = Depends(get_db)):
+    from app.routers import restaurant_print as rp
+    t = _terminal(db, x_terminal_token, kinds=("pos",))
+    return rp.claim_rows(db, t.company_id, [t.branch_id], payload.ticket_ids)
+
+
+@public.post("/print/{ticket_id}/reprint")
+@limiter.limit("60/minute")
+def terminal_print_reprint(request: Request, ticket_id: int, x_terminal_token: Optional[str] = Header(None),
+                           db: Session = Depends(get_db)):
+    """Printer xato bersa: tiket navbatga qaytadi (keyingi urinishda qayta chiqadi)."""
+    from app.models.restaurant_order import KitchenTicket
+    t = _terminal(db, x_terminal_token, kinds=("pos",))
+    k = db.query(KitchenTicket).filter(KitchenTicket.id == ticket_id, KitchenTicket.company_id == t.company_id,
+                                       KitchenTicket.branch_id == t.branch_id).first()
+    if k is None:
+        raise HTTPException(status_code=404, detail="Tiket topilmadi")
+    k.printed_at = None
+    db.commit()
+    return {"ok": True}
 
 
 # ───────────────────────── kodlarni boshqarish (ERP) ─────────────────────────

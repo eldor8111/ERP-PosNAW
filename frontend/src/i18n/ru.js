@@ -6383,6 +6383,8 @@ export default {
   'restTerm.imgRemove': 'Удалить',
   'restTerm.uploading': 'Загрузка...',
   'restTerm.kind_pos': 'Касса (E-Code POS Restoran)',
+  'restTerm.kind_phone': 'Телефон официанта (E-Code Waiter)',
+  'restTerm.kindHint_phone': 'Телефон один раз подключается через кассу, затем работает и без Wi-Fi через интернет.',
   'restTerm.kindHint_pos': 'Кассовый компьютер подключается из самого приложения.',
   'restTerm.codesTitle': 'Коды входа на кассу',
   'restTerm.codesHint': 'Сотрудник на кассе (E-Code POS Restoran) набирает только этот код: от 1 до 6 цифр, например 1, 07 или 1234. Код уникален внутри ресторана; касса привязана к своему ресторану, поэтому тот же код в другом ресторане не пересекается.',
