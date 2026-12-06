@@ -305,11 +305,10 @@ function ApprovalModal({ capability, onCancel, onConfirm, t }) {
 }
 
 function PinModal({ onClose, t }) {
-  const [password, setPassword] = useState('');
   const [pin, setPin] = useState('');
   const save = async () => {
     try {
-      await api.put('/restaurant/me/pin', { pin, password });
+      await api.put('/restaurant/me/pin', { pin }, { _suppressToast: true });
       toast.success(t('restOrd.pinSaved'));
       onClose();
     } catch (err) { toast.error(err.response?.data?.detail || t('restOrd.failed')); }
@@ -317,11 +316,11 @@ function PinModal({ onClose, t }) {
   return (
     <Modal title={t('restOrd.myPin')} onClose={onClose}>
       <p className="text-xs text-slate-500">{t('restOrd.pinHint')}</p>
-      <input className={inputCls} type="password" placeholder={t('restOrd.accountPassword')} value={password} onChange={e => setPassword(e.target.value)} />
-      <input className={inputCls} type="password" inputMode="numeric" maxLength={6} placeholder={t('restOrd.newPin')} value={pin} onChange={e => setPin(e.target.value.replace(/\D/g, ''))} />
+      <input className={inputCls} type="password" inputMode="numeric" autoComplete="new-password" maxLength={6} autoFocus placeholder={t('restOrd.newPin')} value={pin}
+             onChange={e => setPin(e.target.value.replace(/\D/g, ''))} onKeyDown={e => { if (e.key === 'Enter' && pin.length >= 4) save(); }} />
       <div className="flex justify-end gap-2">
         <button className={btnGhost} onClick={onClose}>{t('restOrd.cancel')}</button>
-        <button className={btnPrimary} disabled={!password || pin.length < 4} onClick={save}>{t('restOrd.save')}</button>
+        <button className={btnPrimary} disabled={pin.length < 4} onClick={save}>{t('restOrd.save')}</button>
       </div>
     </Modal>
   );

@@ -721,9 +721,11 @@ def tables_status(branch_id: Optional[int] = None, db: Session = Depends(get_db)
 
 @router.put("/me/pin")
 def set_my_pin(payload: PinIn, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    # Xodim allaqachon tizimga kirgan: PIN yozishning o'zi yetarli. Parol berilsa (eski mijozlar) tekshiriladi;
+    # xato parol 403 emas 400: sayt 403 ni "huquq yo'q" deb ko'rsatadi
     from app.core.security import verify_password
-    if not payload.password or not verify_password(payload.password, user.hashed_password):
-        raise HTTPException(status_code=403, detail="Parol noto'g'ri")
+    if payload.password and not verify_password(payload.password, user.hashed_password):
+        raise HTTPException(status_code=400, detail="Parol noto'g'ri")
     svc.set_pin(user, payload.pin)
     from app.core.audit import log_action
     log_action(db=db, action="REST_PIN_SET", entity_type="user", entity_id=user.id, user_id=user.id)

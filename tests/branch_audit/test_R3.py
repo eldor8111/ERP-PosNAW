@@ -407,10 +407,12 @@ def test_set_pin_and_approvers(r, client, mk):
     r.cashier.hashed_password = hash_password("Parol123")
     r.db.flush()
     cl = client.login(r.cashier)
-    assert cl.put("/api/restaurant/me/pin", json={"pin": "4826", "password": "xato"}).status_code == 403
+    assert cl.put("/api/restaurant/me/pin", json={"pin": "4826", "password": "xato"}).status_code == 400
     assert cl.put("/api/restaurant/me/pin", json={"pin": "1111", "password": "Parol123"}).status_code == 400
     assert cl.put("/api/restaurant/me/pin", json={"pin": "12a4", "password": "Parol123"}).status_code == 400
     assert cl.put("/api/restaurant/me/pin", json={"pin": "4826", "password": "Parol123"}).status_code == 200
+    # parolsiz ham: tizimga kirgan xodim faqat PIN yozadi
+    assert cl.put("/api/restaurant/me/pin", json={"pin": "5937"}).status_code == 200
     assert cl.get("/api/restaurant/me/perms").json()["has_pin"] is True
     assert cl.put(f"/api/restaurant/staff/{r.mgr.id}/pin", json={"pin": "9157"}).status_code == 403
     assert client.login(r.admin).put(f"/api/restaurant/staff/{r.mgr.id}/pin", json={"pin": "9157"}).status_code == 200
