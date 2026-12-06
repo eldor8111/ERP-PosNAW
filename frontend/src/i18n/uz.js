@@ -647,6 +647,8 @@ export default {
   'reports.tab.sales': 'Sotuvlar',
   'reports.tab.profit': 'Foyda',
   'reports.tab.pl': 'Foyda/Zarar',
+  'reports.tab.staff': 'Xodimlar',
+  'reports.staffReportTitle': 'Xodimlar hisoboti (xizmat haqi)',
   'reports.tab.cashier': 'Kassir',
   'reports.tab.inventory': 'Ombor',
   'reports.tab.deadstock': "O'lik stok",

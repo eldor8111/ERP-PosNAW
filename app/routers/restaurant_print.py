@@ -30,6 +30,9 @@ from app.services import restaurant_orders as svc
 router = APIRouter(prefix="/restaurant/print", tags=["Oshxona printeri"], dependencies=[Depends(require_restaurant)])
 
 QUEUE_HOURS = 12
+# Hisob cheklari (telefondan pre-chek / to'lov): faqat kassa (E-Code POS) chek printerida chiqadi, sex stansiyalarida emas.
+# lines: {"order": chek, "fiscal": ..., "sale": ...}
+BILL_KINDS = ("precheck", "receipt")
 
 
 class ClaimIn(BaseModel):
@@ -102,13 +105,25 @@ def _out(db: Session, tickets: list) -> list:
     return out
 
 
-def queue_rows(db: Session, owner, branch_id: int, station: Optional[str]) -> list:
-    """Filialning chop etilmagan tiketlari (owner.company_id: foydalanuvchi yoki kassa qurilmasi)."""
+def queue_rows(db: Session, owner, branch_id: int, station: Optional[str], bills: bool = False) -> list:
+    """Filialning chop etilmagan tiketlari (owner.company_id: foydalanuvchi yoki kassa qurilmasi).
+    bills: kassa so'rasa telefondan yuborilgan pre-chek va to'lov cheklari ham (sex filtridan qat'i nazar)."""
     edge = _now_naive() - timedelta(hours=QUEUE_HOURS)
-    q = db.query(KitchenTicket).filter(KitchenTicket.company_id == owner.company_id, KitchenTicket.branch_id == branch_id,
-                                       KitchenTicket.printed_at.is_(None), KitchenTicket.created_at >= edge)
-    q = _station_filter(q, db, owner, station)
-    return _out(db, q.order_by(KitchenTicket.id).limit(100).all())
+    base = db.query(KitchenTicket).filter(KitchenTicket.company_id == owner.company_id, KitchenTicket.branch_id == branch_id,
+                                          KitchenTicket.printed_at.is_(None), KitchenTicket.created_at >= edge)
+    rows = _station_filter(base.filter(KitchenTicket.kind.notin_(BILL_KINDS)), db, owner, station) \
+        .order_by(KitchenTicket.id).limit(100).all()
+    if bills:
+        rows += base.filter(KitchenTicket.kind.in_(BILL_KINDS)).order_by(KitchenTicket.id).limit(50).all()
+        rows.sort(key=lambda t: t.id)
+    return _out(db, rows)
+
+
+def queue_bill(db: Session, order, kind: str, payload: dict, user_id: Optional[int]) -> None:
+    """Telefondan: pre-chek yoki to'lov chekini kassa printeriga navbatga qo'yish (commit chaqiruvchida)."""
+    from fastapi.encoders import jsonable_encoder
+    db.add(KitchenTicket(company_id=order.company_id, branch_id=order.branch_id, order_id=order.id, station_id=None,
+                         kind=kind, lines=jsonable_encoder(payload), created_by=user_id))
 
 
 def claim_rows(db: Session, company_id: int, branch_ids, ticket_ids) -> list:
@@ -171,6 +186,6 @@ def recent(branch_id: Optional[int] = None, station: Optional[str] = None, limit
     _guard(db, user)
     bid = _branch(db, user, ctx, branch_id)
     q = db.query(KitchenTicket).filter(KitchenTicket.company_id == user.company_id, KitchenTicket.branch_id == bid,
-                                       KitchenTicket.printed_at.isnot(None))
+                                       KitchenTicket.printed_at.isnot(None), KitchenTicket.kind.notin_(BILL_KINDS))
     q = _station_filter(q, db, user, station)
     return _out(db, q.order_by(KitchenTicket.printed_at.desc()).limit(limit).all())

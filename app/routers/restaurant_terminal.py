@@ -377,11 +377,12 @@ class TerminalClaimIn(BaseModel):
 
 @public.get("/print/queue")
 @limiter.limit("120/minute")
-def terminal_print_queue(request: Request, station: Optional[str] = None, x_terminal_token: Optional[str] = Header(None),
-                         db: Session = Depends(get_db)):
+def terminal_print_queue(request: Request, station: Optional[str] = None, bills: bool = False,
+                         x_terminal_token: Optional[str] = Header(None), db: Session = Depends(get_db)):
+    """bills=1: yangi kassa (1.6.5+) telefondan yuborilgan pre-chek va to'lov cheklarini ham oladi."""
     from app.routers import restaurant_print as rp
     t = _terminal(db, x_terminal_token, kinds=("pos",))
-    return rp.queue_rows(db, t, t.branch_id, station)
+    return rp.queue_rows(db, t, t.branch_id, station, bills=bills)
 
 
 @public.post("/print/claim")
@@ -391,6 +392,47 @@ def terminal_print_claim(request: Request, payload: TerminalClaimIn, x_terminal_
     from app.routers import restaurant_print as rp
     t = _terminal(db, x_terminal_token, kinds=("pos",))
     return rp.claim_rows(db, t.company_id, [t.branch_id], payload.ticket_ids)
+
+
+class TerminalFiscalIn(BaseModel):
+    fiscal_sign: Optional[str] = None
+    fiscal_qr_url: Optional[str] = None
+    fiscal_receipt_seq: Optional[int] = None
+    fiscal_transaction_id: Optional[str] = None
+    fiscal_at: Optional[str] = None
+    fiscal_factory_id: Optional[str] = None
+
+
+@public.post("/sale/{sale_id}/fiscal")
+@limiter.limit("60/minute")
+def terminal_sale_fiscal(request: Request, sale_id: int, payload: TerminalFiscalIn,
+                         x_terminal_token: Optional[str] = Header(None), db: Session = Depends(get_db)):
+    """Telefondan to'langan chek kassada fiskallashtirilgach: fiskal belgini sotuvga yozish (xodim kirmagan qulf ekranida
+    ham). Faqat shu filialdagi restoran chekining sotuvi va hali fiskal belgisi yo'q bo'lsa (takror yozuv: bir xil qiymat)."""
+    from datetime import datetime
+    from app.core.audit import log_action
+    from app.models.restaurant_order import RestaurantOrder
+    from app.models.sale import Sale
+    t = _terminal(db, x_terminal_token, kinds=("pos",))
+    o = db.query(RestaurantOrder).filter(RestaurantOrder.sale_id == sale_id, RestaurantOrder.company_id == t.company_id,
+                                         RestaurantOrder.branch_id == t.branch_id).first()
+    sale = db.query(Sale).filter(Sale.id == sale_id, Sale.company_id == t.company_id).first() if o else None
+    if sale is None:
+        raise HTTPException(status_code=404, detail="Sotuv topilmadi")
+    data = payload.model_dump(exclude_none=True)
+    if sale.fiscal_sign and data.get("fiscal_sign") and str(data["fiscal_sign"]) != str(sale.fiscal_sign):
+        raise HTTPException(status_code=409, detail="Sotuvda fiskal belgi allaqachon mavjud")
+    if data.get("fiscal_at"):
+        try:
+            data["fiscal_at"] = datetime.fromisoformat(str(data["fiscal_at"]).replace("Z", "+00:00"))
+        except ValueError:
+            data.pop("fiscal_at")
+    for k, v in data.items():
+        setattr(sale, k, v)
+    log_action(db=db, action="SALE_FISCAL_UPDATE", entity_type="sale", entity_id=sale.id, user_id=None,
+               new_values={"terminal_id": t.id, **{k: str(v) for k, v in data.items()}})
+    db.commit()
+    return {"ok": True}
 
 
 @public.post("/print/{ticket_id}/reprint")

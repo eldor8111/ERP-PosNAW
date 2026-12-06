@@ -216,3 +216,56 @@ def test_pos_prints_queue_with_device_token(rp, client, db, mk):
     assert client.get(f"{TP}/print/queue", headers=oh).json() == []
     assert client.post(f"{TP}/print/claim", headers=oh, json={"ticket_ids": [ids[0]]}).json() == []
     assert client.post(f"{TP}/print/{ids[0]}/reprint", headers=oh).status_code == 404
+
+
+def test_phone_precheck_and_receipt_print_at_kassa(rp, client, db, mk):
+    """Telefondan pre-chek va to'lov cheki kassa printeriga navbatga tushadi (sex stansiyalariga emas); eski kassa
+    (bills so'ramagan) ularni olmaydi; kassa fiskal belgini qurilma tokeni bilan yozadi."""
+    from app.models.sale import Sale
+    cl = client.login(rp.cashier)
+    oid = rp.ready_check(cl, {"product_id": rp.osh.id}, {"product_id": rp.cola.id})
+    pos = _pos_token(client, rp)
+    h = {"X-Terminal-Token": pos}
+    kitchen = [t["id"] for t in client.get(f"{TP}/print/queue", headers=h).json()]
+    client.post(f"{TP}/print/claim", headers=h, json={"ticket_ids": kitchen})
+    v = cl.get(f"{O}/{oid}").json()["version"]
+    r = cl.post(f"{O}/{oid}/precheck", params={"version": v, "print_at_kassa": True})
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "prechecked"
+    # qayta chop etish: pre-chek chiqarilgan chekda xato bermaydi
+    r2 = cl.post(f"{O}/{oid}/precheck", params={"version": r.json()["version"], "print_at_kassa": True})
+    assert r2.status_code == 200, r2.text
+    assert client.get(f"{TP}/print/queue", headers=h).json() == []                 # eski kassa olmaydi
+    assert _queue(cl, rp) == []                                                     # sex stansiyasi ham
+    bills = client.get(f"{TP}/print/queue", headers=h, params={"bills": True, "station": str(rp.hot.id)}).json()
+    assert [t["kind"] for t in bills] == ["precheck", "precheck"]
+    assert bills[0]["lines"]["order"]["id"] == oid and bills[0]["lines"]["order"]["total"] > 0
+    client.post(f"{TP}/print/claim", headers=h, json={"ticket_ids": [t["id"] for t in bills]})
+    # to'lov telefondan: chek kassada (fiskal savat bilan)
+    total = r2.json()["total"]
+    p = cl.post(f"{O}/{oid}/pay", params={"version": r2.json()["version"]},
+                json={"payments": [{"type": "cash", "amount": total}], "print_at_kassa": True})
+    assert p.status_code == 200, p.text
+    rec = client.get(f"{TP}/print/queue", headers=h, params={"bills": True}).json()
+    assert [t["kind"] for t in rec] == ["receipt"]
+    body = rec[0]["lines"]
+    sale_id = p.json()["sale"]["id"]
+    assert body["sale"]["id"] == sale_id and body["fiscal"]["cart"] and body["order"]["status"] == "paid"
+    # oddiy to'lov (kassaning o'zi) navbatga tushmaydi
+    oid2 = rp.ready_check(cl, {"product_id": rp.cola.id})
+    o2 = cl.get(f"{O}/{oid2}").json()
+    assert cl.post(f"{O}/{oid2}/pay", params={"version": o2["version"]},
+                   json={"payments": [{"type": "cash", "amount": o2["total"]}]}).status_code == 200
+    assert [t["kind"] for t in client.get(f"{TP}/print/queue", headers=h, params={"bills": True}).json()
+            if t["kind"] in ("precheck", "receipt")] == ["receipt"]
+    # fiskal belgi qurilma tokeni bilan
+    f = client.post(f"{TP}/sale/{sale_id}/fiscal", headers=h, json={"fiscal_sign": "ABC123", "fiscal_receipt_seq": 7,
+                                                                   "fiscal_at": "2026-12-06T10:00:00Z"})
+    assert f.status_code == 200, f.text
+    db.expire_all()
+    assert db.get(Sale, sale_id).fiscal_sign == "ABC123"
+    assert client.post(f"{TP}/sale/{sale_id}/fiscal", headers=h, json={"fiscal_sign": "BOSHQA"}).status_code == 409
+    other = RP(db, mk)
+    oh = {"X-Terminal-Token": _pos_token(client, other)}
+    assert client.post(f"{TP}/sale/{sale_id}/fiscal", headers=oh, json={"fiscal_sign": "X"}).status_code == 404
+    assert client.post(f"{TP}/sale/{sale_id}/fiscal", json={"fiscal_sign": "X"}).status_code == 401

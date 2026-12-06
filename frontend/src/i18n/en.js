@@ -3424,6 +3424,8 @@ export default {
   'reports.tab.sales': 'Sales',
   'reports.tab.profit': 'Profit',
   'reports.tab.pl': 'Profit & Loss',
+  'reports.tab.staff': 'Staff',
+  'reports.staffReportTitle': 'Staff report (service charge)',
   'reports.tab.cashier': 'Cashiers',
   'reports.tab.deadstock': 'Dead stock',
   'reports.tab.expenses': 'Expenses',

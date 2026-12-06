@@ -412,6 +412,7 @@ export default function RestaurantReports() {
                         { key: 'revenue', label: t('restRep.revenue'), num: true, render: r => money(r.revenue) },
                         { key: 'avg_check', label: t('restRep.avgCheck'), num: true, render: r => money(r.avg_check) },
                         { key: 'guests', label: t('restRep.guests'), num: true },
+                        { key: 'service', label: t('restRep.service'), num: true, render: r => money(r.service) },
                         { key: 'tips', label: t('restRep.tips'), num: true, render: r => money(r.tips) },
                         { key: 'discounts', label: t('restRep.discounts'), num: true, render: r => money(r.discounts) },
                         { key: 'cancels', label: t('restRep.cancels'), num: true, render: r => `${r.cancels} · ${money(r.cancel_amount)}` }]} />

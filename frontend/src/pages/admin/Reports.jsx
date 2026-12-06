@@ -45,7 +45,7 @@ const DEAD_MONTHS = [1, 3, 6, 12];
 // Filial filtri qo'llanadigan tablar (qarzlar kompaniya bo'yicha)
 // Backend branch_id=-1 (filialsiz guruh) ni qo'llab-quvvatlaydigan hisobotlar (T2.2)
 const UNASSIGNED_TABS = new Set(['sales', 'profit', 'pl', 'pnl-compare', 'cashier', 'expenses']);
-const BRANCH_TABS = new Set(['sales', 'profit', 'pl', 'pnl-compare', 'cashier', 'deadstock', 'expenses', 'purchases', 'abc', 'batches', 'product-sales', 'movements', 'commissions']);
+const BRANCH_TABS = new Set(['sales', 'profit', 'pl', 'pnl-compare', 'cashier', 'staff', 'deadstock', 'expenses', 'purchases', 'abc', 'batches', 'product-sales', 'movements', 'commissions']);
 const EMPTY_SALES = { items: [], summary: null, total_count: 0, truncated: false };
 
 // Harakat miqdori o'zgarishi: qoldiq farqidan, bo'lmasa turidan
@@ -308,6 +308,62 @@ function CommissionsTab({ dateFrom, dateTo, branchId, dateFilter, tf }) {
 }
 
 // ─── Asosiy komponent ─────────────────────────────────────────────────────────
+// Restoran xodimlari: davrdagi yopilgan cheklar, sotuv, xizmat haqi (chekka qo'yilgan foiz bo'yicha), choy puli,
+// chegirma va bekor qilishlar. Oylik hisob-kitob uchun davrni "Bu oy" qilib tanlanadi.
+function StaffTab({ rows, loading, dateFilter, tf, t, exportSheet, exportPdf }) {
+  const sum = k => rows.reduce((a, r) => a + Number(r[k] || 0), 0);
+  const heads = [tf('restRep.waiter', 'Xodim'), tf('restRep.checks', 'Cheklar'), tf('restRep.guests', 'Mehmonlar'),
+    tf('restRep.revenue', 'Sotuv'), tf('restRep.avgCheck', "O'rtacha chek"), tf('restRep.service', 'Xizmat haqi'),
+    tf('restRep.tips', 'Choy puli'), tf('restRep.discounts', 'Chegirma'), tf('restRep.cancels', 'Bekorlar')];
+  const cells = r => [r.name, r.checks, r.guests, fmt(r.revenue), fmt(r.avg_check), fmt(r.service), fmt(r.tips),
+    fmt(r.discounts), r.cancels ? `${r.cancels} · ${fmt(r.cancel_amount)}` : '0'];
+  const total = rows.length ? [tf('common.total', 'Jami'), sum('checks'), sum('guests'), fmt(sum('revenue')),
+    sum('checks') ? fmt(sum('revenue') / sum('checks')) : '0', fmt(sum('service')), fmt(sum('tips')), fmt(sum('discounts')),
+    `${sum('cancels')} · ${fmt(sum('cancel_amount'))}`] : null;
+  const title = tf('reports.staffReportTitle', "Xodimlar hisoboti (xizmat haqi)");
+  return (
+    <>
+      <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-4 border-b border-slate-100">
+        <span className="text-sm font-semibold text-slate-700">{title}</span>
+        <ExportBtns
+          onExcel={() => exportSheet(rows.map(r => Object.fromEntries(heads.map((h, i) => [h, i === 0 ? r.name : [r.checks, r.guests, r.revenue, r.avg_check, r.service, r.tips, r.discounts, r.cancels][i - 1]]))),
+            title, 'xodimlar')}
+          onPdf={() => exportPdf(title, heads, rows.map(cells), total, t('common.print'))}
+        />
+      </div>
+      {dateFilter}
+      {loading ? <Spinner /> : (
+        <div className="overflow-x-auto">
+          <table className="min-w-full">
+            <thead>
+              <tr className="bg-slate-50 border-b border-slate-100">
+                {heads.map((h, i) => (
+                  <th key={h} className={`px-5 py-3.5 text-xs font-semibold text-slate-500 uppercase tracking-wider ${i ? 'text-right' : 'text-left'}`}>{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-50">
+              {rows.map(r => (
+                <tr key={r.waiter_id ?? 'none'} className="hover:bg-slate-50">
+                  {cells(r).map((c, i) => (
+                    <td key={i} className={`px-5 py-3 text-sm ${i ? 'text-right text-slate-600' : 'text-left font-semibold text-slate-800'} ${i === 5 ? 'font-bold text-emerald-700' : ''}`}>{c}</td>
+                  ))}
+                </tr>
+              ))}
+              {total && (
+                <tr className="bg-slate-50 font-semibold">
+                  {total.map((c, i) => <td key={i} className={`px-5 py-3 text-sm ${i ? 'text-right' : 'text-left'} text-slate-800`}>{c}</td>)}
+                </tr>
+              )}
+              {rows.length === 0 && <tr><td colSpan={heads.length} className="px-6 py-12 text-center text-sm text-slate-400">{t('common.noData')}</td></tr>}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </>
+  );
+}
+
 export default function Reports() {
   const features = useCompanyFeatures();
   const { t } = useLang();
@@ -351,6 +407,7 @@ export default function Reports() {
   const [expenseData, setExpenseData] = useState(null);
   const [profitData, setProfitData] = useState([]);
   const [cashierData, setCashierData] = useState([]);
+  const [staffData, setStaffData] = useState([]);
   const [cashBalance, setCashBalance] = useState(null);
   const [deadStockData, setDeadStockData] = useState(null);
   const [deadMonths, setDeadMonths] = useState(6);
@@ -495,6 +552,9 @@ export default function Reports() {
           setCashierData(r.data);
           setCashBalance(cb ? cb.data : null);
         }
+      } else if (tab === 'staff') {
+        const r = await api.get(`/restaurant/reports/summary${qs()}`);
+        if (isCurrent()) setStaffData(r.data?.waiters || []);
       } else if (tab === 'deadstock') {
         const p = new URLSearchParams({ months: String(deadMonths) });
         if (branchId) p.set('branch_id', branchId);
@@ -578,6 +638,7 @@ export default function Reports() {
         expenses: () => setExpenseData(null),
         profit: () => setProfitData([]),
         cashier: () => { setCashierData([]); setCashBalance(null); },
+        staff: () => setStaffData([]),
         deadstock: () => setDeadStockData(null),
         purchases: () => setPurchasesData([]),
         'customer-debts': () => setCustomerDebts(null),
@@ -609,6 +670,7 @@ export default function Reports() {
     { key: 'pnl-compare', label: `⚖️ ${t('reports.tab.pnlCompare')}`, icon: 'M3 6l3 18h12l3-18H3zm15 4H6m9 4H9m7 4H8' },
     ...(canSelectAll ? [{ key: 'branches', label: t('reports.tab.branches'), icon: 'M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4' }] : []),
     { key: 'cashier', label: t('reports.tab.cashier'), icon: 'M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z' },
+    { key: 'staff', label: tf('reports.tab.staff', 'Xodimlar'), icon: 'M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z' },
     { key: 'commissions', label: tf('staff.commission.title', 'Sotuvchi bonusi'), icon: 'M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z' },
     { key: 'deadstock', label: t('reports.tab.deadstock'), icon: 'M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z' },
     { key: 'expenses', label: t('reports.tab.expenses'), icon: 'M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2zm7-5a2 2 0 11-4 0 2 2 0 014 0z' },
@@ -622,7 +684,8 @@ export default function Reports() {
   ];
   // Restoranda: sotuvchi bonusi, ABC (o'rniga menyu muhandisligi), partiyalar va mahsulot sotuvlari (o'rniga taomlar
   // hisoboti) Restoran hisobotlarida
-  const tabs = features?.restaurant ? allTabs.filter(x => !['commissions', 'abc', 'batches', 'product-sales'].includes(x.key)) : allTabs;
+  // Xodimlar (xizmat haqi, cheklar, choy puli): restoran cheklari bo'yicha, shuning uchun faqat restoranda
+  const tabs = features?.restaurant ? allTabs.filter(x => !['commissions', 'abc', 'batches', 'product-sales'].includes(x.key)) : allTabs.filter(x => x.key !== 'staff');
 
   const dateFilter = <DateFilter dateFrom={dateFrom} dateTo={dateTo} setDateFrom={setDateFrom} setDateTo={setDateTo} onSearch={load} loading={loading} />;
   const uzsNote = <p className="text-xs text-slate-400 mt-0.5">{t('reports.uzsNote')}</p>;
@@ -1703,6 +1766,10 @@ export default function Reports() {
               </div>
             )}
           </>
+        )}
+
+        {tab === 'staff' && (
+          <StaffTab rows={staffData} loading={loading} dateFilter={dateFilter} tf={tf} t={t} exportSheet={exportSheet} exportPdf={exportPdf} />
         )}
 
         {tab === 'commissions' && (

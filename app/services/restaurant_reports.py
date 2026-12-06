@@ -133,8 +133,9 @@ def build_report(db: Session, company_id: int, branch_id: Optional[int], d_from:
     } for it, o in cancels]
 
     # ── ofitsiantlar ──
+    # service: chekka qo'yilgan xizmat haqi (service_pct) bo'yicha xodim olib kelgan summa (oylik hisob-kitob uchun)
     waiters = defaultdict(lambda: {"checks": 0, "revenue": ZERO, "guests": 0, "tips": ZERO, "discounts": ZERO,
-                                   "cancels": 0, "cancel_amount": ZERO})
+                                   "service": ZERO, "cancels": 0, "cancel_amount": ZERO})
     for o in paid:
         w = waiters[o.waiter_id]
         w["checks"] += 1
@@ -142,6 +143,7 @@ def build_report(db: Session, company_id: int, branch_id: Optional[int], d_from:
         w["guests"] += int(o.guests or 0) if o.order_type == "dine_in" else 0
         w["tips"] += Decimal(str(o.tips_amount or 0))
         w["discounts"] += Decimal(str(o.discount_amount or 0))
+        w["service"] += Decimal(str(o.service_amount or 0))
     for r, (it, o) in zip(cancel_rows, cancels):
         w = waiters[o.waiter_id]
         w["cancels"] += 1
@@ -149,7 +151,7 @@ def build_report(db: Session, company_id: int, branch_id: Optional[int], d_from:
     waiter_rows = sorted(({
         "waiter_id": wid, "name": names.get(wid) or "-", "checks": v["checks"], "revenue": _m(v["revenue"]),
         "avg_check": _m(v["revenue"] / v["checks"]) if v["checks"] else 0.0, "guests": v["guests"],
-        "tips": _m(v["tips"]), "discounts": _m(v["discounts"]), "cancels": v["cancels"],
+        "tips": _m(v["tips"]), "discounts": _m(v["discounts"]), "service": _m(v["service"]), "cancels": v["cancels"],
         "cancel_amount": _m(v["cancel_amount"]),
     } for wid, v in waiters.items()), key=lambda r: -r["revenue"])
 

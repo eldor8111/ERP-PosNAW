@@ -83,6 +83,9 @@ def test_summary_numbers(day, client):
     assert waiters[rp.cashier.name]["revenue"] == 121000 and waiters[rp.cashier.name]["checks"] == 1
     assert waiters[rp.admin.name]["checks"] == 2 and waiters[rp.admin.name]["revenue"] == 49500
     assert waiters[rp.admin.name]["cancels"] == 1
+    # xodim bo'yicha xizmat haqi: chekka qo'yilgan foiz bo'yicha, jami KPI bilan bir xil
+    assert sum(w["service"] for w in rep["waiters"]) == k["service"]
+    assert waiters[rp.cashier.name]["service"] > 0
     c = rep["cancellations"][0]
     assert c["name"] == "Osh" and c["write_off"] is True and c["reason"].startswith("spoiled")
     assert c["cancelled_by"] == rp.admin.name
@@ -128,3 +131,13 @@ def test_frontend_reports_page_wired():
         d = open(os.path.join(ROOT, f'frontend/src/i18n/{lang}.js'), encoding='utf-8').read()
         for k in keys:
             assert d.count(f"'{k}':") == 1, (lang, k)
+
+
+def test_reports_staff_tab_wired():
+    """Hisobotlar sahifasida "Xodimlar" tabi (faqat restoranda): xizmat haqi ustuni bilan."""
+    page = open(os.path.join(ROOT, 'frontend/src/pages/admin/Reports.jsx'), encoding='utf-8').read()
+    assert "tab === 'staff'" in page and "/restaurant/reports/summary" in page
+    assert "fmt(r.service)" in page and "x.key !== 'staff'" in page
+    for lang in ('uz', 'ru', 'en'):
+        d = open(os.path.join(ROOT, f'frontend/src/i18n/{lang}.js'), encoding='utf-8').read()
+        assert d.count("'reports.tab.staff':") == 1 and d.count("'reports.staffReportTitle':") == 1

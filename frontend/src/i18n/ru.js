@@ -636,6 +636,8 @@ export default {
   'reports.tab.sales': 'Продажи',
   'reports.tab.profit': 'Прибыль',
   'reports.tab.pl': 'Прибыль/Убыток',
+  'reports.tab.staff': 'Сотрудники',
+  'reports.staffReportTitle': 'Отчёт по сотрудникам (обслуживание)',
   'reports.tab.cashier': 'Кассир',
   'reports.tab.inventory': 'Склад',
   'reports.tab.deadstock': 'Мёртвый сток',

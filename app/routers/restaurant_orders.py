@@ -127,6 +127,7 @@ class PayIn(BaseModel):
     payments: List[PayRow] = []
     tips: float = 0
     debt: bool = False                         # qarzga savdo: to'lanmagan qismi chekdagi mijoz qarziga yoziladi
+    print_at_kassa: bool = False               # telefondan (E-Code Waiter): chek kassa printerida chiqadi (fiskal ham)
 
 
 class RefundLine(BaseModel):
@@ -473,10 +474,16 @@ def discount(order_id: int, payload: DiscountIn, version: Optional[int] = None, 
 
 
 @router.post("/orders/{order_id}/precheck")
-def precheck(order_id: int, version: Optional[int] = None, db: Session = Depends(get_db),
+def precheck(order_id: int, version: Optional[int] = None, print_at_kassa: bool = False, db: Session = Depends(get_db),
              user: User = Depends(get_current_user), ctx: BranchContext = Depends(get_branch_context)):
+    """print_at_kassa (telefondan): pre-chek kassa printerida chiqadi; pre-chek chiqarilgan chekda qayta chop etadi."""
     o, settings = _ctx_order(db, user, ctx, order_id, version)
-    svc.precheck(db, user, o, settings)
+    if not (print_at_kassa and o.status == "prechecked"):
+        svc.precheck(db, user, o, settings)
+    if print_at_kassa:
+        from app.routers.restaurant_print import queue_bill
+        db.flush()
+        queue_bill(db, o, "precheck", {"order": _order_out(db, o, settings)}, user.id)
     return _done(db, o, settings)
 
 
@@ -557,6 +564,11 @@ def pay(order_id: int, payload: PayIn, request: Request, background_tasks: Backg
     out["sale"] = {"id": sale.id, "number": sale.number}
     out["change"] = float(change)
     out["fiscal"] = _fiscal_payload(db, o)
+    if payload.print_at_kassa:
+        from app.routers.restaurant_print import queue_bill
+        queue_bill(db, o, "receipt", {"order": {**out, "fiscal": None}, "fiscal": out["fiscal"], "sale": out["sale"],
+                                      "change": out["change"], "debt": bool(payload.debt)}, user.id)
+        db.commit()
     return out
 
 
