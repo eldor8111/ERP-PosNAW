@@ -117,3 +117,36 @@ def test_frontend_print_station_wired():
         d = open(os.path.join(ROOT, f'frontend/src/i18n/{lang}.js'), encoding='utf-8').read()
         for k in keys:
             assert d.count(f"'{k}':") == 1, (lang, k)
+
+
+SP = "/api/restaurant/station-printers"
+
+
+def test_station_printers_per_branch_and_bootstrap(rp, client, mk):
+    """Saytda filial printerlari: IP oddiy yozilsa tcp:// bo'ladi, 9100 port tushadi, printer nomi saqlanadi,
+    bo'sh qiymat o'chiradi; kassa bootstrap'ida keladi; kassir o'zgartira olmaydi; boshqa filial/sex rad."""
+    cl = client.login(rp.admin)
+    hot = str(rp.hot.id)
+    r = cl.put(SP, json={"branch_id": rp.b.id, "key": hot, "target": " 192.168.1.50 "})
+    assert r.status_code == 200, r.text
+    assert r.json() == {hot: "tcp://192.168.1.50"}
+    cl.put(SP, json={"branch_id": rp.b.id, "key": "receipt", "target": "XP-58C"})
+    cl.put(SP, json={"branch_id": rp.b.id, "key": "none", "target": "tcp://10.0.0.7:9100"})
+    assert cl.put(SP, json={"branch_id": rp.b.id, "key": hot, "target": "192.168.1.51:9101"}).json()[hot] == "tcp://192.168.1.51:9101"
+    assert cl.get(SP, params={"branch_id": rp.b.id}).json() == {
+        hot: "tcp://192.168.1.51:9101", "receipt": "XP-58C", "none": "tcp://10.0.0.7"}
+    assert cl.put(SP, json={"branch_id": rp.b.id, "key": hot, "target": "300.1.1.1"}).status_code == 400
+    assert cl.put(SP, json={"branch_id": rp.b.id, "key": "999999", "target": "1.2.3.4"}).status_code == 400
+    assert cl.put(SP, json={"branch_id": rp.b.id, "key": "receipt", "target": ""}).json() == {
+        hot: "tcp://192.168.1.51:9101", "none": "tcp://10.0.0.7"}
+    boot = client.login(rp.cashier).get("/api/restaurant/offline/bootstrap", params={"branch_id": rp.b.id}).json()
+    assert boot["station_printers"] == {hot: "tcp://192.168.1.51:9101", "none": "tcp://10.0.0.7"}
+    assert client.login(rp.cashier).put(SP, json={"branch_id": rp.b.id, "key": hot, "target": "1.2.3.4"}).status_code == 403
+    _, other_b, _, _ = mk.tenant()
+    assert cl.get(SP, params={"branch_id": other_b.id}).status_code == 404
+
+
+def test_frontend_print_station_printers_wired():
+    page = open(os.path.join(ROOT, 'frontend/src/pages/admin/restaurant/RestaurantPrintStation.jsx'), encoding='utf-8').read()
+    for token in ("/restaurant/station-printers", "/restaurant/stations"):
+        assert token in page, token

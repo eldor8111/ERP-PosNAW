@@ -3,6 +3,7 @@
 Hamma endpoint `require_restaurant` ostida (do'kon korxonasi chaqirsa 403).
 O'qish — korxonaning ishlaydigan xodimlari; yozish — admin, direktor, menejer (ingredient va tovarni omborchi ham).
 """
+import re
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -17,7 +18,7 @@ from app.database import get_db
 from app.models.bom import BOM
 from app.models.category import Category
 from app.models.product import Product, ProductStatus
-from app.models.restaurant import KitchenStation
+from app.models.restaurant import KitchenStation, RestaurantStationPrinter
 from app.models.user import User, UserRole
 from app.services import restaurant_modifiers as mod_svc
 from app.services.restaurant_menu import (
@@ -334,6 +335,80 @@ def update_station(station_id: int, payload: StationIn, db: Session = Depends(ge
     db.commit()
     db.refresh(s)
     return _station_out(s)
+
+
+# ───────────────────────── Filial printerlari ─────────────────────────
+# Saytda (Chop etish stansiyasi) har bir joyga printer: IP manzil (tarmoq printeri) yoki Windows printer nomi.
+# Kassa (E-Code POS Restoran) ularni bootstrap orqali oladi; kassaning o'zida tanlangani ustun turadi.
+
+_IP_RE = re.compile(r"^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?::(\d{1,5}))?$")
+
+
+def printer_target(value) -> str:
+    """'' (o'chirish), 'tcp://IP[:port]' yoki printer nomi. IP oddiy yozilsa tcp:// qo'shiladi, 9100 port tushiriladi."""
+    v = (value or "").strip()
+    if not v:
+        return ""
+    raw = v[6:] if v.lower().startswith("tcp://") else v
+    m = _IP_RE.match(raw)
+    if m:
+        if any(int(x) > 255 for x in m.groups()[:4]) or (m.group(5) and not 0 < int(m.group(5)) < 65536):
+            raise HTTPException(status_code=400, detail="IP manzil noto'g'ri")
+        port = m.group(5)
+        return "tcp://" + ".".join(m.groups()[:4]) + (f":{port}" if port and port != "9100" else "")
+    if v.lower().startswith("tcp://"):
+        raise HTTPException(status_code=400, detail="IP manzil noto'g'ri")
+    if len(v) > 200:
+        raise HTTPException(status_code=400, detail="Printer nomi juda uzun")
+    return v
+
+
+def branch_printers(db: Session, company_id: int, branch_id: int) -> dict:
+    rows = db.query(RestaurantStationPrinter).filter(RestaurantStationPrinter.company_id == company_id,
+                                                     RestaurantStationPrinter.branch_id == branch_id).all()
+    return {r.key: r.target for r in rows}
+
+
+def _check_branch(db: Session, company_id: int, branch_id: int) -> None:
+    from app.models.branch import Branch
+    if not db.query(Branch.id).filter(Branch.id == branch_id, Branch.company_id == company_id).first():
+        raise HTTPException(status_code=404, detail="Filial topilmadi")
+
+
+class StationPrinterIn(BaseModel):
+    branch_id: int
+    key: str
+    target: Optional[str] = ""
+
+
+@router.get("/station-printers")
+def get_station_printers(branch_id: int, db: Session = Depends(get_db),
+                         user: User = Depends(require_roles(*READ_ROLES))):
+    _check_branch(db, user.company_id, branch_id)
+    return branch_printers(db, user.company_id, branch_id)
+
+
+@router.put("/station-printers")
+def set_station_printer(payload: StationPrinterIn, db: Session = Depends(get_db),
+                        user: User = Depends(require_roles(*EDIT_ROLES))):
+    _check_branch(db, user.company_id, payload.branch_id)
+    key = (payload.key or "").strip()
+    if key not in ("receipt", "none"):
+        if not key.isdigit() or not db.query(KitchenStation.id).filter(
+                KitchenStation.id == int(key), KitchenStation.company_id == user.company_id).first():
+            raise HTTPException(status_code=400, detail="Sex topilmadi")
+    target = printer_target(payload.target)
+    row = db.query(RestaurantStationPrinter).filter(RestaurantStationPrinter.branch_id == payload.branch_id,
+                                                    RestaurantStationPrinter.key == key).first()
+    if not target:
+        if row:
+            db.delete(row)
+    elif row:
+        row.target = target
+    else:
+        db.add(RestaurantStationPrinter(company_id=user.company_id, branch_id=payload.branch_id, key=key, target=target))
+    db.commit()
+    return branch_printers(db, user.company_id, payload.branch_id)
 
 
 # ───────────────────────── Qo'shimchalar (R1.3) ─────────────────────────

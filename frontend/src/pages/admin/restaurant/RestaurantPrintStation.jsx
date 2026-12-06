@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import toast from 'react-hot-toast';
-import { Printer, RotateCcw } from 'lucide-react';
+import { Printer, RotateCcw, Plus } from 'lucide-react';
 import api from '../../../api/axios';
 import { useLang } from '../../../context/LangContext';
 import { useBranch } from '../../../context/BranchContext';
@@ -56,6 +56,98 @@ function printTickets(frame, tickets, width, t) {
   doc.close();
   frame.contentWindow.focus();
   frame.contentWindow.print();
+}
+
+const showTarget = v => String(v || '').replace(/^tcp:\/\//i, '');
+const errText = (err, t) => (err.response?.status === 403 ? t('restPrint.noRights') : (err.response?.data?.detail || t('restPrint.failed')));
+
+// Filial printerlari: har bir joyga (kassa cheki, sexlar, sexsiz) IP manzil yoki printer nomi; sex nomini tahrirlash
+// va yangi sex qo'shish. Kassa (E-Code POS Restoran) shu manzillarga to'g'ridan-to'g'ri chop etadi.
+function PrintersCard({ branchId, stations, setStations, t }) {
+  const [map, setMap] = useState({});
+  const [names, setNames] = useState({});
+  const [targets, setTargets] = useState({});
+  const [newName, setNewName] = useState('');
+
+  useEffect(() => {
+    if (!branchId) return;
+    api.get('/restaurant/station-printers', { params: { branch_id: branchId }, _silent: true })
+      .then(r => { setMap(r.data || {}); setTargets({}); }).catch(() => {});
+  }, [branchId]);
+
+  const saveTarget = async key => {
+    const v = (targets[key] ?? '').trim();
+    if (v === showTarget(map[key])) return;
+    try {
+      const r = await api.put('/restaurant/station-printers', { branch_id: branchId, key, target: v });
+      setMap(r.data || {});
+      setTargets(prev => { const n = { ...prev }; delete n[key]; return n; });
+      toast.success(t('restPrint.saved'));
+    } catch (err) { toast.error(errText(err, t)); }
+  };
+  const saveName = async st => {
+    const v = (names[st.id] ?? st.name).trim();
+    if (!v || v === st.name) { setNames(prev => { const n = { ...prev }; delete n[st.id]; return n; }); return; }
+    try {
+      const r = await api.put(`/restaurant/stations/${st.id}`, { name: v });
+      setStations(prev => prev.map(x => (x.id === st.id ? { ...x, name: r.data.name } : x)));
+      setNames(prev => { const n = { ...prev }; delete n[st.id]; return n; });
+      toast.success(t('restPrint.saved'));
+    } catch (err) { toast.error(errText(err, t)); }
+  };
+  const addStation = async () => {
+    const v = newName.trim();
+    if (!v) return;
+    try {
+      const r = await api.post('/restaurant/stations', { name: v });
+      setStations(prev => [...prev, r.data]);
+      setNewName('');
+      toast.success(t('restPrint.saved'));
+    } catch (err) { toast.error(errText(err, t)); }
+  };
+
+  const input = 'px-3 py-1.5 border border-slate-200 rounded-lg text-sm focus:outline-none focus:border-blue-500';
+  const targetInput = key => (
+    <input className={`${input} w-full sm:w-64`} placeholder={t('restPrint.targetPh')}
+           value={targets[key] ?? showTarget(map[key])}
+           onChange={e => setTargets(prev => ({ ...prev, [key]: e.target.value }))}
+           onBlur={() => saveTarget(key)} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} />
+  );
+  const rows = [
+    { key: 'receipt', label: <span className="text-sm font-semibold text-slate-800">{t('restPrint.receipt')}</span> },
+    ...stations.map(st => ({
+      key: String(st.id),
+      label: <input className={`${input} w-full font-semibold text-slate-800`} title={t('restPrint.rename')} value={names[st.id] ?? st.name}
+                    onChange={e => setNames(prev => ({ ...prev, [st.id]: e.target.value }))}
+                    onBlur={() => saveName(st)} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} maxLength={100} />,
+    })),
+    { key: 'none', label: <span className="text-sm font-semibold text-slate-800">{t('restPrint.noStation')}</span> },
+  ];
+
+  return (
+    <div className="bg-white border border-slate-200 rounded-xl">
+      <div className="px-4 py-3 border-b border-slate-100">
+        <div className="text-sm font-bold text-slate-800">{t('restPrint.printersTitle')}</div>
+        <p className="text-xs text-slate-500 mt-0.5">{t('restPrint.printersHint')}</p>
+      </div>
+      <div className="divide-y divide-slate-100">
+        {rows.map(r => (
+          <div key={r.key} className="px-4 py-2 flex flex-col sm:flex-row sm:items-center gap-2">
+            <div className="flex-1 min-w-0">{r.label}</div>
+            {targetInput(r.key)}
+          </div>
+        ))}
+        <div className="px-4 py-2 flex items-center gap-2">
+          <input className={`${input} flex-1`} placeholder={t('restPrint.newStationPh')} value={newName} maxLength={100}
+                 onChange={e => setNewName(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') addStation(); }} />
+          <button className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 text-sm text-slate-700 disabled:opacity-40"
+                  onClick={addStation} disabled={!newName.trim()}>
+            <Plus className="w-4 h-4" />{t('restPrint.addStation')}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 export default function RestaurantPrintStation() {
@@ -171,6 +263,8 @@ export default function RestaurantPrintStation() {
         {cfg.auto && <p className="text-xs text-emerald-700">{t('restPrint.runningHint')}</p>}
         {lastError && <p className="text-xs text-rose-700">{t('restPrint.error')}: {lastError}</p>}
       </div>
+
+      <PrintersCard branchId={branchId} stations={stations} setStations={setStations} t={t} />
 
       <div className="bg-white border border-slate-200 rounded-xl p-4 text-sm text-slate-600 space-y-1">
         <div className="font-bold text-slate-800">{t('restPrint.silentTitle')}</div>

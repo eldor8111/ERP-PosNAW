@@ -69,6 +69,7 @@ def bootstrap(db: Session, user: User, branch_id: int, settings: dict) -> dict:
     from app.models.company import Company
     from app.models.restaurant import Hall, KitchenStation, RestaurantTable
     from app.routers.restaurant_floor import _hall_out
+    from app.routers.restaurant_menu import branch_printers as _branch_printers
     from app.routers.restaurant_orders import _order_out
     from app.services import restaurant_modifiers as mod_svc
     from app.services import restaurant_stops as stops
@@ -126,6 +127,8 @@ def bootstrap(db: Session, user: User, branch_id: int, settings: dict) -> dict:
         "stations": [{"id": s.id, "name": s.name} for s in
                      db.query(KitchenStation).filter(KitchenStation.company_id == cid).order_by(KitchenStation.sort_order,
                                                                                                 KitchenStation.id)],
+        # saytda belgilangan printerlar (kassa cheki, sexlar, sexsiz); kassada qo'lda tanlangani ustun
+        "station_printers": _branch_printers(db, cid, branch_id),
         "categories": [{"id": c.id, "name": c.name, "station_id": cat_station.get(c.id), "image": c.image_url or None}
                        for c in sorted(cats, key=lambda c: c.name.lower()) if c.id in used_cats],
         "menu": [{"id": p.id, "name": p.name, "kind": p.item_kind, "unit": p.unit, "barcode": p.barcode,

@@ -31,6 +31,21 @@ class KitchenStation(Base):
     created_at = Column(DateTime, default=_now)
 
 
+class RestaurantStationPrinter(Base):
+    """Filialdagi printer manzili: key = 'receipt' (kassa cheki), sex id yoki 'none' (sexsiz taomlar).
+    target: 'tcp://IP[:port]' (tarmoq printeri) yoki Windows printer nomi. Saytda belgilanadi,
+    kassa bootstrap orqali oladi; kassada qo'lda tanlangan printer ustun turadi."""
+    __tablename__ = "restaurant_station_printers"
+    __table_args__ = (UniqueConstraint("branch_id", "key", name="uq_station_printer_branch_key"),)
+
+    id = Column(Integer, primary_key=True)
+    company_id = Column(Integer, ForeignKey("companies.id", ondelete="CASCADE"), nullable=False, index=True)
+    branch_id = Column(Integer, ForeignKey("branches.id", ondelete="CASCADE"), nullable=False, index=True)
+    key = Column(String(20), nullable=False)
+    target = Column(String(200), nullable=False)
+    updated_at = Column(DateTime, default=_now, onupdate=_now)
+
+
 class Hall(Base):
     """Zal (Asosiy zal, VIP, Terrasa). service_pct NULL = korxona sozlamasidagi xizmat haqi."""
     __tablename__ = "halls"
