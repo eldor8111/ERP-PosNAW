@@ -321,7 +321,9 @@ def test_filiallar_and_users_suppress_interceptor_toast():
     fil = _read('pages', 'admin', 'Filiallar.jsx')
     assert fil.count('_suppressToast: true') >= 5
     usr = _read('pages', 'admin', 'Settings', 'Users.jsx')
-    assert "api.post('/users/', payload, { _suppressToast: true })" in usr
+    # xodim yaratish (restoranda OTPsiz, boshqalarda OTP dan keyin) ikkala yo'lda ham toast bostirilgan
+    assert usr.count("api.post('/users/', createPayload(") == 2
+    assert usr.count("api.post('/users/', createPayload(") == usr.count("{ _suppressToast: true }));")
     assert 'alert(' not in usr
 
 

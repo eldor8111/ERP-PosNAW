@@ -232,6 +232,21 @@ def test_delete_single_company_user_deactivates_globally(client, db, world):
     assert db.get(User, w['only_b'].id).status == UserStatus.inactive
 
 
+def test_deleted_user_hidden_but_deactivated_user_listed(client, db, world):
+    """O'chirilgan xodim ro'yxatdan yo'qoladi; faqat "Nofaol" qilingani ko'rinib turadi; qayta qo'shilsa qaytadi."""
+    w = world
+    c = client.login(w['admin_b'])
+    o = w['only_b']
+    assert c.post(f"/api/users/{o.id}/toggle-status").json()['status'] == 'inactive'
+    assert o.id in {u['id'] for u in c.get('/api/users/').json()}
+    assert c.delete(f"/api/users/{o.id}").status_code == 204
+    assert o.id not in {u['id'] for u in c.get('/api/users/').json()}
+    db.expire_all()
+    r = c.post('/api/users/', json={'name': 'Qaytgan', 'phone': o.phone, 'password': 'Parol123', 'role': 'cashier', 'branch_id': w['bb'].id})
+    assert r.status_code in (200, 201), r.text
+    assert o.id in {u['id'] for u in c.get('/api/users/').json()}
+
+
 # ---- izolyatsiya va is_shared ------------------------------------------------------------
 def test_cross_company_isolation(client, db, world):
     w = world

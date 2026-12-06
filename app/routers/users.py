@@ -193,6 +193,15 @@ def list_users(
             uc_exists
         )
     )
+    # O'chirilgan xodim ro'yxatda ko'rinmaydi: o'chirishda shu korxona a'zoligi nofaol qilinadi va status inactive.
+    # Faqat "Nofaol" qilingan (toggle-status) xodimning a'zoligi faol qoladi, u ro'yxatda turadi.
+    from sqlalchemy import and_
+    uc_removed = db.query(UserCompany).filter(
+        UserCompany.user_id == User.id,
+        UserCompany.company_id == current_user.company_id,
+        UserCompany.is_active == False,  # noqa: E712
+    ).exists()
+    q = q.filter(~and_(User.company_id == current_user.company_id, User.status == UserStatus.inactive, uc_removed))
     users_list = q.all()
     shared_ids = _shared_user_ids(db, users_list, current_user.company_id)
     # T1.2: filial joriy korxona bo'yicha; ORM obyektiga yozilmaydi — UserOut nusxasi
@@ -910,6 +919,10 @@ def delete_user(
 
     if uc:
         uc.is_active = False
+    elif current_user.company_id and user.company_id == current_user.company_id:
+        # O'chirilganlik belgisi: nofaol a'zolik (ro'yxatdan yashiriladi; qayta qo'shilsa faollashadi)
+        db.add(UserCompany(user_id=user.id, company_id=current_user.company_id, role=user.role,
+                           permissions=user.permissions or {}, is_active=False, branch_id=user.branch_id))
 
     # Agar boshqa ochiq kompaniyalari qolmagan bo'lsa, butunlay o'chiramiz
     from app.models.user_company import UserCompany
