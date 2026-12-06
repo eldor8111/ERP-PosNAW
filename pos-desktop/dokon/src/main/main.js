@@ -5,7 +5,8 @@ const os   = require('os');
 const fs   = require('fs');
 const Store = require('electron-store');
 const hippo = require('./hippo');
-const uzpos = require('./uzpos');   // Hippo Universal Communicator (Virtual kassa, 127.0.0.1:8347)
+const uzpos = require('./uzpos');
+const rawcut = require('./rawcut');  // chekdan keyin ESC/POS kesish buyrug'i (sozlamada yoqiladi)   // Hippo Universal Communicator (Virtual kassa, 127.0.0.1:8347)
 
 // Ma'lumotlar papkasi (token, offline cheklar, baza). Tanlangan manzil C: dagi ko'rsatkich faylda eslab qolinadi,
 // shuning uchun D: (flesh/tashqi disk) ulanib-uzilsa dastur boshqa BO'SH profilga o'tib ketmaydi.
@@ -278,7 +279,7 @@ ipcMain.handle('settings:getAll', () => store.store);
 // Print navbati — bir vaqtda faqat bitta chek chiqariladi (race condition yo'q)
 let _printQueue = Promise.resolve();
 
-async function _doPrint(receiptHtml, width, printerName) {
+async function _doPrint(receiptHtml, width, printerName, cut) {
   // Har bir chek uchun noyob fayl nomi — bir vaqtda bir nechta bo'lsa ham to'qnashuv yo'q
   const tmpFile = path.join(os.tmpdir(), `epos_${Date.now()}_${Math.random().toString(36).slice(2)}.html`);
   try {
@@ -309,14 +310,19 @@ async function _doPrint(receiptHtml, width, printerName) {
       );
     } catch (e) {}
 
-    // Windows DEVMODE API qog'oz uzunligi uchun 16-bit integer ishlatadi. (Maksimal: 3276.7 mm)
-    // Agar balandlik 3276 mm dan oshsa (masalan 8000mm), u overflow bo'lib xato qiymatga aylanadi va pechat umuman chiqmaydi!
-    // Shuning uchun eng xavfsiz maksimal uzunlik: 3200 mm (taxminan 110+ tovar sig'adi).
-    // Thermal printerlar bo'sh joyni o'zi avtomat qirqib tashlaydi, shuning uchun 3.2 metr qog'oz isrof bo'lmaydi.
+    // Sahifa balandligi = chek balandligi (+8 mm): "sahifa oxirida kesish" sozlamali drayverlar chek tugashi
+    // bilan kesadi (avval 3.2 m sahifa edi — ba'zi printerlar umuman kesmasdi). Windows DEVMODE 16-bit:
+    // 3276 mm dan oshsa chop etilmaydi, shuning uchun eng ko'pi 3200 mm.
+    let mmH = 3200;
+    try {
+      const px = await win.webContents.executeJavaScript(
+        'Math.max(document.body ? document.body.scrollHeight : 0, document.documentElement.scrollHeight)');
+      if (px > 0) mmH = Math.min(3200, Math.max(60, Math.ceil(px * 25.4 / 96) + 8));
+    } catch (e) {}
     const opts = {
       silent: true,
       printBackground: true,
-      pageSize: { width: mmW * 1000, height: 3200 * 1000 },
+      pageSize: { width: mmW * 1000, height: mmH * 1000 },
       margins: { marginType: 'none' },
     };
     if (printerName) opts.deviceName = printerName;
@@ -333,6 +339,16 @@ async function _doPrint(receiptHtml, width, printerName) {
         resolve({ success, failureReason: failureReason || null });
       });
     });
+    if (result.success && cut) {
+      // Drayveri o'zi kesmaydigan printer: chekdan keyin ESC/POS kesish (xato bo'lsa chek baribir chiqqan)
+      let name = printerName;
+      if (!name && mainWindow && !mainWindow.isDestroyed()) {
+        try { name = ((await mainWindow.webContents.getPrintersAsync()).find(p => p.isDefault) || {}).name; } catch (e) {}
+      }
+      const c = await rawcut.sendCut(name);
+      if (!c.success) console.warn('[print] kesish buyrug\'i yuborilmadi:', c.error);
+      result.cut = c.success;
+    }
     return result;
   } catch (e) {
     return { success: false, error: e.message };
@@ -342,9 +358,9 @@ async function _doPrint(receiptHtml, width, printerName) {
   }
 }
 
-ipcMain.handle('print:receipt', (_, receiptHtml, width, printerName) => {
+ipcMain.handle('print:receipt', (_, receiptHtml, width, printerName, cut) => {
   // Navbatga qo'shamiz — oldingi chek to'liq tugaguncha keyingisi kutadi
-  const job = _printQueue.then(() => _doPrint(receiptHtml, width, printerName));
+  const job = _printQueue.then(() => _doPrint(receiptHtml, width, printerName, !!cut));
   _printQueue = job.catch(() => {}); // Xatoda ham navbat davom etsin
   return job;
 });

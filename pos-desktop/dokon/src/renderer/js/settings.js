@@ -130,6 +130,10 @@ const Settings = (() => {
           <div><div class="sr-label">${_t('set.auto_print', 'Avtomatik chop etish')}</div><div class="sr-sub">${_t('set.auto_print_sub2', 'Har sotuvdan keyin avtomatik chop etiladi')}</div></div>
           <div class="toggle ${autoPr?'on':''}" id="s-auto-print" onclick="Settings.toggleAutoPrint()"></div>
         </div>
+        <div class="setting-row">
+          <div><div class="sr-label">${_t('set.print_cut', 'Chekni kesish')}</div><div class="sr-sub">${_t('set.print_cut_sub', "Printer chekni o'zi kesmasa yoqing: har chekdan keyin kesish buyrug'i yuboriladi")}</div></div>
+          <div class="toggle ${localStorage.getItem('epos_print_cut') === '1' ? 'on' : ''}" id="s-print-cut" onclick="Settings.togglePrintCut()"></div>
+        </div>
       </div>
       <div class="setting-group">
         <h3>${_t('set.test_sec', 'Test cheki')}</h3>
@@ -602,6 +606,15 @@ const Settings = (() => {
     Toast.info(!cur ? _t('set.auto_on', 'Avtomatik chek yoqildi') : _t('set.auto_off', "Avtomatik chek o'chirildi"));
   }
 
+  // Qurilma sozlamasi (korxonaga bog'liq emas): preload har chop etishda o'qiydi
+  function togglePrintCut() {
+    const on = localStorage.getItem('epos_print_cut') !== '1';
+    localStorage.setItem('epos_print_cut', on ? '1' : '0');
+    const el = document.getElementById('s-print-cut');
+    if (el) el.classList.toggle('on', on);
+    Toast.info(on ? _t('set.print_cut_on', "Chekni kesish yoqildi. Test cheki bilan tekshiring") : _t('set.print_cut_off', "Chekni kesish o'chirildi"));
+  }
+
   function printTest() {
     const receipt = {
       receipt_number: 'TEST-0001', date: new Date().toISOString(), cashier: 'Admin',
@@ -903,7 +916,7 @@ const Settings = (() => {
   return {
     init, tab, renderPanel, zoomInit, setZoom, zoomStep, setPriceMode,
     saveApiUrl, testConnection,
-    savePrinterName, savePrinterWidth, toggleAutoPrint, toggleSellZeroStock, printTest,
+    savePrinterName, savePrinterWidth, toggleAutoPrint, togglePrintCut, toggleSellZeroStock, printTest,
     saveReceipt, loadServerTemplate,
     openShift, closeShift,
     // Hippo / Fiscal

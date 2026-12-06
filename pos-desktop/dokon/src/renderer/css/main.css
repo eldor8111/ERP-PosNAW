@@ -1907,19 +1907,22 @@ th {
 
 /* ── 15" POS Monoblok (1024x768 .. 1366x768) va savatda kiloli tovar tahriri ── */
 .soft-right { flex: 0 0 clamp(275px, 26vw, 390px) !important; min-width: 0 !important; max-width: none !important; }
+/* Yuqori qator. Qidiruv qolgan butun joyni oladi, qolgan tugmalar qat'iy o'lchamda, bir qatorda.
+   Qator o'z kengligiga qarab (container query) bosqichma-bosqich ixchamlashadi: ekran o'lchami,
+   Windows masshtabi (100/125/150%) va o'ng ustun kengligidan qat'i nazar. */
 .soft-top-controls {
   display: flex !important; flex-wrap: wrap !important; align-items: center;
-  gap: 6px 8px; min-height: 36px; width: 100%; max-width: 100%;
+  gap: 6px 8px; min-height: 36px; width: 100%; max-width: 100%; container-type: inline-size;
 }
-.stc-group { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
-.stc-grow { flex: 1 1 210px; min-width: 0; }
-.stc-group:not(.stc-grow) { flex: 0 1 auto; justify-content: flex-end; flex-wrap: wrap; min-width: 0; }
+.stc-group { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: nowrap; }
+.stc-grow { flex: 1 1 0; min-width: 220px; }
+.stc-group:not(.stc-grow) { flex: 0 0 auto; justify-content: flex-end; }
 .soft-top-controls .pos-search-btn {
-  flex: 1 1 130px; min-width: 110px; max-width: 440px; height: 34px;
-  padding: 0 6px 0 9px; font-size: 12.5px !important;
+  flex: 1 1 auto; min-width: 0; max-width: none; height: 36px;
+  padding: 0 6px 0 11px; font-size: 13px !important;
 }
 .soft-top-controls .pos-plu-btn {
-  display: inline-flex; align-items: center; gap: 5px; height: 34px; padding: 0 10px;
+  display: inline-flex; align-items: center; gap: 5px; height: 36px; padding: 0 10px;
   border-radius: 8px; border: 1.5px solid #c9d9ff; background: #eef4ff; color: #0450d6;
   font-size: 12.5px !important; font-weight: 700; cursor: pointer; flex-shrink: 0; white-space: nowrap; transition: .12s;
 }
@@ -1933,18 +1936,55 @@ th {
 }
 .soft-top-controls .pos-plu-btn:hover { background: #0560ff; border-color: #0560ff; color: #fff; }
 .soft-top-controls .pos-plu-btn:hover kbd { background: rgba(255,255,255,.22); color: #fff; }
-.soft-top-controls .pos-new-btn { height: 34px; padding: 0 10px; font-size: 12.5px !important; flex-shrink: 0; }
-.soft-top-controls .soft-pill { height: 34px; min-width: 0; max-width: 100%; padding: 0 5px 0 9px !important; }
-.soft-top-controls .pos-cust-pill { flex: 0 1 175px; min-width: 110px; max-width: 175px; }
-#pos-cust-input { width: 100%; min-width: 0; flex: 1 1 70px; font-size: 12.5px; }
-.soft-top-controls .pos-wh-pill { flex: 0 1 145px; min-width: 82px; max-width: 145px; }
+.soft-top-controls .pos-new-btn { height: 36px; padding: 0 12px; font-size: 13px !important; flex: 0 0 auto; }
+.soft-top-controls .soft-pill { height: 36px; min-width: 0; padding: 0 5px 0 10px !important; }
+.soft-top-controls .pos-cust-pill { flex: 0 0 200px; width: 200px; min-width: 0; max-width: none; }
+#pos-cust-input { width: 100%; min-width: 0; flex: 1 1 auto; font-size: 13px; text-overflow: ellipsis; }
+.soft-top-controls .pos-wh-pill { flex: 0 0 180px; width: 180px; min-width: 0; max-width: none; }
 .soft-top-controls .pos-ret-btn { color: #d93a43; }
 .soft-top-controls .pos-ret-btn:hover { border-color: #d93a43; color: #d93a43; background: #fdecec; }
 .pos-wh-pill .dd { min-width: 0; max-width: 100%; flex: 1; }
-.pos-wh-pill .dd-btn { min-width: 0 !important; width: 100%; max-width: 100%; gap: 4px; font-size: 12.5px !important; }
-.lang-sw-pos { flex-shrink: 0; }
-.lang-sw-pos .lang-btn { height: 34px; padding: 0 8px; font-size: 12px; }
+.pos-wh-pill .dd-btn { min-width: 0 !important; width: 100%; max-width: 100%; gap: 4px; font-size: 13px !important; }
+.lang-sw-pos { flex: 0 0 auto; }
+.lang-sw-pos .lang-btn { height: 36px; padding: 0 9px; font-size: 13px; }
 #pos-cust-drop { min-width: min(360px, 88vw) !important; max-width: calc(100vw - 90px); }
+
+/* 1-bosqich: klaviatura belgilari yashiriladi, Qaytarish faqat belgi */
+@container (max-width: 1060px) {
+  .pos-search-btn kbd, .pos-plu-btn kbd { display: none; }
+  .soft-top-controls .pos-ret-btn { width: 36px; padding: 0; justify-content: center; }
+  .pos-ret-btn span { display: none; }
+}
+/* 2-bosqich: mijoz va ombor torayadi */
+@container (max-width: 900px) {
+  .soft-top-controls .pos-cust-pill { flex-basis: 170px; width: 170px; }
+  .soft-top-controls .pos-wh-pill { flex-basis: 150px; width: 150px; }
+}
+/* 3-bosqich: Yangi faqat belgi, oraliqlar kichrayadi */
+@container (max-width: 780px) {
+  .soft-top-controls .stc-group { gap: 6px; }
+  .soft-top-controls .pos-new-btn:not(.pos-ret-btn) { width: 36px; padding: 0; justify-content: center; }
+  .pos-new-btn:not(.pos-ret-btn) span { display: none; }
+  .soft-top-controls .pos-cust-pill { flex-basis: 158px; width: 158px; }
+  .soft-top-controls .pos-wh-pill { flex-basis: 148px; width: 148px; }
+  .soft-top-controls .pos-plu-btn { padding: 0 8px; }
+  .lang-sw-pos .lang-btn > svg:first-child { display: none; }
+}
+/* 4-bosqich: juda tor (kichik monoblok, katta masshtab) */
+@container (max-width: 640px) {
+  .soft-top-controls .pos-cust-pill { flex-basis: 128px; width: 128px; }
+  .soft-top-controls .pos-wh-pill { flex-basis: 112px; width: 112px; }
+  .soft-top-controls .pos-search-btn { padding: 0 6px 0 9px; }
+  .soft-top-controls .soft-pill { padding: 0 4px 0 8px !important; gap: 4px !important; }
+  .lang-sw-pos .lang-btn { padding: 0 6px; }
+}
+/* 5-bosqich: ikki qatorga bo'linadi (qidiruvga 220px dan kam qolganda), qidiruv birinchi qatorda to'liq */
+@container (max-width: 582px) {
+  .stc-grow { flex: 1 1 100%; }
+  .stc-group:not(.stc-grow) { flex: 1 1 100%; }
+  .soft-top-controls .pos-cust-pill { flex: 1 1 auto; width: auto; }
+  .soft-top-controls .pos-wh-pill { flex: 1 1 auto; width: auto; }
+}
 
 @media (max-width: 1366px) {
   .soft-layout { padding: 8px !important; gap: 8px !important; }
@@ -1962,12 +2002,6 @@ th {
 }
 
 @media (max-width: 1120px) {
-  .pos-search-btn kbd, .pos-plu-btn kbd { display: none; }
-  .soft-top-controls .pos-search-btn { min-width: 96px; }
-  .soft-top-controls .pos-plu-btn { padding: 0 8px; }
-  .soft-top-controls .pos-cust-pill { min-width: 100px; max-width: 150px; }
-  .soft-top-controls .pos-wh-pill { min-width: 78px; max-width: 125px; }
-  .pos-ret-btn span { display: none; }
   .scc-table .ci-del-cell { width: 28px; }
   .scc-table .ci-num-cell { width: 84px; }
   .scc-table .ci-unit-price { width: 76px; }

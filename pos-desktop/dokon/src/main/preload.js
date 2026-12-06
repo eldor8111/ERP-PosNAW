@@ -28,7 +28,9 @@ contextBridge.exposeInMainWorld('electron', {
     set: (f) => ipcRenderer.invoke('zoom:set', f),
   },
   print: {
-    receipt:     (html, width, printerName) => ipcRenderer.invoke('print:receipt', html, width, printerName),
+    // "Chekni kesish" sozlamasi (Sozlamalar > Printer) barcha chop etish joylari uchun shu yerda qo'shiladi
+    receipt:     (html, width, printerName) => ipcRenderer.invoke('print:receipt', html, width, printerName,
+                   (() => { try { return localStorage.getItem('epos_print_cut') === '1'; } catch (e) { return false; } })()),
     fiscalPdf:   (base64Pdf, printerName)   => ipcRenderer.invoke('print:fiscalPdf', base64Pdf, printerName),
     getPrinters: ()     => ipcRenderer.invoke('print:getPrinters'),
   },
