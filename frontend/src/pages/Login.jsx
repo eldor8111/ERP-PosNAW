@@ -27,6 +27,7 @@ import {
   Printer,
   Smartphone,
   UtensilsCrossed,
+  ChefHat,
   X
 } from 'lucide-react'
 
@@ -461,6 +462,22 @@ const DOWNLOAD_APPS = [
     icon: Monitor,
     accent: 'bg-blue-50 text-blue-600 border-blue-200',
     badge: 'bg-blue-600 text-white',
+  },
+  {
+    id: 'pos-restoran',
+    name: 'E-Code POS — Restoran',
+    nameRu: 'E-Code POS — Ресторан',
+    nameEn: 'E-Code POS — Restaurant',
+    version: 'v1.6.4',
+    size: '80.1 MB',
+    desc: "Restoran va kafelar uchun kassa: zal sxemasi, stollar, oshxonaga chek, ofitsiant telefonlari",
+    descRu: 'Касса для ресторанов и кафе: схема зала, столы, чеки на кухню, телефоны официантов',
+    descEn: 'POS for restaurants and cafes: floor plan, tables, kitchen tickets, waiter phones',
+    filename: 'E-Code-POS-Restoran-Setup-1.6.4.exe',
+    url: '/pos-updates/apps/E-Code-POS-Restoran-Setup-1.6.4.exe',
+    icon: ChefHat,
+    accent: 'bg-orange-50 text-orange-600 border-orange-200',
+    badge: 'bg-orange-600 text-white',
   },
   {
     id: 'pos-dorixona',
