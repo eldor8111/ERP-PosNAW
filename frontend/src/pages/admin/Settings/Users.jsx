@@ -7,6 +7,7 @@ import RoleSelect from '../../../components/users/RoleSelect';
 import BranchSelect, { branchLabel } from '../../../components/users/BranchSelect';
 import { formatBalances } from '../../../utils/money';
 import { useBranches } from '../../../hooks/useBranches';
+import useCompanyFeatures from '../../../hooks/useCompanyFeatures';
 import { buildCardTokenPayload, extractPan, looksLikeMsrTrack } from '../../../utils/cardCrypto';
 
 // Sana/son formati joriy til bo'yicha (T3.5)
@@ -37,7 +38,15 @@ const ROLE_COLORS = {
   marketplace_agent: 'bg-teal-100 text-teal-700',
 };
 
-const BLANK_FORM = { name: '', phone: '', email: '', password: '', role: 'cashier', role_id: null, branch_id: '', branch_ids: [], permissions: {} };
+const BLANK_FORM = { name: '', phone: '', email: '', password: '', pin: '', role: 'cashier', role_id: null, branch_id: '', branch_ids: [], permissions: {} };
+
+// Restoran: parol yozilmasa xodimga tasodifiy parol beriladi (ilovaga PIN bilan kiradi)
+const randomPassword = () => {
+  const a = new Uint8Array(12);
+  crypto.getRandomValues(a);
+  return Array.from(a, b => 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789'[b % 56]).join('');
+};
+const PIN_RE = /^\d{4,6}$/;
 
 const inp = "w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed";
 
@@ -140,6 +149,9 @@ export default function UsersTab() {
   const [otpSession, setOtpSession] = useState('');
 
   const ROLE_LABELS = getRoleLabels(t);
+  // Restoran korxonasi: xodim tasdiqlash kodisiz qo'shiladi, ofitsiant ilovasi uchun PIN shu yerda yoziladi
+  const features = useCompanyFeatures();
+  const isRestaurant = !!features?.restaurant;
 
   const load = useCallback(() => {
     api.get('/users/').then(r => setUsers(r.data)).catch((err) => { toast.error(err.response?.data?.detail || err.message || t('api.error.generic')) });
@@ -161,7 +173,7 @@ export default function UsersTab() {
     setModal('create');
   };
   const openEdit = (u) => {
-    setForm({ name: u.name, phone: u.phone, email: u.email || '', password: '', role: u.role, role_id: u.role_id || null, branch_id: u.branch_id ?? '', branch_ids: u.branch_ids || (u.branch_id ? [u.branch_id] : []), permissions: u.permissions || {} });
+    setForm({ name: u.name, phone: u.phone, email: u.email || '', password: '', pin: '', role: u.role, role_id: u.role_id || null, branch_id: u.branch_id ?? '', branch_ids: u.branch_ids || (u.branch_id ? [u.branch_id] : []), permissions: u.permissions || {} });
     setSelected(u); setError(''); setModal('edit');
   };
   const openKassa = async (u) => {
@@ -285,13 +297,64 @@ export default function UsersTab() {
     setForm(prev => ({ ...prev, [key]: val }));
   }, []);
 
-  // Foydalanuvchi yaratish - OTP so'rash
+  const createPayload = (verifiedToken) => ({
+    name: form.name,
+    phone: form.phone,
+    email: form.email || null,
+    password: form.password || randomPassword(),
+    role: form.role,
+    role_id: form.role_id,
+    permissions: form.permissions,
+    ...branchPayload(form),
+    ...(verifiedToken ? { otp_verified_token: verifiedToken } : {}),
+  });
+
+  // PIN (restoran): xodim yaratilgach o'rnatiladi; xato bo'lsa xodim saqlanib qoladi, PIN keyin tahrirda yoziladi
+  const savePin = async (userId) => {
+    const pin = (form.pin || '').trim();
+    if (!isRestaurant || !pin || !userId) return true;
+    try {
+      await api.put(`/restaurant/staff/${userId}/pin`, { pin }, { _suppressToast: true });
+      return true;
+    } catch (err) {
+      toast.error(`PIN saqlanmadi: ${err.response?.data?.detail || t('common.error')}`);
+      return false;
+    }
+  };
+
+  const finishCreate = async (res) => {
+    await savePin(res?.data?.id);
+    close(); load();
+    toast.success(t('settings.users.created'));
+  };
+
+  const askOtp = async () => {
+    const res = await api.post('/auth/send-otp', { phone: form.phone, purpose: 'register' });
+    setOtpSession(res.data.otp_session);
+    setOtpModal(true);
+  };
+
+  // Foydalanuvchi yaratish: restoranda darhol (tasdiqlash kodisiz), boshqalarda OTP so'raladi.
+  // Telefon boshqa korxonada ro'yxatdan o'tgan bo'lsa server egasining tasdig'ini talab qiladi: shunda OTP oynasi ochiladi.
   const handleCreate = async (e) => {
     e.preventDefault(); setSaving(true); setError('');
     try {
-      const res = await api.post('/auth/send-otp', { phone: form.phone, purpose: 'register' });
-      setOtpSession(res.data.otp_session);
-      setOtpModal(true);
+      if (isRestaurant) {
+        if (!form.password && !PIN_RE.test((form.pin || '').trim())) {
+          setError("Ilovaga kirish PIN kodini yozing (4-6 raqam) yoki parol bering");
+          return;
+        }
+        if (form.pin && !PIN_RE.test(form.pin.trim())) { setError("PIN 4-6 ta raqamdan iborat bo'lishi kerak"); return; }
+        try {
+          await finishCreate(await api.post('/users/', createPayload(), { _suppressToast: true }));
+        } catch (err) {
+          const d = err.response?.data?.detail;
+          if (err.response?.status === 400 && typeof d === 'string' && d.includes('OTP')) await askOtp();
+          else throw err;
+        }
+        return;
+      }
+      await askOtp();
     } catch (err) {
       setError(err.response?.data?.detail || t('common.error'));
     } finally { setSaving(false); }
@@ -306,19 +369,7 @@ export default function UsersTab() {
         otp_session: otpSession
       });
       
-      const payload = {
-        name: form.name,
-        phone: form.phone,
-        email: form.email || null,
-        password: form.password,
-        role: form.role,
-        role_id: form.role_id,
-        permissions: form.permissions,
-        ...branchPayload(form),
-      };
-      await api.post('/users/', payload, { _suppressToast: true });
-      close(); load();
-      toast.success(t('settings.users.created'));
+      await finishCreate(await api.post('/users/', createPayload(verifyRes.data?.verified_token), { _suppressToast: true }));
     } catch (err) {
       setError(err.response?.data?.detail || t('settings.users.otpInvalid'));
     } finally { setSaving(false); }
@@ -345,7 +396,9 @@ export default function UsersTab() {
       if (!editHadBranch && !form.branch_id && !(form.branch_ids || []).length) {
         delete payload.branch_id; delete payload.branch_ids;
       }
+      if (isRestaurant && form.pin && !PIN_RE.test(form.pin.trim())) { setError("PIN 4-6 ta raqamdan iborat bo'lishi kerak"); return; }
       await api.put(`/users/${selected.id}`, payload, { _suppressToast: true });
+      if (!(await savePin(selected.id))) return;
       close(); load();
     } catch (err) {
       const msg = err.response?.data?.detail || t('common.error');
@@ -619,11 +672,21 @@ export default function UsersTab() {
                   placeholder="email@example.com" className={inp}
                 />
               </Field>
-              <Field label={`${t('user.password')} *`}>
+              {isRestaurant && (
+                <Field label="Ilovaga kirish PIN (4-6 raqam)">
+                  <input
+                    type="password" inputMode="numeric" autoComplete="new-password" maxLength={6} value={form.pin}
+                    onChange={e => setField('pin', e.target.value.replace(/\D/g, ''))}
+                    placeholder="Masalan: 2580" className={inp}
+                  />
+                  <p className="mt-1 text-[11px] text-slate-500">Ofitsiant va kassa ilovasiga shu PIN bilan kiradi. Tasdiqlash kodi kerak emas.</p>
+                </Field>
+              )}
+              <Field label={isRestaurant ? t('user.password') : `${t('user.password')} *`}>
                 <input
-                  type="password" required minLength={6} value={form.password}
+                  type="password" required={!isRestaurant} minLength={6} value={form.password}
                   onChange={e => setField('password', e.target.value)}
-                  placeholder="Kamida 6 ta belgi" className={inp}
+                  placeholder={isRestaurant ? "Ixtiyoriy: veb-panelga kirish uchun" : "Kamida 6 ta belgi"} className={inp}
                 />
               </Field>
               <RoleSelect role={form.role} roleId={form.role_id} roles={ROLES} roleLabels={ROLE_LABELS} dynamicRoles={dynamicRoles} onChange={({ role, role_id }) => { setField('role', role); setField('role_id', role_id); }}>
@@ -675,6 +738,15 @@ export default function UsersTab() {
               <Field label="Email">
                 <input type="email" value={form.email} onChange={e => setField('email', e.target.value)} className={inp} disabled={sharedLocked} />
               </Field>
+              {isRestaurant && (
+                <Field label="Ilovaga kirish PIN (4-6 raqam)">
+                  <input
+                    type="password" inputMode="numeric" autoComplete="new-password" maxLength={6} value={form.pin}
+                    onChange={e => setField('pin', e.target.value.replace(/\D/g, ''))}
+                    placeholder="Yangi PIN (o'zgartirmaslik uchun bo'sh qoldiring)" className={inp}
+                  />
+                </Field>
+              )}
               <RoleSelect role={form.role} roleId={form.role_id} roles={ROLES} roleLabels={ROLE_LABELS} dynamicRoles={dynamicRoles} onChange={({ role, role_id }) => { setField('role', role); setField('role_id', role_id); }}>
                 {(form.role === 'courier' || form.role === 'agent') && (
                   <p className="mt-1.5 text-[11px] text-amber-700 bg-amber-50 rounded-lg px-2.5 py-1.5">
