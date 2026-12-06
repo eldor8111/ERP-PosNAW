@@ -334,7 +334,7 @@ def courier_my_orders(
             "source": "restaurant",
             "sale_number": f"#{ro.daily_no}",
             "status": "on_way" if ro.delivery_status == "on_way" else "assigned",
-            "customer_name": cust.name if cust else "—",
+            "customer_name": cust.name if cust else (ro.contact_name or "—"),
             "customer_phone": ro.contact_phone or (cust.phone if cust else None),
             "delivery_address": ro.delivery_address,
             "delivery_lat": float(ro.delivery_lat) if ro.delivery_lat is not None else None,

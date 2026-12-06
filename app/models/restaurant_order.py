@@ -75,6 +75,7 @@ class RestaurantOrder(Base):
     delivery_lat = Column(Numeric(10, 7), nullable=True)
     delivery_lng = Column(Numeric(10, 7), nullable=True)
     contact_phone = Column(String(32), nullable=True)
+    contact_name = Column(String(100), nullable=True)   # bazaga qo'shilmagan mijoz ismi (kassada shunchaki yozilgan)
     delivery_fee = Column(Numeric(16, 2), nullable=False, default=0, server_default="0")
     zone_id = Column(Integer, ForeignKey("restaurant_delivery_zones.id", ondelete="SET NULL"), nullable=True)
     courier_id = Column(Integer, ForeignKey("couriers.id", ondelete="SET NULL"), nullable=True, index=True)

@@ -410,3 +410,17 @@ def test_kassa_delivery_order_details_and_fee(rp, client):
     assert cl.patch(f"{O}/{oid}", json={"delivery_fee": -1}).status_code == 400
     dine = rp.open(cl, 0)["id"]
     assert cl.patch(f"{O}/{dine}", json={"delivery_fee": 5000}).status_code == 400
+
+
+def test_kassa_delivery_contact_name_without_customer(rp, client):
+    """Yetkazishda mijoz bazaga qo'shilmasdan: ism shunchaki yoziladi, customer_name shu ism bilan ko'rinadi."""
+    cl = client.login(rp.admin)
+    oid = cl.post(O, json={"order_type": "delivery", "branch_id": rp.b.id}).json()["id"]
+    r = cl.patch(f"{O}/{oid}", json={"contact_name": "  Aziz aka  ", "contact_phone": "901234567",
+                                     "delivery_address": "Chilonzor 9"})
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert out["contact_name"] == "Aziz aka" and out["customer_name"] == "Aziz aka" and out["customer_id"] is None
+    assert cl.patch(f"{O}/{oid}", json={"contact_name": ""}).json()["contact_name"] is None
+    dine = rp.open(cl, 0)["id"]
+    assert cl.patch(f"{O}/{dine}", json={"contact_name": "X"}).status_code == 400

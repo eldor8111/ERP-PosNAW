@@ -112,6 +112,7 @@ class OrderPatch(BaseModel):
     # kassadan ochilgan yetkazish cheki: manzil, aloqa telefoni, yetkazish narxi (jamiga qo'shiladi)
     delivery_address: Optional[str] = None
     contact_phone: Optional[str] = None
+    contact_name: Optional[str] = None      # mijoz bazadan tanlanmasa: shunchaki yozilgan ism
     delivery_fee: Optional[float] = None
 
 
@@ -241,7 +242,8 @@ def _delivery_out(db: Session, o: RestaurantOrder) -> dict:
         "delivery_lat": _f(o.delivery_lat) if o.delivery_lat is not None else None,
         "delivery_lng": _f(o.delivery_lng) if o.delivery_lng is not None else None,
         "contact_phone": o.contact_phone or (cust.phone if cust else None),
-        "customer_id": o.customer_id, "customer_name": cust.name if cust else None,
+        "customer_id": o.customer_id, "customer_name": cust.name if cust else (o.contact_name or None),
+        "contact_name": o.contact_name,
         "zone_id": o.zone_id, "pay_method": o.pay_method,
         "courier_id": o.courier_id, "courier_name": courier.name if courier else None,
         "courier_phone": courier.phone if courier else None,
@@ -384,13 +386,16 @@ def patch_order(order_id: int, payload: OrderPatch, version: Optional[int] = Non
         o.guests = payload.guests
     if payload.comment is not None:
         o.comment = payload.comment.strip()[:500] or None
-    if any(v is not None for v in (payload.delivery_address, payload.contact_phone, payload.delivery_fee)):
+    if any(v is not None for v in (payload.delivery_address, payload.contact_phone, payload.contact_name,
+                                   payload.delivery_fee)):
         if o.order_type != "delivery":
             raise HTTPException(status_code=400, detail="Yetkazish ma'lumotlari faqat yetkazish chekiga")
         if payload.delivery_address is not None:
             o.delivery_address = payload.delivery_address.strip()[:500] or None
         if payload.contact_phone is not None:
             o.contact_phone = payload.contact_phone.strip()[:32] or None
+        if payload.contact_name is not None:
+            o.contact_name = payload.contact_name.strip()[:100] or None
         if payload.delivery_fee is not None:
             if not 0 <= payload.delivery_fee <= 10_000_000:
                 raise HTTPException(status_code=400, detail="Yetkazish narxi noto'g'ri")

@@ -506,7 +506,7 @@ def courier_message(db: Session, o: RestaurantOrder) -> str:
     branch = db.get(Branch, o.branch_id)
     total = f"{int(Decimal(str(o.total or 0))):,}".replace(",", " ")
     lines = [f"<b>Yangi yetkazish: #{o.daily_no}</b>",
-             f"Mijoz: {cust.name if cust else '-'}"]
+             f"Mijoz: {cust.name if cust else (o.contact_name or '-')}"]
     phone = o.contact_phone or (cust.phone if cust else None)
     if phone:
         lines.append(f"Tel: {phone}")
