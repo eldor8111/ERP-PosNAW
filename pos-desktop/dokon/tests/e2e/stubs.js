@@ -68,6 +68,7 @@ const Sync = {
   newIdemKey: () => 'k' + Math.random(),
   saveSaleLocally: async (body, idem, meta) => { Stub.calls.offlineCreate.push(clone({ body, idem, meta })); return { local_id: 'L1' }; },
   downloadData() {},
+  refreshStock: async () => { Stub.calls.refreshStock = (Stub.calls.refreshStock || 0) + 1; return 0; },
 };
 const Journal = { recordSale() {}, isNet: () => false };
 const App = { nav() {}, updateOnlineStatus() {} };

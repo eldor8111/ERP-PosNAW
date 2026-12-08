@@ -256,6 +256,8 @@ const Returns = (() => {
       _idemKey = null;
       Modal.close();
       Toast.success(_t('ret.success', '✅ {num}: qaytarish amalga oshirildi', { num: sale.number }));
+      // Qaytgan tovar qoldig'i kassada darhol ko'rinsin (serverdagi yangi qoldiq olinadi)
+      if (typeof Sync !== 'undefined' && Sync.refreshStock) Sync.refreshStock().catch(() => {});
 
       if (keep.print) {
         try { _printReturn(sale, rows); } catch { /* chek chiqmasa ham qaytarish bekor bo'lmaydi */ }

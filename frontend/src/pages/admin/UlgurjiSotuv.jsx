@@ -146,6 +146,7 @@ const STATUS_META = {
   cancelled: { lKey: 'sale.statusCancelled', c: 'bg-red-100 text-red-600' },
   pending: { lKey: 'wholesale.statusPendingApproval', c: 'bg-amber-100 text-amber-700 ring-1 ring-amber-300' },
   partial_refund: { lKey: 'sale.statusPartialRefund', c: 'bg-orange-100 text-orange-700' },
+  refunded: { lKey: 'sale.statusRefunded', c: 'bg-rose-100 text-rose-700' },
 };
 const PAY_META_KEYS = {
   cash: 'pay.cash', card: 'pay.card', uzcard: 'pay.uzcard', humo: 'pay.humo', bank: 'pay.bank',
@@ -3327,6 +3328,8 @@ export default function UlgurjiSotuv() {
               <option value="completed">{t('sale.statusCompleted')}</option>
               <option value="pending">{t('wholesale.statusPendingApproval')}</option>
               <option value="cancelled">{t('wholesale.statusCancelledShort')}</option>
+              <option value="partial_refund">{t('sale.statusPartialRefund')}</option>
+              <option value="refunded">{t('sale.statusRefunded')}</option>
             </select>
             {saleWallets.length > 1 && (
               <select value={filters.wallet_id} onChange={e => setFilter('wallet_id', e.target.value)}
@@ -3373,7 +3376,8 @@ export default function UlgurjiSotuv() {
                 </thead>
                 <tbody className="divide-y divide-slate-50">
                   {sales.length === 0 && <tr><td colSpan={11} className="text-center py-16 text-slate-400">{t('sale.noSales')}</td></tr>}
-                  {sales.filter((s) => s?.status !== 'refunded').map((s, i) => {
+                  {/* qaytarish hujjatlari va to'liq qaytarilgan sotuvlar faqat "Qaytarildi" filtri tanlanganda */}
+                  {sales.filter((s) => s?.status !== 'refunded' || filters.status === 'refunded').map((s, i) => {
                     const dbt = Number(s?.total_amount) - Number(s?.paid_amount);
                     return (
                       <tr key={s.id} onClick={() => { setSelectedSale(s); setOpenMenuId(null); }}

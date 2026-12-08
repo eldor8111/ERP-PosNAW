@@ -407,4 +407,5 @@ def process_partial_return(
     db.refresh(original_sale)
     # T1.10: yozuv saqlanadi, lekin kassa balansi manfiyga tushsa javobda ogohlantirish (SaleOut.warning)
     original_sale.warning = _neg_warning  # type: ignore[attr-defined]
+    original_sale.last_return_id = return_sale.id  # type: ignore[attr-defined]  # bot xabari uchun
     return original_sale

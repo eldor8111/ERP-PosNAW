@@ -5784,6 +5784,7 @@ ${fiscalSection}
         if (p) p.stock += item.quantity * (item._ratio || 1);
       });
       await DB.idbPutMany('products', allProducts);
+      if (typeof Sync !== 'undefined' && Sync.refreshStock) Sync.refreshStock().catch(() => {});
 
       // Qaytarish chekini yasash (exitReturnMode cart ni tozalaydi, shuning uchun OLDIN yasaymiz)
       const _now = new Date();

@@ -3,6 +3,9 @@ const Sync = (() => {
   const _st = (k, fb, p) => (typeof I18N !== 'undefined' ? I18N.t(k, p) : fb);
   let isSyncing = false;
   let syncInterval = null;
+  let stockInterval = null;
+  // Qoldiqlar serverdan shuncha vaqtda bir yangilanadi (saytdagi qaytarish/kirim, boshqa kassa sotuvi kassada ko'rinsin)
+  const STOCK_REFRESH_MS = 3 * 60 * 1000;
   let _listenersBound = false;
   let _sessionWarned = false;
   let _shiftWarned = false;
@@ -16,6 +19,8 @@ const Sync = (() => {
         uploadSales();
       }
     }, 30000);
+    if (stockInterval) clearInterval(stockInterval);
+    stockInterval = setInterval(() => { refreshStock().catch(() => {}); }, STOCK_REFRESH_MS);
 
     // Tarmoq o'zgarishini kuzatish (faqat bir marta bog'laymiz — qayta login da takrorlanmasin)
     if (!_listenersBound) {
@@ -35,6 +40,7 @@ const Sync = (() => {
 
   function stop() {
     if (syncInterval) { clearInterval(syncInterval); syncInterval = null; }
+    if (stockInterval) { clearInterval(stockInterval); stockInterval = null; }
     isSyncing = false;
   }
 
@@ -598,6 +604,48 @@ const Sync = (() => {
     } catch {}
   }
 
+  // Faqat qoldiqlarni yangilash (jim, xabarsiz): qaytarishdan keyin va har 3 daqiqada.
+  // Tovarlarning boshqa maydonlariga tegmaydi; server javob bermasa hech narsa o'zgarmaydi.
+  let _stockBusy = false;
+  async function refreshStock() {
+    if (_stockBusy || isSyncing || !navigator.onLine || !DB.get('accessToken')) return 0;
+    _stockBusy = true;
+    try {
+      const fresh = await _downloadAllProducts(DB.get('warehouseId') || null);
+      if (!fresh || !fresh.length || isSyncing) return 0;
+      const byId = new Map(fresh.map(f => [String(f.id ?? f.product_id), f]));
+      const cur = await DB.idbGetAll('products') || [];
+      const num = v => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+      let changed = 0;
+      for (const p of cur) {
+        const f = byId.get(String(p.id));
+        if (!f) continue;
+        const st = num(f.stock ?? f.stock_quantity ?? f.quantity ?? 0);
+        if (num(p.stock) !== st) { p.stock = st; changed++; }
+        for (const k of ['stock_display', 'full_boxes', 'loose_units']) {
+          if (k in f && p[k] !== f[k]) { p[k] = f[k]; changed++; }
+        }
+        if (Array.isArray(f.variants) && Array.isArray(p.variants)) {
+          const vs = new Map(f.variants.map(v => [String(v.id), v]));
+          for (const v of p.variants) {
+            const fv = vs.get(String(v.id));
+            if (fv && fv.stock != null && num(v.stock) !== num(fv.stock)) { v.stock = num(fv.stock); changed++; }
+          }
+        }
+      }
+      if (changed && !isSyncing) {
+        await DB.idbPutMany('products', cur);
+        if (typeof POS !== 'undefined' && POS.loadFromDB) await POS.loadFromDB();
+      }
+      return changed;
+    } catch (e) {
+      console.warn('[SYNC] qoldiq yangilanmadi:', e && e.message);
+      return 0;
+    } finally {
+      _stockBusy = false;
+    }
+  }
+
   async function fullSync() {
     if (isSyncing) { Toast.info(_st('sync.busy', 'Sinxronizatsiya bajarilmoqda...')); return; }
 
@@ -623,5 +671,5 @@ const Sync = (() => {
     }
   }
 
-  return { start, stop, downloadData, uploadSales, saveSaleLocally, updateLocalMeta, uploadCustomers, pushFiscal, newIdemKey, fullSync };
+  return { start, stop, downloadData, uploadSales, saveSaleLocally, updateLocalMeta, uploadCustomers, pushFiscal, newIdemKey, fullSync, refreshStock };
 })();

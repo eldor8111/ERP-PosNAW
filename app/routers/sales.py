@@ -27,7 +27,7 @@ from app.services.sale_helpers import apply_sale_branch_filter, apply_sale_walle
 from app.services.hippo_fiscalize import fiscalize_sale
 from app.routers.fiscal_devices import company_has_active_devices, device_allowed_for_branch
 from app.routers.payment_terminals import attach_payment_references, validate_sale_payment_terminals
-from app.admin_tg_bot.notifications import notify_new_sale
+from app.admin_tg_bot.notifications import notify_new_sale, notify_sale_return
 from app.utils.telegram_text import esc
 
 router = APIRouter(prefix="/sales", tags=["Sales (POS)"])
@@ -502,6 +502,7 @@ def partial_return(
     sale_id: int,
     data: SaleReturnRequest,
     request: Request,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(*POS_ROLES)),
 ):
@@ -531,6 +532,8 @@ def partial_return(
         if dup:
             return _partial_return_out(db, dup, current_user)
         raise
+    # Admin bot va mijozga: nima, kimdan, kim qaytarib oldi (takroriy so'rovda yuborilmaydi)
+    background_tasks.add_task(notify_sale_return, getattr(updated_sale, "last_return_id", None), data.note)
     return _build_sale_out(updated_sale, hide_cost=current_user.role == UserRole.cashier)
 
 
@@ -539,6 +542,7 @@ def partial_return(
 def make_return_sale(
         data: SaleCreate,
         request: Request,
+        background_tasks: BackgroundTasks,
         db: Session = Depends(get_db),
         current_user: User = Depends(require_roles(*POS_ROLES)),
 ):
@@ -561,6 +565,7 @@ def make_return_sale(
         if dup:
             return _build_sale_list_out(dup)
         raise
+    background_tasks.add_task(notify_sale_return, sale.id, getattr(data, "note", None))
     cust_name = db.query(Customer.name).filter(Customer.id == sale.customer_id, Customer.company_id == sale.company_id).scalar() if sale.customer_id else None
     return SaleListOut(
         id=sale.id,  # type: ignore

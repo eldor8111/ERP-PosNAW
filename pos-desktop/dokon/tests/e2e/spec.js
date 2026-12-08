@@ -250,6 +250,7 @@
   $('#retlot-overlay .rl-ok').click(); await sleep(150);
   const rb = (Stub.calls.ret[0] || {}).items || [];
   ok(rb.length === 1 && rb[0].quantity === 30 && /^RET-\d{8}$/.test(rb[0].lot_number) && rb[0].expiry_date === isoIn(300), '1 quti -> 30 dona, avto seriya va muddat bilan');
+  ok(Stub.calls.refreshStock === 1, "POS rejimida qaytarishdan keyin ham qoldiq serverdan yangilandi");
   POS.exitReturnMode && POS.exitReturnMode();
 
   console.log('10) Sotuvdan qaytarish (Qaytarishlar sahifasi)');
@@ -295,6 +296,7 @@
   byId('ret-paytype').value = 'debt';
   await Returns.doReturn(); await sleep(60);
   ok(Stub.calls.returnItems[0]?.payment_type === 'debt' && Stub.calls.returnItems[0].items[0].quantity === 2, "qarzdan chegirish yuborildi");
+  ok(Stub.calls.refreshStock === 1, "qaytarishdan keyin qoldiq serverdan yangilandi");
 
   console.log("11) Yangi tovar (+ Yangi): dorixonada muddat ixtiyoriy");
   await reset(PH, [drug()]);

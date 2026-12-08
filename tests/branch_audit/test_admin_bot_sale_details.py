@@ -78,3 +78,62 @@ def test_customer_shop_shows_products_when_only_main_warehouse(client, db, mk):
     assert r.status_code == 200, r.text
     items = r.json()
     assert [(x["name"], x["available"], x["image_url"]) for x in items] == [("Kraska oq", 7, "/static/products/kraska.jpg")]
+
+
+def test_return_notification_admin_and_customer(client, db, mk, monkeypatch):
+    """Qaytarish: admin botga va mijozga (korxona boti) nima qaytdi, kimdan, kim qaytarib oldi, pul/qarz."""
+    from app.models.sale import Sale
+    from app.routers import sales as sales_router
+    c, b, wh, admin = mk.tenant(UserRole.admin)
+    c.tg_bot_token = "123:TEST"
+    seller = mk.user(c, role=UserRole.cashier, branch=b, name="SAMIR")
+    taker = mk.user(c, role=UserRole.cashier, branch=b, name="OZODBEK")
+    _wallet(db, c, b, 1000000)
+    cust = Customer(name="JASUR", company_id=c.id, phone="998901234567", debt_balance=0, debt_balances={},
+                    tg_chat_id="555")
+    db.add(cust)
+    p = Product(name="Sement M400", sku="SM4", barcode="B-SM4", company_id=c.id, cost_price=Decimal("1"),
+                sale_price=Decimal("36000"), unit="dona")
+    db.add(p)
+    db.flush()
+    db.add(StockLevel(product_id=p.id, warehouse_id=wh.id, quantity=Decimal(100)))
+    db.flush()
+    r = client.login(seller).post("/api/sales/", json={
+        "items": [{"product_id": p.id, "quantity": 3, "unit_price": 36000, "warehouse_id": wh.id}],
+        "customer_id": cust.id, "payment_type": "cash", "paid_amount": 108000, "paid_cash": 108000,
+    })
+    assert r.status_code == 200, r.text
+    sid = r.json()["id"]
+    item_id = client.login(admin).get(f"/api/sales/{sid}").json()["items"][0]["id"]
+
+    queued = []
+
+    async def fake_notify(return_id, note=None):
+        queued.append((return_id, note))
+    monkeypatch.setattr(sales_router, "notify_sale_return", fake_notify)
+    r = client.login(taker).post(f"/api/sales/{sid}/return-items", json={
+        "items": [{"sale_item_id": item_id, "quantity": 2}], "payment_type": "cash", "note": "siniq qop"})
+    assert r.status_code == 200, r.text
+    ret = db.query(Sale).filter(Sale.original_sale_id == sid).one()
+    assert queued == [(ret.id, "siniq qop")]
+
+    built = notifications._build_return_notification(ret.id, "siniq qop")
+    a = built["admin"]
+    assert built["company_id"] == c.id
+    assert "Qaytarish (vozvrat)" in a and f"#{ret.number}" in a and "Qaysi chekdan: #" in a
+    assert "Qaytarib oldi: OZODBEK" in a and "Sotgan: SAMIR" in a and "Kimdan: JASUR (998901234567)" in a
+    assert "1. Sement M400: 2 dona x 36 000 = <b>72 000</b>" in a
+    assert "Jami qaytarildi: 72 000 so'm" in a and "Pul qaytarildi: Naqd 72 000 so'm" in a
+    assert "Sabab: siniq qop" in a
+    token, chat, text = built["customer"]
+    assert (token, chat) == ("123:TEST", "555")
+    assert "Hurmatli JASUR" in text and "Sement M400" in text and "Sizga qaytarildi: Naqd 72 000 so'm" in text
+    assert "Qaytarib oldi: OZODBEK" in text
+
+
+def test_web_sales_list_has_returns_filter():
+    import os
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    src = open(os.path.join(root, "frontend/src/pages/admin/UlgurjiSotuv.jsx"), encoding="utf-8").read()
+    assert '<option value="refunded">' in src and '<option value="partial_refund">' in src
+    assert "filters.status === 'refunded'" in src

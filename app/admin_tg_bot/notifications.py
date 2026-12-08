@@ -344,6 +344,124 @@ async def notify_new_sale(sale_id: int):
         logger.error("Yangi sotuv xabarini yuborib bo'lmadi (sotuv %s): %s", sale_id, e)
 
 
+def _pay_value(v) -> str:
+    return str(v.value if hasattr(v, "value") else v or "")
+
+
+def _build_return_notification(return_id: int, note=None):
+    """Qaytarish (vozvrat) xabarlari, O'Z sessiyasida: {company_id, branch_id, admin, customer: (token, chat, matn)|None}.
+
+    Admin uchun: qaysi chekdan, nima qaytdi (nomi, soni, summasi), kimdan (mijoz), qayerga (filial/ombor),
+    kim qaytarib oldi, kim sotgan edi, pul qanday qaytdi (to'lov turi, kassa) yoki qarzdan ayirildi, sabab.
+    Mijoz uchun (korxona botida tg_chat_id bo'lsa): shu ma'lumotning qisqasi va joriy qarzi."""
+    from app.models.company import Company
+    from app.models.customer import Customer
+    from app.models.moliya import Wallet
+    from app.models.product import Product
+    from app.models.sale import Sale, SaleItem
+    from app.models.user import User
+    from app.admin_tg_bot.kassa_report import _when
+
+    db = SessionLocal()
+    try:
+        r = db.get(Sale, return_id) if return_id else None
+        if r is None or not r.company_id:
+            return None
+        orig = db.get(Sale, r.original_sale_id) if r.original_sale_id else None
+        if orig is not None and orig.company_id != r.company_id:
+            orig = None
+        items = db.query(SaleItem).filter(SaleItem.sale_id == r.id).order_by(SaleItem.id).all()
+        names = {pid: n for pid, n in db.query(Product.id, Product.name).filter(
+            Product.id.in_([i.product_id for i in items] or [0])).all()}
+        who = db.get(User, r.cashier_id) if r.cashier_id else None
+        seller = db.get(User, orig.cashier_id) if orig is not None and orig.cashier_id else None
+        cust = None
+        if r.customer_id:
+            cust = db.query(Customer).filter(Customer.id == r.customer_id, Customer.company_id == r.company_id).first()
+        wallet = db.get(Wallet, r.wallet_id) if r.wallet_id else None
+        if wallet is not None and wallet.company_id != r.company_id:
+            wallet = None
+        branch_id = r.branch_id or (orig.branch_id if orig is not None else None)
+        location = describe_location(db, warehouse_id=r.warehouse_id, branch_id=branch_id)
+
+        total = float(r.total_amount or 0)
+        money = float(r.paid_amount or 0)
+        from_debt = max(0.0, total - money)
+        pay = _PAY_NAMES.get(_pay_value(r.payment_type), _pay_value(r.payment_type))
+        reason = (note or "").strip()[:300]
+
+        lines = []
+        for n, it in enumerate(items[:MAX_SALE_LINES], 1):
+            cur = (it.currency_code or "UZS").upper()
+            cur_s = "" if cur == "UZS" else f" {esc(cur)}"
+            lines.append(f"{n}. {esc(names.get(it.product_id, '#' + str(it.product_id)))}: "
+                         f"{_qty(it.quantity)} {esc(it.unit or 'dona')} x {_sum(it.unit_price)}{cur_s} = "
+                         f"<b>{_sum(it.subtotal)}{cur_s}</b>")
+        if len(items) > MAX_SALE_LINES:
+            lines.append(f"... va yana {len(items) - MAX_SALE_LINES} ta tovar")
+
+        msg = "↩️ <b>Qaytarish (vozvrat)</b>\n"
+        if location:
+            msg += f"{location}\n"
+        msg += f"🧾 Qaytarish hujjati: #{esc(r.number)}\n"
+        if orig is not None:
+            msg += f"🧾 Qaysi chekdan: #{esc(orig.number)}" + (f" ({_when(orig.created_at)})" if orig.created_at else "") + "\n"
+        if r.created_at:
+            msg += f"🕒 Vaqt: {_when(r.created_at)}\n"
+        msg += f"👤 Qaytarib oldi: {esc(who.name if who else '-')}\n"
+        if seller is not None:
+            msg += f"🛒 Sotgan: {esc(seller.name)}\n"
+        no_cust = "mijoz ko'rsatilmagan"
+        msg += f"🤝 Kimdan: {esc(cust.name) if cust else no_cust}" + \
+               (f" ({esc(cust.phone)})" if cust is not None and cust.phone else "") + "\n"
+        msg += f"\n<b>Qaytgan tovarlar ({len(items)}):</b>\n" + "\n".join(lines) + "\n\n"
+        msg += f"💰 <b>Jami qaytarildi: {_sum(total)} so'm</b>\n"
+        if money > 0:
+            msg += f"💵 Pul qaytarildi: {esc(pay)} {_sum(money)} so'm" + (f" ({esc(wallet.name)} kassasidan)" if wallet else "") + "\n"
+        if from_debt > 0.009:
+            msg += f"📒 Mijoz qarzidan ayirildi: {_sum(from_debt)} so'm\n"
+        if reason:
+            msg += f"📝 Sabab: {esc(reason)}\n"
+
+        customer = None
+        company = db.get(Company, r.company_id)
+        token = getattr(company, "tg_bot_token", None) if company is not None else None
+        if cust is not None and cust.tg_chat_id and token:
+            cm = "↩️ <b>Tovar qaytarildi</b>\n"
+            cm += f"Hurmatli {esc(cust.name)}!\n"
+            cm += f"{esc(company.name)}" + (f" #{esc(orig.number)} chekdan" if orig is not None else "") + \
+                  " quyidagi tovarlar qaytarib olindi:\n\n" + "\n".join(lines) + "\n\n"
+            cm += f"💰 <b>Jami: {_sum(total)} so'm</b>\n"
+            if money > 0:
+                cm += f"💵 Sizga qaytarildi: {esc(pay)} {_sum(money)} so'm\n"
+            if from_debt > 0.009:
+                cm += f"📒 Qarzingizdan ayirildi: {_sum(from_debt)} so'm\n"
+            cm += f"📌 Joriy qarzingiz: {_sum(cust.debt_balance)} so'm\n"
+            if r.created_at:
+                cm += f"🕒 {_when(r.created_at)}\n"
+            cm += f"👤 Qaytarib oldi: {esc(who.name if who else '-')}"
+            customer = (str(token), str(cust.tg_chat_id), cm)
+        return {"company_id": r.company_id, "branch_id": branch_id, "admin": msg.rstrip("\n"), "customer": customer}
+    finally:
+        db.close()
+
+
+async def notify_sale_return(return_id, note=None):
+    """Qaytarish xabari: admin botga (sotuv xabarlari yoqilgan bo'lsa) va mijozga korxona boti orqali.
+    `background_tasks.add_task(notify_sale_return, return_id, note)`; xatolar yutiladi (qaytarish saqlangan)."""
+    try:
+        built = await asyncio.to_thread(_build_return_notification, return_id, note)
+        if not built:
+            return
+        await send_instant_notification(built["company_id"], built["admin"], "sale", built["branch_id"])
+        if built["customer"]:
+            from app.services.scheduler import send_tg_msg_async
+            token, chat_id, text = built["customer"]
+            await send_tg_msg_async(token, chat_id, text)
+    except Exception as e:
+        logger.error("Qaytarish xabarini yuborib bo'lmadi (hujjat %s): %s", return_id, e)
+
+
 def trigger_instant_notification(company_id: int, message_text: str, notif_type: str, branch_id=None,
                                  reply_markup=None):
     """
