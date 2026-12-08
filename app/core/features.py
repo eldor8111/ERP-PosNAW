@@ -17,6 +17,7 @@ FEATURES = {
     "marketplace_agents": ("marketplace_agents_enabled", "Marketplace agentlari"),
     "delivery_automation": ("orders_auto_create_sale", "Yetkazib berish avtomatikasi"),
     "pharmacy": ("pharmacy_enabled", "Dorixona"),
+    "uzum_market": ("uzum_market_enabled", "Uzum Market integratsiyasi"),
 }
 
 

@@ -20,7 +20,7 @@ from .branch import Branch  # type: ignore
 from .currency import Currency, CurrencyRate  # type: ignore
 from .api_key import ApiKey  # type: ignore
 from .inventory_count import InventoryCount, InventoryCountItem  # type: ignore
-from .agent import Agent  # type: ignore
+from .agent import Agent, AgentBonusLog  # type: ignore
 from .transfer import StockTransfer, StockTransferItem, StockTransferBatch  # type: ignore
 from .bin_location import BinLocation  # type: ignore
 from .label_template import LabelTemplate  # type: ignore  # T3.7
@@ -76,6 +76,16 @@ from .prescription import SalePrescription  # type: ignore  # D2.5: retsept ma'l
 from .marking_code import MarkingCode  # type: ignore  # D3.2: markirovka kodlari
 from .product_units import ProductUnit, SaleItemUnit  # type: ignore  # D2.4: quti/blister/dona birliklari
 from .uzum_transaction import UzumTransaction  # type: ignore  # Uzum Bank Merchant API
+from .uzum_market import (  # type: ignore  # Uzum Market Seller OpenAPI
+    UzumMarketConnection,
+    UzumMarketSkuMap,
+    UzumMarketOrder,
+    UzumMarketFbsInvoice,
+    UzumMarketReturn,
+    UzumMarketFinanceOrder,
+    UzumMarketExpense,
+    UzumMarketSyncLog,
+)
 from .ai_assistant import AiConversation, AiMessage, AiFile  # type: ignore  # E-code AI yordamchi (Claude)
 from .restaurant import KitchenStation, Hall, RestaurantTable, ModifierGroup, Modifier, ProductModifierGroup, MenuStop, RestaurantTerminal, RestaurantCostChange, Reservation  # type: ignore  # R0.3, R1.3, R1.5, R6.1, R7.5, R8.1: restoran sexlari, zallar, stollar
 from .restaurant_order import RestaurantOrder, RestaurantOrderItem, KitchenTicket, RestaurantOfflineOp  # type: ignore  # R3, R5.0: restoran cheklari

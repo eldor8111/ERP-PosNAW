@@ -116,6 +116,7 @@ def _tariff_out(t: Tariff, bhm: Optional[float] = None) -> dict:
         "has_pnl_compare": bool(t.has_pnl_compare),
         "has_manufacturing": bool(t.has_manufacturing),
         "has_distribution": bool(t.has_distribution),
+        "has_uzum_market": bool(getattr(t, "has_uzum_market", False)),
         "period_discounts": t.period_discounts or {},
         "is_active": t.is_active,
         "sort_order": t.sort_order,
@@ -256,6 +257,7 @@ class TariffCreate(BaseModel):
     has_pnl_compare: bool = False
     has_manufacturing: bool = False
     has_distribution: bool = False
+    has_uzum_market: bool = False
     period_discounts: Optional[dict] = None
     sort_order: int = 0
     bhm_percent: Optional[float] = None
@@ -288,6 +290,7 @@ def create_tariff(
         has_pnl_compare=data.has_pnl_compare,
         has_manufacturing=data.has_manufacturing,
         has_distribution=data.has_distribution,
+        has_uzum_market=data.has_uzum_market,
         period_discounts=data.period_discounts,
         sort_order=data.sort_order,
         bhm_percent=data.bhm_percent,
@@ -320,6 +323,7 @@ class TariffUpdate(BaseModel):
     has_pnl_compare: Optional[bool] = None
     has_manufacturing: Optional[bool] = None
     has_distribution: Optional[bool] = None
+    has_uzum_market: Optional[bool] = None
     period_discounts: Optional[dict] = None
     is_active: Optional[bool] = None
     sort_order: Optional[int] = None
@@ -648,6 +652,9 @@ def activate_subscription(
         created_at=now,
     )
     db.add(log)
+    db.flush()
+    from app.services.agent_bonus import award_agent_bonus_for_payment
+    award_agent_bonus_for_payment(db, c, log, total_price, actor_id=admin.id)
     db.commit()
     db.refresh(c)
     return {
@@ -735,6 +742,9 @@ def subscribe_my_company(
         created_at=now,
     )
     db.add(log)
+    db.flush()
+    from app.services.agent_bonus import award_agent_bonus_for_payment
+    award_agent_bonus_for_payment(db, c, log, total_price, actor_id=user.id)
     log_action(
         db, "billing.subscribe", "company", c.id, user.id,
         new_values={"tariff_id": tariff.id, "months": data.months, "amount": total_price},
@@ -878,7 +888,7 @@ def list_feature_packages(
 
 # Restoran korxonasiga mo'ljallanmagan paketlar (do'kon, distribyutsiya, dorixona modullari): ro'yxatda
 # ko'rsatilmaydi va sotib olinmaydi
-RETAIL_ONLY_PACKAGES = ("manufacturing", "distribution", "delivery_automation", "pharmacy")
+RETAIL_ONLY_PACKAGES = ("manufacturing", "distribution", "delivery_automation", "pharmacy", "uzum_market")
 
 
 def _is_restaurant_company(company) -> bool:
@@ -953,6 +963,7 @@ def _apply_tariff_module_flags(db: Session, company, tariff) -> None:
     pkgs = _active_package_codes(db, company.id)
     company.manufacturing_enabled = bool(tariff.has_manufacturing) or "manufacturing" in pkgs
     company.distribution_enabled = bool(tariff.has_distribution) or "distribution" in pkgs
+    company.uzum_market_enabled = bool(getattr(tariff, "has_uzum_market", False)) or ("uzum_market" in pkgs)
     is_muhayyo_or_pharma = (
         getattr(company, "org_code", None) == "58189629"
         or "MUHAYYO" in (getattr(company, "name", "") or "").upper()
@@ -1113,6 +1124,9 @@ def subscribe_my_company_package(
         created_at=now,
     )
     db.add(log)
+    db.flush()
+    from app.services.agent_bonus import award_agent_bonus_for_payment
+    award_agent_bonus_for_payment(db, c, log, total_price, actor_id=user.id)
     db.commit()
     db.refresh(c)
 

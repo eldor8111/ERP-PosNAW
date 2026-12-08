@@ -3,6 +3,8 @@ import { useLang } from '../../context/LangContext';
 import api from '../../api/axios';
 import toast from 'react-hot-toast';
 import SuperAdminAiTab from './SuperAdminAiTab';  // E-code AI paketlari va ishlatilish hisoboti
+import SaasAnalyticsTab from './superadmin/SaasAnalyticsTab';
+import AgentsTab from './superadmin/AgentsTab';
 import {
   Store,
   Zap,
@@ -40,6 +42,14 @@ import {
 
 const fmtDate = (d) => d ? new Date(d).toLocaleDateString('uz-UZ') : '—';
 const fmtMoney = (v) => Number(v || 0).toLocaleString('uz-UZ');
+const fmtCompactMoney = (v) => {
+  const num = Number(v || 0);
+  const abs = Math.abs(num);
+  const sign = num < 0 ? '-' : '';
+  if (abs >= 1e9) return `${sign}${(abs / 1e9).toFixed(2)} mlrd`;
+  if (abs >= 1e6) return `${sign}${(abs / 1e6).toFixed(1)} mln`;
+  return fmtMoney(num);
+};
 
 const ROLE_LABELS = {
   super_admin: 'Super Admin', admin: 'Admin', director: 'Direktor',
@@ -199,6 +209,8 @@ function CompanyDetailPanel({ companyId, companyName, onClose, initialTab = 'bra
   const [branchForm, setBranchForm] = useState(null);   // {id?, name, address, phone}
   const [whForm, setWhForm] = useState(null);           // {id?, name, type, branch_id, is_active}
   const [whRefresh, setWhRefresh] = useState(0);
+  const [agentsList, setAgentsList] = useState([]);
+  const [savingAgent, setSavingAgent] = useState(false);
 
   useEffect(() => {
     setTimeout(() => setVisible(true), 10);
@@ -208,6 +220,7 @@ function CompanyDetailPanel({ companyId, companyName, onClose, initialTab = 'bra
       .then(r => setDetail(r.data))
       .catch(() => setLoadError(true))
       .finally(() => setLoading(false));
+    api.get('/agents/').then(r => setAgentsList(r.data || [])).catch(() => {});
   }, [companyId]);
 
   // Yozuvdan keyin tafsilotni jimgina yangilash (spinner va tab holati o'zgarmaydi)
@@ -242,6 +255,25 @@ function CompanyDetailPanel({ companyId, companyName, onClose, initialTab = 'bra
       toast.error(err.response?.data?.detail || "Xatolik yuz berdi");
     } finally {
       setLoading(false);
+    }
+  };
+
+  const changeCompanyAgent = async (nextAgentId) => {
+    setSavingAgent(true);
+    try {
+      const payload = { agent_id: nextAgentId ? Number(nextAgentId) : null };
+      const res = await api.patch(`/super-admin/companies/${companyId}/agent`, payload);
+      setDetail(prev => prev ? {
+        ...prev,
+        agent_id: res.data.agent_id,
+        agent_name: res.data.agent_name,
+        agent_code: res.data.agent_code,
+      } : prev);
+      toast.success(res.data.agent_id ? `Agent biriktirildi: ${res.data.agent_name}` : 'Agent bog\'lanishi olib tashlandi');
+    } catch (err) {
+      toast.error(err.response?.data?.detail || 'Agentni biriktirishda xatolik');
+    } finally {
+      setSavingAgent(false);
     }
   };
 
@@ -334,7 +366,7 @@ function CompanyDetailPanel({ companyId, companyName, onClose, initialTab = 'bra
         </div>
 
         {/* ── Tabs ── */}
-        <div className="shrink-0 flex gap-1 px-5 pt-4 pb-2 border-b border-slate-100">
+        <div className="shrink-0 flex gap-1 px-4 sm:px-5 pt-4 pb-2 border-b border-slate-100 overflow-x-auto">
           {[
             { id: 'branches', label: `${t('superAdmin.branches')} (${detail?.branches?.length || 0})`, icon: 'M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16' },
             { id: 'users', label: `${t('superAdmin.employees')} (${detail?.stats?.users ?? 0})`, icon: 'M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0' },
@@ -344,7 +376,7 @@ function CompanyDetailPanel({ companyId, companyName, onClose, initialTab = 'bra
             { id: 'settings', label: t('common.settings'), icon: 'M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z M15 12a3 3 0 11-6 0 3 3 0 016 0z' },
           ].map(tb => (
             <button key={tb.id} onClick={() => setTab(tb.id)}
-              className={`flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-semibold transition-all ${tab === tb.id ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-500 hover:bg-slate-100'}`}>
+              className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 transition-all ${tab === tb.id ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-500 hover:bg-slate-100'}`}>
               <Ic d={tb.icon} cls="w-3.5 h-3.5" />
               {tb.label}
             </button>
@@ -503,6 +535,31 @@ function CompanyDetailPanel({ companyId, companyName, onClose, initialTab = 'bra
                   >
                     <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${detail.marketplace_agents_enabled ? 'translate-x-6' : 'translate-x-1'}`} />
                   </button>
+                </div>
+
+                {/* Hamkor (Referal) Agent biriktirish */}
+                <div className="bg-slate-50 border border-slate-200 rounded-2xl p-5">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div>
+                      <h4 className="font-bold text-slate-800 text-sm">Hamkor Agent (Referal)</h4>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        Korxona qaysi agent orqali kelganini belgilash — keyingi obuna to'lovlaridan bonus yoziladi
+                      </p>
+                    </div>
+                    <select
+                      disabled={savingAgent}
+                      value={detail.agent_id || ''}
+                      onChange={(e) => changeCompanyAgent(e.target.value)}
+                      className="px-3 py-2 border border-slate-200 rounded-xl bg-white text-xs sm:text-sm font-semibold text-slate-800 min-w-[200px]"
+                    >
+                      <option value="">Agent biriktirilmagan</option>
+                      {agentsList.map((ag) => (
+                        <option key={ag.id} value={ag.id}>
+                          {ag.name} ({ag.code} · {ag.commission_percent}%)
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
               </div>
             )}
@@ -964,6 +1021,7 @@ function DrawerPackagesPanel({ companyId }) {
     distribution: { bg: 'from-blue-50 to-sky-50', border: 'border-blue-200', icon: 'bg-blue-100 text-blue-700', active: 'bg-blue-500' },
     delivery_automation: { bg: 'from-violet-50 to-purple-50', border: 'border-violet-200', icon: 'bg-violet-100 text-violet-700', active: 'bg-violet-500' },
     pharmacy: { bg: 'from-emerald-50 to-teal-50', border: 'border-emerald-200', icon: 'bg-emerald-100 text-emerald-700', active: 'bg-emerald-500' },
+    uzum_market: { bg: 'from-indigo-50 to-purple-50', border: 'border-indigo-200', icon: 'bg-indigo-100 text-indigo-700', active: 'bg-indigo-500' },
   };
 
   if (loading) return (
@@ -1116,292 +1174,7 @@ function DrawerPackagesPanel({ companyId }) {
   );
 }
 
-/* ─── Agents Tab ─────────────────────────────────── */
-function AgentsTab() {
-  const { t } = useLang();
-  const [agents, setAgents] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [showModal, setShowModal] = useState(false);
-  const [form, setForm] = useState({ name: '', phone: '', code: '' });
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
-  const [newAgent, setNewAgent] = useState(null);
-  const [editAgent, setEditAgent] = useState(null);
-  const [editForm, setEditForm] = useState({ name: '', phone: '' });
-  const [editError, setEditError] = useState('');
-  const [editSaving, setEditSaving] = useState(false);
-  const [deleteTarget, setDeleteTarget] = useState(null);
-  const [pinValue, setPinValue] = useState('');
-  const [pinError, setPinError] = useState('');
-  const [pinDeleting, setPinDeleting] = useState(false);
-  const [deletePin, setDeletePin] = useState('');
-
-  const load = () => {
-    setLoading(true);
-    api.get('/agents/').then(r => setAgents(r.data)).catch((err) => { toast.error(err.response?.data?.detail || err.message || t('superAdmin.errorOccurred')) }).finally(() => setLoading(false));
-  };
-  useEffect(() => { load(); }, []);
-
-  const openModal = () => { setForm({ name: '', phone: '', code: '' }); setError(''); setNewAgent(null); setShowModal(true); };
-  const closeModal = () => { setShowModal(false); setError(''); };
-
-  const handleCreate = async () => {
-    if (!form.name.trim() || !form.phone.trim()) { setError(t('superAdmin.nameAndPhoneRequired')); return; }
-    setSaving(true); setError('');
-    try {
-      const payload = { name: form.name.trim(), phone: form.phone.trim() };
-      if (form.code.trim()) payload.code = form.code.trim().toUpperCase();
-      const res = await api.post('/agents/', payload);
-      setNewAgent(res.data); setShowModal(false); load();
-    } catch (e) { setError(e?.response?.data?.detail || t('superAdmin.errorOccurred')); }
-    finally { setSaving(false); }
-  };
-
-  const toggleActive = async (agent) => { await api.patch(`/agents/${agent.id}`, { is_active: !agent.is_active }); load(); };
-
-  const openEdit = (agent) => { setEditAgent(agent); setEditForm({ name: agent.name, phone: agent.phone }); setEditError(''); };
-  const closeEdit = () => { setEditAgent(null); setEditError(''); };
-  const handleEdit = async () => {
-    if (!editForm.name.trim() || !editForm.phone.trim()) { setEditError(t('superAdmin.nameAndPhoneRequired')); return; }
-    setEditSaving(true); setEditError('');
-    try {
-      await api.patch(`/agents/${editAgent.id}`, { name: editForm.name.trim(), phone: editForm.phone.trim() });
-      closeEdit(); load();
-    } catch (e) { setEditError(e?.response?.data?.detail || t('superAdmin.errorOccurred')); }
-    finally { setEditSaving(false); }
-  };
-
-  const openDelete = (agent) => { const pin = String(Math.floor(1000 + Math.random() * 9000)); setDeletePin(pin); setDeleteTarget(agent); setPinValue(''); setPinError(''); };
-  const closeDelete = () => { setDeleteTarget(null); setPinValue(''); setPinError(''); };
-  const confirmDelete = async () => {
-    if (pinValue !== deletePin) { setPinError(t('superAdmin.pinIncorrect')); setPinValue(''); return; }
-    setPinDeleting(true);
-    try { await api.delete(`/agents/${deleteTarget.id}`); closeDelete(); load(); }
-    catch { setPinError(t('superAdmin.deleteError')); }
-    finally { setPinDeleting(false); }
-  };
-
-  const modalInput = "w-full border border-slate-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-300 focus:border-blue-300 transition-all";
-
-  return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <div>
-          <h3 className="font-bold text-slate-800">{t('superAdmin.agentsList')}</h3>
-          <p className="text-xs text-slate-400 mt-0.5">{t('superAdmin.agentCodeAutoHint')}</p>
-        </div>
-        <button onClick={openModal} className="flex items-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-xl shadow-sm shadow-blue-200 transition-all">
-          <Ic d="M12 4v16m8-8H4" />
-          {t('superAdmin.addAgent')}
-        </button>
-      </div>
-
-      {newAgent && (
-        <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 flex items-center gap-4">
-          <div className="w-10 h-10 rounded-xl bg-emerald-500 text-white flex items-center justify-center font-black">
-            <Ic d="M5 13l4 4L19 7" cls="w-5 h-5" />
-          </div>
-          <div className="flex-1">
-            <div className="text-sm font-bold text-emerald-800">{t('superAdmin.agentAddedSuccess')}</div>
-            <div className="text-xs text-emerald-600 mt-0.5">{newAgent.name} — {t('superAdmin.uniqueCode')}:</div>
-          </div>
-          <div className="text-2xl font-black text-emerald-700 bg-white px-5 py-2 rounded-xl border border-emerald-200 tracking-widest">{newAgent.code}</div>
-          <button onClick={() => setNewAgent(null)} className="text-emerald-400 hover:text-emerald-600">
-            <Ic d="M6 18L18 6M6 6l12 12" cls="w-4 h-4" />
-          </button>
-        </div>
-      )}
-
-      {/* Create Modal */}
-      {showModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm">
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md">
-            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100">
-              <div className="flex items-center gap-3">
-                <div className="w-9 h-9 rounded-xl bg-blue-100 text-blue-700 flex items-center justify-center">
-                  <Ic d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
-                </div>
-                <h4 className="font-bold text-slate-800">{t('superAdmin.addNewAgent')}</h4>
-              </div>
-              <button onClick={closeModal} className="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-slate-100 text-slate-400 hover:text-slate-600">
-                <Ic d="M6 18L18 6M6 6l12 12" />
-              </button>
-            </div>
-            <div className="px-6 py-5 space-y-4">
-              <div>
-                <label className="text-xs font-semibold text-slate-600 mb-1.5 block">{t('superAdmin.nameLabel')} *</label>
-                <input value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))} placeholder={t('superAdmin.namePlaceholder')} autoFocus className={modalInput} />
-              </div>
-              <div>
-                <label className="text-xs font-semibold text-slate-600 mb-1.5 block">{t('superAdmin.phoneLabel')} *</label>
-                <input value={form.phone} onChange={e => setForm(f => ({ ...f, phone: e.target.value }))} placeholder="+998901234567" className={modalInput} />
-              </div>
-              <div>
-                <label className="text-xs font-semibold text-slate-600 mb-1.5 block">
-                  {t('superAdmin.codeLabel')} <span className="font-normal text-slate-400">({t('superAdmin.codeAutoHint')})</span>
-                </label>
-                <input value={form.code} onChange={e => setForm(f => ({ ...f, code: e.target.value }))} placeholder={t('superAdmin.codePlaceholder')} maxLength={10}
-                  className={`${modalInput} font-mono tracking-widest uppercase`} />
-              </div>
-              {error && <div className="text-xs text-red-600 bg-red-50 px-4 py-2.5 rounded-xl border border-red-100">{error}</div>}
-            </div>
-            <div className="px-6 py-4 border-t border-slate-100 flex gap-2 justify-end">
-              <button onClick={closeModal} className="px-5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-600 text-sm font-semibold rounded-xl transition-all">{t('common.cancel')}</button>
-              <button onClick={handleCreate} disabled={saving} className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-xl shadow-sm disabled:opacity-50 transition-all">
-                {saving ? t('common.saving') : t('common.save')}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Edit Modal */}
-      {editAgent && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm">
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md">
-            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100">
-              <div className="flex items-center gap-3">
-                <div className="w-9 h-9 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center">
-                  <Ic d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
-                </div>
-                <div>
-                  <h4 className="font-bold text-slate-800">{t('superAdmin.editAgent')}</h4>
-                  <p className="text-xs text-slate-400">{t('superAdmin.codeLabel')}: <span className="font-mono font-bold text-blue-600">{editAgent.code}</span></p>
-                </div>
-              </div>
-              <button onClick={closeEdit} className="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-slate-100 text-slate-400 hover:text-slate-600">
-                <Ic d="M6 18L18 6M6 6l12 12" />
-              </button>
-            </div>
-            <div className="px-6 py-5 space-y-4">
-              <div>
-                <label className="text-xs font-semibold text-slate-600 mb-1.5 block">{t('superAdmin.nameLabel')} *</label>
-                <input value={editForm.name} onChange={e => setEditForm(f => ({ ...f, name: e.target.value }))} autoFocus
-                  className={modalInput.replace('blue-300', 'amber-300')} />
-              </div>
-              <div>
-                <label className="text-xs font-semibold text-slate-600 mb-1.5 block">{t('superAdmin.phoneLabel')} *</label>
-                <input value={editForm.phone} onChange={e => setEditForm(f => ({ ...f, phone: e.target.value }))}
-                  className={modalInput.replace('blue-300', 'amber-300')} />
-              </div>
-              {editError && <div className="text-xs text-red-600 bg-red-50 px-4 py-2.5 rounded-xl border border-red-100">{editError}</div>}
-            </div>
-            <div className="px-6 py-4 border-t border-slate-100 flex gap-2 justify-end">
-              <button onClick={closeEdit} className="px-5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-600 text-sm font-semibold rounded-xl transition-all">{t('common.cancel')}</button>
-              <button onClick={handleEdit} disabled={editSaving} className="px-5 py-2.5 bg-amber-500 hover:bg-amber-600 text-white text-sm font-semibold rounded-xl shadow-sm disabled:opacity-50 transition-all">
-                {editSaving ? t('common.saving') : t('common.save')}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* PIN Delete Modal */}
-      {deleteTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm">
-            <div className="px-6 py-6 text-center">
-              <div className="w-14 h-14 rounded-2xl bg-red-100 text-red-600 flex items-center justify-center mx-auto mb-4">
-                <Ic d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" cls="w-7 h-7" />
-              </div>
-              <h4 className="font-black text-slate-800 text-lg mb-1">{t('superAdmin.deleteAgent')}</h4>
-              <p className="text-sm text-slate-500 mb-1"><span className="font-semibold text-slate-700">{deleteTarget.name}</span> {t('superAdmin.beingDeleted')}</p>
-              <p className="text-xs text-slate-400 mb-5">
-                {t('superAdmin.enterCodeToConfirm')} <span className="font-black text-red-500 text-base tracking-widest">{deletePin}</span>
-              </p>
-              <input
-                value={pinValue}
-                onChange={e => { setPinValue(e.target.value.replace(/\D/g, '').slice(0, 4)); setPinError(''); }}
-                onKeyDown={e => e.key === 'Enter' && confirmDelete()}
-                placeholder="• • • •"
-                maxLength={4} autoFocus
-                className="w-full border-2 border-slate-200 rounded-xl px-4 py-3 text-center text-2xl font-black tracking-[0.4em] focus:outline-none focus:border-red-400 focus:ring-2 focus:ring-red-100 mb-3"
-              />
-              {pinError && <div className="text-xs text-red-600 bg-red-50 px-3 py-2 rounded-lg mb-3">{pinError}</div>}
-            </div>
-            <div className="px-6 pb-5 flex gap-2">
-              <button onClick={closeDelete} className="flex-1 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-600 text-sm font-semibold rounded-xl transition-all">{t('common.cancel')}</button>
-              <button onClick={confirmDelete} disabled={pinDeleting || pinValue.length < 4}
-                className="flex-1 py-2.5 bg-red-500 hover:bg-red-600 text-white text-sm font-semibold rounded-xl shadow-sm disabled:opacity-40 transition-all">
-                {pinDeleting ? t('superAdmin.deleting') : t('common.delete')}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Table */}
-      <div className="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden">
-        <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
-          <h3 className="text-sm font-bold text-slate-700">
-            {t('superAdmin.agentsList')} <span className="text-blue-600 font-black">({agents.length})</span>
-          </h3>
-          <button onClick={load} className="text-xs px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-lg font-medium transition-all">{t('common.refresh')}</button>
-        </div>
-        {loading ? (
-          <div className="py-16 flex justify-center"><div className="w-7 h-7 border-4 border-blue-500 border-t-transparent rounded-full animate-spin" /></div>
-        ) : (
-          <table className="min-w-full">
-            <thead><tr className="bg-slate-50 border-b border-slate-100">
-              {['#', t('superAdmin.codeLabel'), t('superAdmin.nameLabel'), t('common.phone'), t('common.status'), t('superAdmin.companies'), t('common.date'), t('common.actions')].map(h => (
-                <th key={h} className="px-5 py-3 text-left text-xs font-semibold text-slate-500 uppercase tracking-wider">{h}</th>
-              ))}
-            </tr></thead>
-            <tbody className="divide-y divide-slate-50">
-              {agents.map((a, i) => (
-                <tr key={a.id} className="hover:bg-slate-50/80 transition-colors">
-                  <td className="px-5 py-4 text-xs text-slate-400">{i + 1}</td>
-                  <td className="px-5 py-4">
-                    <span className="font-black text-blue-700 bg-blue-50 px-3 py-1 rounded-lg tracking-widest text-sm border border-blue-100">{a.code}</span>
-                  </td>
-                  <td className="px-5 py-4">
-                    <div className="flex items-center gap-2.5">
-                      <div className="w-8 h-8 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center text-xs font-bold">{a.name?.[0]?.toUpperCase()}</div>
-                      <span className="text-sm font-semibold text-slate-800">{a.name}</span>
-                    </div>
-                  </td>
-                  <td className="px-5 py-4 text-sm text-slate-500">{a.phone}</td>
-                  <td className="px-5 py-4">
-                    <button onClick={() => toggleActive(a)}
-                      className={`px-2.5 py-1 text-xs font-semibold rounded-full cursor-pointer transition-all ${a.is_active ? 'bg-emerald-100 text-emerald-700 hover:bg-emerald-200' : 'bg-red-100 text-red-600 hover:bg-red-200'}`}>
-                      {a.is_active ? t('common.active') : t('common.inactive')}
-                    </button>
-                  </td>
-                  <td className="px-5 py-4">
-                    <span className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-50 text-blue-700 text-xs font-bold rounded-lg border border-blue-100 shadow-sm">
-                      {a.companies_count || 0} {t('common.item')}
-                    </span>
-                  </td>
-                  <td className="px-5 py-4 text-sm text-slate-400">{fmtDate(a.created_at)}</td>
-                  <td className="px-5 py-4">
-                    <div className="flex items-center gap-2">
-                      <button onClick={() => openEdit(a)} className="text-xs px-3 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-600 rounded-lg font-medium transition-all flex items-center gap-1 border border-amber-100">
-                        <Ic d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" cls="w-3 h-3" />
-                        {t('common.edit')}
-                      </button>
-                      <button onClick={() => openDelete(a)} className="text-xs px-3 py-1.5 bg-red-50 hover:bg-red-100 text-red-500 rounded-lg font-medium transition-all border border-red-100">
-                        {t('common.delete')}
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
-              {agents.length === 0 && (
-                <tr><td colSpan={8} className="px-5 py-14 text-center">
-                  <div className="w-12 h-12 bg-slate-100 rounded-2xl flex items-center justify-center mx-auto mb-3">
-                    <Ic d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" cls="w-6 h-6 text-slate-400" />
-                  </div>
-                  <p className="text-slate-400 text-sm">{t('superAdmin.agentsNotFound')}</p>
-                  <p className="text-slate-300 text-xs mt-1">{t('superAdmin.addViaButtonAbove')}</p>
-                </td></tr>
-              )}
-            </tbody>
-          </table>
-        )}
-      </div>
-    </div>
-  );
-}
+/* ─── AgentsTab -> ./superadmin/AgentsTab.jsx ─── */
 
 /* ─── Standalone Agents Page ─────────────────────── */
 export function AgentsPage() {
@@ -1568,15 +1341,16 @@ export default function SuperAdmin({ defaultTab = 'companies' }) {
     { id: 'billing', label: t('superAdmin.billing'), icon: 'M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z' },
     { id: 'tariffs', label: t('superAdmin.tariffs'), icon: 'M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2' },
     { id: 'restaurants', label: t('restTar.tab'), icon: 'M3 3h18v4H3z M5 7v14 M19 7v14 M9 11h6 M9 15h6' },
+    { id: 'agents', label: 'Agentlar', icon: 'M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z' },
     { id: 'ai', label: 'E-code AI', icon: 'M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z' },
     { id: 'announcements', label: t('superAdmin.announcements'), icon: 'M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9' },
     { id: 'settings', label: t('superAdmin.settings'), icon: 'M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z M15 12a3 3 0 11-6 0 3 3 0 016 0z' },
   ];
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4 sm:space-y-5">
       {/* ── Executive Header Stats (SaaS Metrikalari) ── */}
-      <div className="bg-white rounded-3xl border border-slate-200/80 shadow-xs p-5">
+      <div className="bg-white rounded-3xl border border-slate-200/80 shadow-xs p-4 sm:p-5">
         <div className="flex items-center justify-between mb-4 flex-wrap gap-2">
           <div className="flex items-center gap-3">
             <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-blue-600 via-indigo-600 to-violet-600 flex items-center justify-center shadow-md shadow-blue-200 shrink-0 text-white">
@@ -1709,8 +1483,8 @@ export default function SuperAdmin({ defaultTab = 'companies' }) {
                 <BarChart3 className="w-3.5 h-3.5" />
               </div>
             </div>
-            <div className="text-base font-black text-slate-800 leading-tight truncate" title={`${fmtMoney(overview?.total_revenue)} so'm`}>
-              {overview ? `${fmtMoney(overview.total_revenue)}` : '—'} <span className="text-[10px] font-semibold text-slate-400">s</span>
+            <div className="text-lg font-black text-slate-800 leading-tight truncate" title={overview ? `${fmtMoney(overview.total_revenue)} so'm` : ''}>
+              {overview ? `${fmtCompactMoney(overview.total_revenue)}` : '—'} <span className="text-[11px] font-semibold text-slate-400">s</span>
             </div>
             <div className="text-[10px] text-slate-500 font-semibold mt-1.5 truncate">
               {overview?.sales?.toLocaleString() ?? 0} ta operatsiya
@@ -1720,10 +1494,10 @@ export default function SuperAdmin({ defaultTab = 'companies' }) {
       </div>
 
       {/* Tabs */}
-      <div className="flex gap-1 bg-white rounded-2xl border border-slate-100 shadow-sm p-1.5 w-fit">
+      <div className="flex gap-1 bg-white rounded-2xl border border-slate-100 shadow-sm p-1.5 w-full lg:w-fit max-w-full overflow-x-auto">
         {tabs.map(t => (
           <button key={t.id} onClick={() => setTab(t.id)}
-            className={`flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-semibold transition-all
+            className={`flex items-center gap-1.5 px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 transition-all
               ${tab === t.id ? 'bg-blue-600 text-white shadow-md shadow-blue-200' : 'text-slate-600 hover:bg-slate-100'}`}>
             <Ic d={t.icon} cls="w-3.5 h-3.5" />
             {t.label}
@@ -1736,10 +1510,10 @@ export default function SuperAdmin({ defaultTab = 'companies' }) {
         <div className="space-y-4">
           {/* Sub-view switcher + Action Controls */}
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-white p-2.5 rounded-2xl border border-slate-200/80 shadow-xs">
-            <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl">
+            <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl w-full sm:w-fit overflow-x-auto">
               <button
                 onClick={() => setSubTab('list')}
-                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap shrink-0 transition-all flex items-center gap-1.5 ${
                   subTab === 'list'
                     ? 'bg-white text-blue-700 shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
@@ -1751,7 +1525,7 @@ export default function SuperAdmin({ defaultTab = 'companies' }) {
 
               <button
                 onClick={() => setSubTab('analytics')}
-                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap shrink-0 transition-all flex items-center gap-1.5 ${
                   subTab === 'analytics'
                     ? 'bg-white text-blue-700 shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
@@ -1876,9 +1650,9 @@ export default function SuperAdmin({ defaultTab = 'companies' }) {
           {subTab === 'list' && (
             <div className="bg-white rounded-3xl border border-slate-200/80 shadow-xs overflow-hidden">
               {/* Filter pills & search toolbar */}
-              <div className="p-4 border-b border-slate-100 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
+              <div className="p-3.5 sm:p-4 border-b border-slate-100 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
                 {/* Filter Pills */}
-                <div className="flex items-center gap-1.5 flex-wrap">
+                <div className="flex items-center gap-1.5 overflow-x-auto sm:flex-wrap pb-1 sm:pb-0">
                   {[
                     { id: 'all', label: 'Barchasi', count: filterCounts.all },
                     { id: 'active', label: 'Faol obuna', count: filterCounts.active, dot: 'bg-emerald-500' },
@@ -1890,7 +1664,7 @@ export default function SuperAdmin({ defaultTab = 'companies' }) {
                     <button
                       key={f.id}
                       onClick={() => setCompanyFilter(f.id)}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 border ${
+                      className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 transition-all flex items-center gap-1.5 border ${
                         companyFilter === f.id
                           ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
                           : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
@@ -1937,7 +1711,124 @@ export default function SuperAdmin({ defaultTab = 'companies' }) {
                   Mos korxonalar topilmadi
                 </div>
               ) : (
-                <div className="overflow-x-auto">
+                <>
+                  {/* Mobile Cards View */}
+                  <div className="md:hidden divide-y divide-slate-100">
+                    {filteredCompanies.map((c) => {
+                      const isExpiringSoon = c.subscription_status === 'expiring_soon';
+                      const isExpired = c.subscription_status === 'expired';
+                      return (
+                        <div
+                          key={c.id}
+                          onClick={() => { setSelectedCompany(c); setDetailInitialTab('branches'); }}
+                          className={`p-3.5 space-y-2.5 active:bg-blue-50/40 cursor-pointer ${
+                            isExpiringSoon ? 'bg-amber-50/25' : isExpired ? 'bg-rose-50/15' : ''
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2.5">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <div className={`w-9 h-9 rounded-xl flex items-center justify-center font-black text-sm shrink-0 ${
+                                c.is_test
+                                  ? 'bg-gradient-to-br from-purple-600 to-indigo-700 text-white'
+                                  : 'bg-gradient-to-br from-blue-600 to-indigo-600 text-white'
+                              }`}>
+                                {c.name?.[0]?.toUpperCase()}
+                              </div>
+                              <div className="min-w-0">
+                                <div className="font-bold text-slate-900 text-sm truncate">{c.name}</div>
+                                <div className="flex items-center gap-1.5 flex-wrap mt-0.5 text-[11px]">
+                                  <span className="font-mono font-bold text-blue-700 bg-blue-50 px-1.5 py-0.2 rounded border border-blue-100">{c.code || '—'}</span>
+                                  {c.phone && <span className="text-slate-500">{c.phone}</span>}
+                                  {c.is_test && (
+                                    <span className="px-1.5 py-0.2 rounded bg-purple-50 text-purple-700 font-bold text-[10px] border border-purple-200">Test</span>
+                                  )}
+                                  {c.agent_code && (
+                                    <span className="px-1.5 py-0.2 rounded bg-indigo-50 text-indigo-700 font-bold text-[10px] border border-indigo-200">Agent: {c.agent_code}</span>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                            <div className="shrink-0 text-right">
+                              {c.subscription_status === 'active' && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                  Faol · {c.days_left} k
+                                </span>
+                              )}
+                              {c.subscription_status === 'expiring_soon' && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-300">
+                                  {c.days_left} k qoldi
+                                </span>
+                              )}
+                              {c.subscription_status === 'expired' && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
+                                  Tugagan
+                                </span>
+                              )}
+                              {c.subscription_status === 'trial' && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-50 text-sky-700 border border-sky-200">
+                                  Sinov · {c.days_left} k
+                                </span>
+                              )}
+                              {c.subscription_status === 'none' && (
+                                <span className="text-[10px] text-slate-400">Obunasiz</span>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="flex items-center justify-between gap-2 text-xs">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-100 font-bold text-[11px]">
+                                {c.tariff_name || 'Tarifsiz'}
+                              </span>
+                              <span className={`px-2 py-0.5 rounded-lg font-bold text-[11px] ${
+                                c.balance > 0 ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'
+                              }`}>
+                                {fmtMoney(c.balance)} s
+                              </span>
+                            </div>
+                            <span className="text-[11px] text-slate-500 shrink-0">
+                              {c.last_sale_at ? `${c.sales_count} savdo` : 'Savdosiz'}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center justify-between gap-2 pt-1" onClick={(e) => e.stopPropagation()}>
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              {c.modules?.pharmacy && <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 font-semibold">Dorixona</span>}
+                              {c.modules?.manufacturing && <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 font-semibold">Ishlab ch.</span>}
+                              {c.modules?.distribution && <span className="text-[10px] px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 font-semibold">Logistika</span>}
+                              {c.modules?.uzum_market && <span className="text-[10px] px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 font-semibold">Uzum</span>}
+                            </div>
+                            <div className="flex items-center gap-1.5 ml-auto">
+                              <button
+                                onClick={() => { setSelectedCompany(c); setDetailInitialTab('packages'); }}
+                                className="p-1.5 rounded-xl bg-slate-50 text-indigo-600 border border-slate-200"
+                                title="Paketlar"
+                              >
+                                <Package className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                onClick={() => { setFoundCompany(c); setShowTopUpCard(true); }}
+                                className="p-1.5 rounded-xl bg-slate-50 text-emerald-600 border border-slate-200"
+                                title="Balans to'ldirish"
+                              >
+                                <Wallet className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                onClick={() => setDeleteCompany(c)}
+                                className="p-1.5 rounded-xl bg-slate-50 text-rose-600 border border-slate-200"
+                                title={t('superAdmin.deleteCompanyButton')}
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Desktop Table View */}
+                  <div className="hidden md:block overflow-x-auto">
                   <table className="min-w-full divide-y divide-slate-100">
                     <thead>
                       <tr className="bg-slate-50/80 text-slate-500 text-[11px] font-bold uppercase tracking-wider text-left">
@@ -1991,6 +1882,11 @@ export default function SuperAdmin({ defaultTab = 'companies' }) {
                                       <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded-md bg-purple-50 text-purple-700 border border-purple-200 text-[10px] font-bold">
                                         <FlaskConical className="w-2.5 h-2.5" />
                                         Test hisob
+                                      </span>
+                                    )}
+                                    {c.agent_code && (
+                                      <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-bold" title={c.agent_name || ''}>
+                                        Agent: {c.agent_code}
                                       </span>
                                     )}
                                     {c.region && (
@@ -2099,7 +1995,13 @@ export default function SuperAdmin({ defaultTab = 'companies' }) {
                                     Yetkazma
                                   </span>
                                 )}
-                                {!c.modules?.pharmacy && !c.modules?.manufacturing && !c.modules?.distribution && !c.modules?.delivery_automation && (
+                                {c.modules?.uzum_market && (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200/70 text-[11px] font-semibold" title="Uzum Market integratsiyasi">
+                                    <Store className="w-3 h-3 text-indigo-600" />
+                                    Uzum
+                                  </span>
+                                )}
+                                {!c.modules?.pharmacy && !c.modules?.manufacturing && !c.modules?.distribution && !c.modules?.delivery_automation && !c.modules?.uzum_market && (
                                   <span className="text-[11px] text-slate-400 font-medium">Asosiy rejim</span>
                                 )}
                               </div>
@@ -2171,202 +2073,23 @@ export default function SuperAdmin({ defaultTab = 'companies' }) {
                       })}
                     </tbody>
                   </table>
-                </div>
+                  </div>
+                </>
               )}
             </div>
           )}
 
           {/* VIEW 2: SAAS TAHLIL & TUSHUMLAR DASHBOARDI */}
           {subTab === 'analytics' && (
-            <div className="space-y-4">
-              {/* Row 1: Oylik SaaS Tushumlari Grafigi & Tariflar Taqsimoti */}
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-                {/* Oylik tushum grafigi (2 cols) */}
-                <div className="lg:col-span-2 bg-white rounded-3xl border border-slate-200/80 shadow-xs p-5">
-                  <div className="flex items-center justify-between mb-4">
-                    <div>
-                      <h3 className="text-sm font-black text-slate-800">E-Code SaaS Tushumlari (Oxirgi 6 oy)</h3>
-                      <p className="text-xs text-slate-400">Tariflar va pullik paketlardan yechilgan oylik obuna to'lovlari</p>
-                    </div>
-                    <div className="text-right">
-                      <div className="text-xs text-slate-400 font-semibold">Jami platforma tushumi:</div>
-                      <div className="text-base font-black text-emerald-700">{fmtMoney(overview?.total_platform_revenue)} so'm</div>
-                    </div>
-                  </div>
-
-                  {overview?.monthly_revenue && overview.monthly_revenue.length > 0 ? (
-                    <div className="h-48 flex items-end justify-between gap-3 pt-6 pb-2 border-b border-slate-100">
-                      {overview.monthly_revenue.map((m, idx) => {
-                        const maxRev = Math.max(...overview.monthly_revenue.map(r => r.revenue), 1000000);
-                        const pct = Math.max(8, Math.round((m.revenue / maxRev) * 100));
-                        return (
-                          <div key={idx} className="flex-1 flex flex-col items-center gap-2 h-full justify-end group">
-                            <div className="text-[10px] font-bold text-slate-600 opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap">
-                              {fmtMoney(m.revenue)} s
-                            </div>
-                            <div
-                              style={{ height: `${pct}%` }}
-                              className="w-full max-w-[42px] bg-gradient-to-t from-blue-600 to-indigo-500 rounded-t-xl group-hover:from-blue-500 group-hover:to-indigo-400 transition-all shadow-xs"
-                            />
-                            <div className="text-[10px] font-bold text-slate-500 truncate">{m.month}</div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  ) : (
-                    <div className="h-44 flex items-center justify-center text-xs text-slate-400">Ma'lumotlar yuklanmoqda...</div>
-                  )}
-                </div>
-
-                {/* Tariflar taqsimoti (1 col) */}
-                <div className="bg-white rounded-3xl border border-slate-200/80 shadow-xs p-5 flex flex-col justify-between">
-                  <div>
-                    <h3 className="text-sm font-black text-slate-800 mb-1">Tariflar Taqsimoti</h3>
-                    <p className="text-xs text-slate-400 mb-4">Mijozlarning tariflar bo'yicha ulushi</p>
-                    
-                    <div className="space-y-3">
-                      {overview?.tariff_stats?.map((ts) => {
-                        const totalSubs = overview.companies || 1;
-                        const pct = Math.round((ts.count / totalSubs) * 100);
-                        return (
-                          <div key={ts.id} className="space-y-1">
-                            <div className="flex justify-between text-xs font-bold text-slate-700">
-                              <span>{ts.name} <span className="font-normal text-slate-400">({fmtMoney(ts.price)} s)</span></span>
-                              <span>{ts.count} ta ({pct}%)</span>
-                            </div>
-                            <div className="w-full bg-slate-100 rounded-full h-2 overflow-hidden">
-                              <div style={{ width: `${pct}%` }} className="bg-blue-600 h-full rounded-full" />
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  <div className="mt-4 pt-3 border-t border-slate-100 flex justify-between items-center text-xs">
-                    <span className="text-slate-500 font-semibold">Oylik kutilayotgan tushum:</span>
-                    <span className="font-black text-emerald-700">{fmtMoney(overview?.mrr)} s</span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Row 2: Qo'shimcha Paketlar va Churn Risk Radar */}
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-                {/* Modullar holati */}
-                <div className="bg-white rounded-3xl border border-slate-200/80 shadow-xs p-5">
-                  <h3 className="text-sm font-black text-slate-800 mb-1">Qo'shimcha Pullik Modullar</h3>
-                  <p className="text-xs text-slate-400 mb-4">Korxonalar tomonidan sotib olingan / berilgan paketlar</p>
-
-                  <div className="space-y-3">
-                    {overview?.package_stats?.map((fp) => {
-                      const iconWrap = fp.code === 'pharmacy'
-                        ? { bg: 'bg-emerald-50 text-emerald-600 border-emerald-200/70', icon: <Pill className="w-4 h-4" /> }
-                        : fp.code === 'manufacturing'
-                        ? { bg: 'bg-amber-50 text-amber-600 border-amber-200/70', icon: <Factory className="w-4 h-4" /> }
-                        : fp.code === 'distribution'
-                        ? { bg: 'bg-blue-50 text-blue-600 border-blue-200/70', icon: <Truck className="w-4 h-4" /> }
-                        : { bg: 'bg-violet-50 text-violet-600 border-violet-200/70', icon: <Zap className="w-4 h-4" /> };
-
-                      return (
-                        <div key={fp.code} className="flex items-center justify-between p-3 rounded-2xl bg-slate-50/70 hover:bg-slate-50 border border-slate-100 transition-all">
-                          <div className="flex items-center gap-3">
-                            <div className={`w-9 h-9 rounded-xl flex items-center justify-center border shadow-2xs ${iconWrap.bg}`}>
-                              {iconWrap.icon}
-                            </div>
-                            <div>
-                              <div className="text-xs font-bold text-slate-800">{fp.name}</div>
-                              <div className="text-[10px] text-slate-400 font-medium">{fmtMoney(fp.price)} so'm/oy</div>
-                            </div>
-                          </div>
-                          <div className="text-right">
-                            <span className="px-2.5 py-1 rounded-xl bg-blue-50 border border-blue-200/60 text-blue-700 font-black text-xs">
-                              {fp.count} ta faol
-                            </span>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* Churn Risk: 7 kunda tugaydiganlar & Obunasi o'tganlar maxsus ro'yxati (Test hisoblar chiqarib tashlangan) */}
-                <div className="lg:col-span-2 bg-white rounded-3xl border border-amber-200/80 shadow-xs p-5">
-                  {(() => {
-                    const atRiskList = companies.filter(c => !c.is_test && (c.subscription_status === 'expiring_soon' || c.subscription_status === 'expired'));
-                    return (
-                      <>
-                        <div className="flex items-center justify-between mb-3">
-                          <div>
-                            <h3 className="text-sm font-black text-amber-900 flex items-center gap-2">
-                              <span className="relative flex h-2.5 w-2.5">
-                                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75" />
-                                <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-amber-500" />
-                              </span>
-                              Xavf Guruhidagi Korxonalar (At Risk)
-                            </h3>
-                            <p className="text-xs text-slate-400">Tarifi 7 kunda tugaydigan yoki muddati o'tib ketgan haqiqiy korxonalar</p>
-                          </div>
-                          <span className="px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 font-bold text-xs">
-                            {atRiskList.length} ta mijoz
-                          </span>
-                        </div>
-
-                        <div className="overflow-x-auto max-h-64 overflow-y-auto">
-                          <table className="min-w-full divide-y divide-slate-100 text-xs">
-                            <thead>
-                              <tr className="text-slate-400 text-[10px] uppercase font-bold text-left">
-                                <th className="pb-2">Korxona</th>
-                                <th className="pb-2">Telefon</th>
-                                <th className="pb-2">Tarif</th>
-                                <th className="pb-2">Qolgan kun</th>
-                                <th className="pb-2">Balans</th>
-                                <th className="pb-2 text-right">Amal</th>
-                              </tr>
-                            </thead>
-                            <tbody className="divide-y divide-slate-50">
-                              {atRiskList.map((c) => (
-                                <tr key={c.id} className="hover:bg-amber-50/30">
-                                  <td className="py-2.5 font-bold text-slate-800">{c.name}</td>
-                                  <td className="py-2.5 text-slate-600">{c.phone || '—'}</td>
-                                  <td className="py-2.5 font-semibold text-slate-700">{c.tariff_name || 'Tarifsiz'}</td>
-                                  <td className="py-2.5">
-                                    <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
-                                      c.subscription_status === 'expiring_soon'
-                                        ? 'bg-amber-50 text-amber-800 border border-amber-200'
-                                        : 'bg-rose-50 text-rose-700 border border-rose-200'
-                                    }`}>
-                                      <AlertCircle className="w-3 h-3" />
-                                      {c.days_left != null ? (c.days_left < 0 ? `${Math.abs(c.days_left)} kun o'tgan` : `${c.days_left} kun qoldi`) : "Muddati o'tgan"}
-                                    </span>
-                                  </td>
-                                  <td className="py-2.5 font-mono font-bold text-slate-700">{fmtMoney(c.balance)} s</td>
-                                  <td className="py-2.5 text-right">
-                                    <button
-                                      onClick={() => { setSelectedCompany(c); setDetailInitialTab('packages'); }}
-                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-slate-50 hover:bg-blue-50 text-slate-700 hover:text-blue-700 border border-slate-200/60 hover:border-blue-200 font-bold text-[10px] transition-all shadow-2xs"
-                                    >
-                                      <RefreshCw className="w-3 h-3" />
-                                      Uzaytirish
-                                    </button>
-                                  </td>
-                                </tr>
-                              ))}
-                              {atRiskList.length === 0 && (
-                                <tr>
-                                  <td colSpan={6} className="py-8 text-center text-slate-400">
-                                    Hozirda xavf guruhidagi korxonalar yo'q. Barcha obunalar faol!
-                                  </td>
-                                </tr>
-                              )}
-                            </tbody>
-                          </table>
-                        </div>
-                      </>
-                    );
-                  })()}
-                </div>
-              </div>
-            </div>
+            <SaasAnalyticsTab
+              overview={overview}
+              companies={companies}
+              onOpenCompany={(c, initialTab = 'branches') => {
+                setSelectedCompany(c);
+                setDetailInitialTab(initialTab);
+              }}
+              fmtMoney={fmtMoney}
+            />
           )}
         </div>
       )}
@@ -2377,6 +2100,7 @@ export default function SuperAdmin({ defaultTab = 'companies' }) {
       {/* ── TARIFLAR TAB ── */}
       {tab === 'tariffs' && <TariffsTab />}
       {tab === 'restaurants' && <RestaurantsTab />}
+      {tab === 'agents' && <AgentsTab />}
 
       {/* ── SETTINGS TAB ── */}
       {tab === 'settings' && <SettingsTab />}
@@ -2401,7 +2125,7 @@ export default function SuperAdmin({ defaultTab = 'companies' }) {
           companyId={selectedCompany.id}
           companyName={selectedCompany.name}
           initialTab={detailInitialTab}
-          onClose={() => { setSelectedCompany(null); setDetailInitialTab('branches'); }}
+          onClose={() => { setSelectedCompany(null); setDetailInitialTab('branches'); loadCompanies(); }}
         />
       )}
     </div>
@@ -2555,7 +2279,54 @@ function BillingTab() {
       {loading ? (
         <div className="flex justify-center py-16"><div className="w-8 h-8 border-4 border-blue-500 border-t-transparent rounded-full animate-spin" /></div>
       ) : (
-        <div className="overflow-x-auto">
+        <>
+          {/* Mobile Cards for BillingTab */}
+          <div className="md:hidden divide-y divide-slate-100">
+            {paginated.length === 0 && (
+              <div className="text-center py-10 text-slate-400 text-sm">{t('superAdmin.nothingFound')}</div>
+            )}
+            {paginated.map((c) => (
+              <div key={c.id} className="p-3.5 space-y-2">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="font-bold text-slate-800 text-sm truncate">{c.name}</div>
+                    <div className="text-[11px] text-slate-400 font-mono">{c.org_code} · {c.tariff_name || 'Tarifsiz'}</div>
+                  </div>
+                  <div className="shrink-0">{statusBadge(c)}</div>
+                </div>
+                <div className="flex items-center justify-between text-xs">
+                  <span className={`font-black ${c.balance < 0 ? 'text-red-600' : 'text-emerald-700'}`}>
+                    Balans: {fmtMoney(c.balance)} s
+                  </span>
+                  <span className="text-slate-400">
+                    {c.subscription_ends_at ? new Date(c.subscription_ends_at).toLocaleDateString('uz-UZ') : '—'}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5 flex-wrap pt-1">
+                  <button
+                    onClick={() => { setActionModal({ company: c, type: 'trial' }); }}
+                    className="text-[11px] px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-700 rounded-lg font-semibold border border-amber-100"
+                  >
+                    {t('superAdmin.trial7Days')}
+                  </button>
+                  <button
+                    onClick={() => { setActionModal({ company: c, type: 'subscribe' }); setSubForm({ tariff_id: c.tariff_id || '', months: 1 }); }}
+                    className="text-[11px] px-2.5 py-1 bg-blue-50 hover:bg-blue-100 text-blue-700 rounded-lg font-semibold border border-blue-100"
+                  >
+                    {t('superAdmin.subscription')}
+                  </button>
+                  <button
+                    onClick={() => { setActionModal({ company: c, type: 'topup' }); setTopupForm({ amount: '', note: '' }); }}
+                    className="text-[11px] px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 rounded-lg font-semibold border border-emerald-100"
+                  >
+                    + {t('superAdmin.money')}
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="bg-slate-50 border-b border-slate-100">
               <tr>
@@ -2619,11 +2390,12 @@ function BillingTab() {
             </tbody>
           </table>
         </div>
+        </>
       )}
 
       {/* ── Pagination Controls ── */}
       {!loading && filtered.length > BILLING_PAGE_SIZE && (
-        <div className="px-5 py-3 border-t border-slate-100 flex items-center justify-between bg-white">
+        <div className="px-4 sm:px-5 py-3 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-white">
           <span className="text-sm text-slate-500">
             {t('superAdmin.ofCompanies', { count: filtered.length })}{' '}
             <span className="font-semibold text-slate-700">
@@ -2962,6 +2734,7 @@ function TariffsTab() {
     has_pnl_compare: false,
     has_manufacturing: false,
     has_distribution: false,
+    has_uzum_market: false,
     sort_order: 0,
     bhm_percent: '',
   };
@@ -3003,6 +2776,7 @@ function TariffsTab() {
       has_pnl_compare: !!tariff.has_pnl_compare,
       has_manufacturing: !!tariff.has_manufacturing,
       has_distribution: !!tariff.has_distribution,
+      has_uzum_market: !!tariff.has_uzum_market,
       sort_order: tariff.sort_order ?? 0,
       bhm_percent: tariff.bhm_percent ?? '',
     });
@@ -3450,6 +3224,15 @@ function TariffsTab() {
                       className="w-4 h-4 text-purple-600 rounded"
                     />
                     <span className="text-xs font-bold text-slate-700">{t('superAdmin.hasDistribution')}</span>
+                  </label>
+                  <label className="flex items-center gap-2 p-2.5 rounded-xl border border-slate-200 bg-slate-50/50 hover:bg-slate-50 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={form.has_uzum_market}
+                      onChange={e => setForm(p => ({ ...p, has_uzum_market: e.target.checked }))}
+                      className="w-4 h-4 text-indigo-600 rounded"
+                    />
+                    <span className="text-xs font-bold text-slate-700">Uzum Market integratsiyasi</span>
                   </label>
                 </div>
               </div>

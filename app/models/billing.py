@@ -28,6 +28,7 @@ class Tariff(Base):
     has_pnl_compare = Column(Boolean, default=False)  # 2 davrli P&L solishtirish huquqi
     has_manufacturing = Column(Boolean, default=False)  # ishlab chiqarish moduli
     has_distribution = Column(Boolean, default=False)  # distribyutsiya moduli
+    has_uzum_market = Column(Boolean, default=False)  # Uzum Market integratsiyasi moduli
     period_discounts = Column(JSON, nullable=True)  # muddat bo'yicha chegirmalar: {"3": 0, "6": 10, "12": 20}
     is_active = Column(Boolean, default=True)
     sort_order = Column(Integer, default=0)

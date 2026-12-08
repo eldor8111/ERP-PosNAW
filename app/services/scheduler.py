@@ -893,6 +893,66 @@ async def _marketplace_pull_loop() -> None:
 
 # ─── Asosiy Scheduler loop ───────────────────────────────────────────────
 
+_UZUM_HEAVY_SYNC_LAST: dict[int, float] = {}
+
+
+async def _uzum_market_sync_once() -> None:
+    """Faol Uzum Market ulanishlari uchun buyurtma tortish, qoldiq va davriy hisobotlarni sinxronlash."""
+    db_uz = SessionLocal()
+    try:
+        from app.models.uzum_market import UzumMarketConnection
+        from app.services import uzum_market_service as uzum_svc
+
+        now_ts = time.time()
+        conns = (
+            db_uz.query(UzumMarketConnection)
+            .filter(UzumMarketConnection.is_active.is_(True))
+            .all()
+        )
+        for conn in conns:
+            if conn.auto_pull_orders:
+                try:
+                    await asyncio.to_thread(uzum_svc.pull_orders, db_uz, conn)
+                except Exception as e:
+                    logger.warning("[Scheduler] Uzum buyurtma tortish xatosi (conn=%s): %s", conn.id, e)
+            if conn.auto_sync_stocks:
+                try:
+                    await asyncio.to_thread(uzum_svc.push_stocks, db_uz, conn)
+                except Exception as e:
+                    logger.warning("[Scheduler] Uzum qoldiq yuborish xatosi (conn=%s): %s", conn.id, e)
+
+            # Har 30 daqiqada vozvrat, FBS nakladnoy va moliyani avtomatik yangilaymiz
+            if now_ts - _UZUM_HEAVY_SYNC_LAST.get(conn.id, 0.0) >= 1800:
+                _UZUM_HEAVY_SYNC_LAST[conn.id] = now_ts
+                for fn_name, fn_call in (
+                    ("sync_returns", lambda c=conn: uzum_svc.sync_returns(db_uz, c)),
+                    ("sync_fbs_invoices", lambda c=conn: uzum_svc.sync_fbs_invoices(db_uz, c)),
+                    ("sync_finance", lambda c=conn: uzum_svc.sync_finance(db_uz, c, days_back=7)),
+                ):
+                    try:
+                        await asyncio.to_thread(fn_call)
+                    except Exception as e:
+                        logger.warning("[Scheduler] Uzum %s xatosi (conn=%s): %s", fn_name, conn.id, e)
+    except Exception as e:
+        logger.error("[Scheduler] Uzum Market sync xatoligi: %s", e)
+        try:
+            db_uz.rollback()
+        except Exception:
+            pass
+    finally:
+        db_uz.close()
+
+
+async def _uzum_market_sync_loop() -> None:
+    """Har 3 daqiqada Uzum Market ulanishlarini sinxronlaydi."""
+    while True:
+        await asyncio.sleep(max(1, 180 - (time.time() % 180)))
+        try:
+            await _uzum_market_sync_once()
+        except Exception as e:
+            logger.error("[Scheduler] Uzum Market sikli xatoligi: %s", e)
+
+
 async def start_scheduler():
     """
     Fon vazifalar boshqaruvchisi.
@@ -911,6 +971,7 @@ async def start_scheduler():
     """
     print("[Scheduler] Ishga tushdi")
     pull_task = asyncio.create_task(_marketplace_pull_loop())
+    uzum_task = asyncio.create_task(_uzum_market_sync_loop())
 
     try:
         while True:
@@ -923,3 +984,4 @@ async def start_scheduler():
             await asyncio.sleep(max(1, 60 - datetime.now().second))
     finally:
         pull_task.cancel()
+        uzum_task.cancel()

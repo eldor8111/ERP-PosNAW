@@ -176,16 +176,12 @@ def get_overview(db: Session = Depends(get_db), _: User = Depends(require_super_
             "count": cnt,
         })
 
-    # Oxirgi 6 oylik E-Code obuna tushumlari (sof — test to'lovlarsiz)
+    # Oxirgi 6 oylik E-Code obuna tushumlari (kalendar oylar bo'yicha, test to'lovlarsiz)
     monthly_revenue = []
     for i in range(5, -1, -1):
-        m_date = now - timedelta(days=i * 30)
-        m_start = m_date.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-        if m_start.month == 12:
-            m_end = m_start.replace(year=m_start.year + 1, month=1)
-        else:
-            m_end = m_start.replace(month=m_start.month + 1)
-        
+        m_start = _shift_month_start(now, -i)
+        m_end = _shift_month_start(m_start, 1)
+
         m_rev_q = (
             db.query(func.coalesce(func.sum(func.abs(BalanceLog.amount)), 0))
             .filter(
@@ -226,6 +222,415 @@ def get_overview(db: Session = Depends(get_db), _: User = Depends(require_super_
         "tariff_stats": tariff_stats,
         "package_stats": package_stats,
         "monthly_revenue": monthly_revenue,
+    }
+
+
+def _shift_month_start(dt, offset_months: int):
+    """Berilgan sanadan offset_months kalendar oyiga siljitib, oyning 1-kunini UTC da qaytaradi."""
+    from datetime import timezone
+    total_months = dt.year * 12 + (dt.month - 1) + offset_months
+    year, month_idx = divmod(total_months, 12)
+    return dt.replace(
+        year=year,
+        month=month_idx + 1,
+        day=1,
+        hour=0,
+        minute=0,
+        second=0,
+        microsecond=0,
+        tzinfo=dt.tzinfo or timezone.utc,
+    )
+
+
+def _parse_iso_date_utc(date_str: Optional[str]):
+    """YYYY-MM-DD satrini UTC datetime ga aylantiradi."""
+    from datetime import datetime, timezone
+    if not date_str:
+        return None
+    try:
+        dt = datetime.strptime(date_str.strip()[:10], "%Y-%m-%d")
+        return dt.replace(tzinfo=timezone.utc)
+    except ValueError:
+        raise HTTPException(status_code=400, detail=f"Noto'g'ri sana formati: {date_str} (YYYY-MM-DD kutilgan)")
+
+
+@router.get("/saas-analytics")
+def get_saas_analytics(
+    months: int = 12,
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
+    tariff_id: Optional[int] = None,
+    company_id: Optional[int] = None,
+    log_type: Optional[str] = None,
+    search: Optional[str] = None,
+    include_test: bool = False,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_super_admin),
+):
+    """
+    Chuqur SaaS tahlil va tushumlar hisoboti:
+    - months=0 -> barcha oylar (eng birinchi yozuvdan boshlab)
+    - date_from / date_to -> aniq sana oralig'i
+    - tariff_id, company_id, log_type, search, include_test bo'yicha chuqur filtr
+    """
+    from calendar import monthrange
+    from datetime import datetime, timezone, timedelta
+    from app.models.billing import BalanceLog, Tariff, FeaturePackage, CompanyPackage
+
+    TEST_ORG_CODES = {"87427163", "17139074"}
+    now = datetime.now(timezone.utc)
+    current_month_start = _shift_month_start(now, 0)
+    next_month_start = _shift_month_start(now, 1)
+
+    all_tariffs = db.query(Tariff).filter(Tariff.is_active == True).order_by(Tariff.sort_order).all()
+    tariff_map = {t.id: t for t in all_tariffs}
+
+    comp_q = db.query(Company).filter(Company.is_active == True).options(joinedload(Company.tariff))
+    all_companies = comp_q.all()
+    scoped_companies = []
+    for c in all_companies:
+        if not include_test and (c.org_code or "") in TEST_ORG_CODES:
+            continue
+        if tariff_id is not None and c.tariff_id != tariff_id:
+            continue
+        if company_id is not None and c.id != company_id:
+            continue
+        if search and search.strip():
+            q_low = search.strip().lower()
+            if (
+                q_low not in (c.name or "").lower()
+                and q_low not in (c.org_code or "").lower()
+                and q_low not in (c.phone or "").lower()
+            ):
+                continue
+        scoped_companies.append(c)
+
+    scoped_company_ids = [c.id for c in scoped_companies]
+    company_by_id = {c.id: c for c in all_companies}
+    test_comp_ids = [c.id for c in all_companies if (c.org_code or "") in TEST_ORG_CODES]
+
+    # Mavjud eng birinchi log sanasini aniqlash ("Barcha oylar" va UI ko'rsatkich uchun)
+    min_max_q = db.query(func.min(BalanceLog.created_at), func.max(BalanceLog.created_at))
+    if not include_test and test_comp_ids:
+        min_max_q = min_max_q.filter(~BalanceLog.company_id.in_(test_comp_ids))
+    earliest_dt, latest_dt = min_max_q.first() or (None, None)
+    if earliest_dt and earliest_dt.tzinfo is None:
+        earliest_dt = earliest_dt.replace(tzinfo=timezone.utc)
+    if latest_dt and latest_dt.tzinfo is None:
+        latest_dt = latest_dt.replace(tzinfo=timezone.utc)
+
+    parsed_from = _parse_iso_date_utc(date_from)
+    parsed_to = _parse_iso_date_utc(date_to)
+
+    if parsed_from or parsed_to:
+        if parsed_from:
+            period_start = parsed_from
+        elif earliest_dt:
+            period_start = earliest_dt.replace(hour=0, minute=0, second=0, microsecond=0)
+        else:
+            period_start = _shift_month_start(now, -11)
+        if parsed_to:
+            period_end = parsed_to + timedelta(days=1)
+        else:
+            period_end = next_month_start
+        if period_end <= period_start:
+            raise HTTPException(status_code=400, detail="Gacha sanasi Dan sanasidan katta bo'lishi kerak")
+        span = period_end - period_start
+        prev_end = period_start
+        prev_start = period_start - span
+    elif months == 0:
+        period_start = _shift_month_start(earliest_dt, 0) if earliest_dt else current_month_start
+        period_end = next_month_start
+        prev_start = None
+        prev_end = None
+    else:
+        clamped_months = max(1, min(months, 120))
+        period_start = _shift_month_start(now, -(clamped_months - 1))
+        period_end = next_month_start
+        prev_end = period_start
+        prev_start = _shift_month_start(period_start, -clamped_months)
+
+    def _apply_log_filters(query, start_dt, end_dt, apply_log_type=True):
+        query = query.filter(BalanceLog.created_at >= start_dt, BalanceLog.created_at < end_dt)
+        if not include_test and test_comp_ids:
+            query = query.filter(~BalanceLog.company_id.in_(test_comp_ids))
+        if tariff_id is not None or company_id is not None or (search and search.strip()):
+            if scoped_company_ids:
+                query = query.filter(BalanceLog.company_id.in_(scoped_company_ids))
+            else:
+                query = query.filter(BalanceLog.id == -1)
+        if apply_log_type and log_type and log_type != "all":
+            query = query.filter(BalanceLog.log_type == log_type)
+        return query
+
+    logs = (
+        _apply_log_filters(
+            db.query(BalanceLog).order_by(BalanceLog.created_at.desc(), BalanceLog.id.desc()),
+            period_start,
+            period_end,
+            apply_log_type=True,
+        )
+        .all()
+    )
+
+    # Oylik kalendar chelaklarini tayyorlash
+    start_month_cursor = _shift_month_start(period_start, 0)
+    last_inclusive_dt = period_end - timedelta(seconds=1)
+    end_month_cursor = _shift_month_start(last_inclusive_dt, 0)
+
+    monthly_buckets = {}
+    month_order = []
+    cursor = start_month_cursor
+    while cursor <= end_month_cursor and len(month_order) < 240:
+        m_key = cursor.strftime("%Y-%m")
+        last_day = monthrange(cursor.year, cursor.month)[1]
+        monthly_buckets[m_key] = {
+            "month_key": m_key,
+            "month": cursor.strftime("%b %Y"),
+            "date_from": cursor.strftime("%Y-%m-01"),
+            "date_to": f"{cursor.year:04d}-{cursor.month:02d}-{last_day:02d}",
+            "subscription_revenue": 0.0,
+            "ai_revenue": 0.0,
+            "earned_revenue": 0.0,
+            "topup_revenue": 0.0,
+            "refund_amount": 0.0,
+            "tx_count": 0,
+            "paying_company_ids": set(),
+        }
+        month_order.append(m_key)
+        cursor = _shift_month_start(cursor, 1)
+
+    subscription_revenue = 0.0
+    ai_revenue = 0.0
+    topup_revenue = 0.0
+    refund_amount = 0.0
+    paying_company_ids = set()
+    by_type = {}
+    company_agg = {}
+    tariff_collected = {t.id: 0.0 for t in all_tariffs}
+    tariff_collected[None] = 0.0
+
+    for lg in logs:
+        amt = float(lg.amount or 0)
+        abs_amt = abs(amt)
+        ltype = lg.log_type or "other"
+        created = lg.created_at
+        if created and created.tzinfo is None:
+            created = created.replace(tzinfo=timezone.utc)
+        m_key = created.strftime("%Y-%m") if created else None
+
+        type_bucket = by_type.setdefault(ltype, {"log_type": ltype, "count": 0, "total_amount": 0.0})
+        type_bucket["count"] += 1
+        type_bucket["total_amount"] += abs_amt
+
+        comp = company_by_id.get(lg.company_id)
+        c_tid = comp.tariff_id if comp else None
+        c_agg = company_agg.setdefault(
+            lg.company_id,
+            {
+                "id": lg.company_id,
+                "name": comp.name if comp else f"Korxona #{lg.company_id}",
+                "code": comp.org_code if comp else "",
+                "phone": comp.phone if comp else "",
+                "tariff_name": comp.tariff.name if (comp and comp.tariff) else "Tarifsiz",
+                "is_test": bool(comp and (comp.org_code or "") in TEST_ORG_CODES),
+                "balance": float(comp.balance or 0) if comp else 0.0,
+                "earned_amount": 0.0,
+                "topup_amount": 0.0,
+                "tx_count": 0,
+                "last_paid_at": None,
+            },
+        )
+        c_agg["tx_count"] += 1
+        if created and (c_agg["last_paid_at"] is None or created.isoformat() > c_agg["last_paid_at"]):
+            c_agg["last_paid_at"] = created.isoformat()
+
+        bucket = monthly_buckets.get(m_key)
+        if bucket:
+            bucket["tx_count"] += 1
+
+        if ltype == "subscription" and amt < 0:
+            subscription_revenue += abs_amt
+            paying_company_ids.add(lg.company_id)
+            c_agg["earned_amount"] += abs_amt
+            tariff_collected[c_tid if c_tid in tariff_collected else None] += abs_amt
+            if bucket:
+                bucket["subscription_revenue"] += abs_amt
+                bucket["earned_revenue"] += abs_amt
+                bucket["paying_company_ids"].add(lg.company_id)
+        elif ltype == "ai_subscription" and amt < 0:
+            ai_revenue += abs_amt
+            paying_company_ids.add(lg.company_id)
+            c_agg["earned_amount"] += abs_amt
+            tariff_collected[c_tid if c_tid in tariff_collected else None] += abs_amt
+            if bucket:
+                bucket["ai_revenue"] += abs_amt
+                bucket["earned_revenue"] += abs_amt
+                bucket["paying_company_ids"].add(lg.company_id)
+        elif ltype == "top_up" and amt > 0:
+            topup_revenue += amt
+            c_agg["topup_amount"] += amt
+            if bucket:
+                bucket["topup_revenue"] += amt
+        elif ltype == "refund":
+            refund_amount += abs_amt
+            if bucket:
+                bucket["refund_amount"] += abs_amt
+
+    total_earned_revenue = subscription_revenue + ai_revenue
+
+    # Oldingi davr bilan solishtirish (growth %)
+    prev_earned_revenue = None
+    delta_pct = None
+    if prev_start and prev_end:
+        prev_q = _apply_log_filters(
+            db.query(func.coalesce(func.sum(func.abs(BalanceLog.amount)), 0)).filter(
+                BalanceLog.log_type.in_(("subscription", "ai_subscription")),
+                BalanceLog.amount < 0,
+            ),
+            prev_start,
+            prev_end,
+            apply_log_type=False,
+        )
+        prev_earned_revenue = float(prev_q.scalar() or 0)
+        if prev_earned_revenue > 0:
+            delta_pct = round(((total_earned_revenue - prev_earned_revenue) / prev_earned_revenue) * 100, 1)
+
+    # Kutilayotgan faol MRR (filtrlangan korxonalar kesimida)
+    active_mrr = 0.0
+    tariff_counts = {t.id: {"total": 0, "active_paid": 0, "trial": 0, "expired": 0} for t in all_tariffs}
+    for c in scoped_companies:
+        ends = c.subscription_ends_at
+        if ends and ends.tzinfo is None:
+            ends = ends.replace(tzinfo=timezone.utc)
+        t_entry = tariff_counts.get(c.tariff_id)
+        if t_entry:
+            t_entry["total"] += 1
+        if not c.tariff_id or not ends:
+            continue
+        if ends < now:
+            if t_entry:
+                t_entry["expired"] += 1
+        elif c.is_trial:
+            if t_entry:
+                t_entry["trial"] += 1
+        else:
+            if t_entry:
+                t_entry["active_paid"] += 1
+            if c.tariff:
+                active_mrr += float(c.tariff.price_per_month or 0)
+
+    # Pullik qo'shimcha paketlardan MRR (filtrlangan kompaniyalar kesimida)
+    if scoped_company_ids:
+        pkg_prices = {p.code: float(p.price_per_month or 0) for p in db.query(FeaturePackage).all()}
+        active_pkgs = (
+            db.query(CompanyPackage.package_code)
+            .filter(
+                CompanyPackage.company_id.in_(scoped_company_ids),
+                CompanyPackage.is_active == True,
+                CompanyPackage.is_trial == False,
+                or_(CompanyPackage.ends_at.is_(None), CompanyPackage.ends_at > now),
+            )
+            .all()
+        )
+        for (pcode,) in active_pkgs:
+            active_mrr += pkg_prices.get(pcode, 0.0)
+
+    total_scoped = len(scoped_companies) or 1
+    tariff_breakdown = []
+    for t in all_tariffs:
+        tc = tariff_counts[t.id]
+        price = float(t.price_per_month or 0)
+        tariff_breakdown.append({
+            "id": t.id,
+            "name": t.name,
+            "price": price,
+            "total_companies": tc["total"],
+            "active_paid": tc["active_paid"],
+            "trial": tc["trial"],
+            "expired": tc["expired"],
+            "monthly_mrr": tc["active_paid"] * price,
+            "period_collected": tariff_collected.get(t.id, 0.0),
+            "share_pct": round((tc["total"] / total_scoped) * 100, 1) if scoped_companies else 0.0,
+        })
+
+    monthly_series = []
+    for m_key in month_order:
+        b = monthly_buckets[m_key]
+        monthly_series.append({
+            "month_key": b["month_key"],
+            "month": b["month"],
+            "date_from": b["date_from"],
+            "date_to": b["date_to"],
+            "subscription_revenue": round(b["subscription_revenue"], 2),
+            "ai_revenue": round(b["ai_revenue"], 2),
+            "earned_revenue": round(b["earned_revenue"], 2),
+            "topup_revenue": round(b["topup_revenue"], 2),
+            "refund_amount": round(b["refund_amount"], 2),
+            "tx_count": b["tx_count"],
+            "paying_companies": len(b["paying_company_ids"]),
+        })
+
+    top_companies = sorted(
+        company_agg.values(),
+        key=lambda x: (x["earned_amount"], x["topup_amount"], x["tx_count"]),
+        reverse=True,
+    )[:25]
+
+    recent_transactions = []
+    for lg in logs[:150]:
+        comp = company_by_id.get(lg.company_id)
+        created = lg.created_at
+        if created and created.tzinfo is None:
+            created = created.replace(tzinfo=timezone.utc)
+        recent_transactions.append({
+            "id": lg.id,
+            "company_id": lg.company_id,
+            "company_name": comp.name if comp else f"Korxona #{lg.company_id}",
+            "company_code": comp.org_code if comp else "",
+            "tariff_name": comp.tariff.name if (comp and comp.tariff) else "Tarifsiz",
+            "log_type": lg.log_type,
+            "amount": float(lg.amount or 0),
+            "abs_amount": abs(float(lg.amount or 0)),
+            "note": lg.note or "",
+            "created_at": created.isoformat() if created else None,
+        })
+
+    paying_count = len(paying_company_ids)
+    return {
+        "filters": {
+            "months": months,
+            "date_from": period_start.strftime("%Y-%m-%d"),
+            "date_to": (period_end - timedelta(seconds=1)).strftime("%Y-%m-%d"),
+            "tariff_id": tariff_id,
+            "company_id": company_id,
+            "log_type": log_type or "all",
+            "include_test": include_test,
+        },
+        "available_range": {
+            "earliest_date": earliest_dt.strftime("%Y-%m-%d") if earliest_dt else None,
+            "latest_date": latest_dt.strftime("%Y-%m-%d") if latest_dt else None,
+        },
+        "tariffs": [{"id": t.id, "name": t.name, "price": float(t.price_per_month or 0)} for t in all_tariffs],
+        "period_summary": {
+            "subscription_revenue": round(subscription_revenue, 2),
+            "ai_revenue": round(ai_revenue, 2),
+            "total_earned_revenue": round(total_earned_revenue, 2),
+            "topup_revenue": round(topup_revenue, 2),
+            "refund_amount": round(refund_amount, 2),
+            "active_mrr": round(active_mrr, 2),
+            "arr": round(active_mrr * 12, 2),
+            "paying_companies": paying_count,
+            "arpu": round(total_earned_revenue / paying_count, 2) if paying_count > 0 else 0.0,
+            "transactions_count": len(logs),
+            "prev_earned_revenue": round(prev_earned_revenue, 2) if prev_earned_revenue is not None else None,
+            "delta_pct": delta_pct,
+        },
+        "monthly_series": monthly_series,
+        "tariff_breakdown": tariff_breakdown,
+        "payment_type_breakdown": list(by_type.values()),
+        "top_companies": top_companies,
+        "recent_transactions": recent_transactions,
     }
 
 
@@ -285,7 +690,7 @@ def list_companies(
         .outerjoin(branch_counts, Company.id == branch_counts.c.company_id)
         .outerjoin(user_counts, Company.id == user_counts.c.company_id)
         .outerjoin(sale_stats, Company.id == sale_stats.c.company_id)
-        .options(joinedload(Company.tariff))
+        .options(joinedload(Company.tariff), joinedload(Company.agent))
     )
     if search:
         like = f"%{search.strip()}%"
@@ -369,14 +774,52 @@ def list_companies(
                 "manufacturing": bool(c.manufacturing_enabled or "manufacturing" in comp_pkgs),
                 "distribution": bool(c.distribution_enabled or "distribution" in comp_pkgs),
                 "delivery_automation": bool(c.orders_auto_create_sale or "delivery_automation" in comp_pkgs),
+                "uzum_market": bool(getattr(c, "uzum_market_enabled", False) or "uzum_market" in comp_pkgs),
             },
             # Faollik
             "last_sale_at": last_sale_at.isoformat() if last_sale_at else None,
             "days_inactive": days_inactive,
             "sales_count": sales_count,
             "sales_total": float(sales_total or 0),
+            "agent_id": c.agent_id,
+            "agent_name": c.agent.name if c.agent else None,
+            "agent_code": c.agent.code if c.agent else None,
         })
     return result
+
+
+class CompanyAgentAssignIn(BaseModel):
+    agent_id: Optional[int] = None
+
+
+@router.patch("/companies/{company_id}/agent")
+def assign_company_agent(
+    company_id: int,
+    data: CompanyAgentAssignIn,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_super_admin),
+):
+    """Mavjud korxonaga hamkor agent biriktirish yoki o'zgartirish."""
+    from app.models.agent import Agent
+    company = db.query(Company).filter(Company.id == company_id).first()
+    if not company:
+        raise HTTPException(status_code=404, detail="Korxona topilmadi")
+
+    agent = None
+    if data.agent_id is not None:
+        agent = db.query(Agent).filter(Agent.id == data.agent_id).first()
+        if not agent:
+            raise HTTPException(status_code=404, detail="Agent topilmadi")
+
+    company.agent_id = agent.id if agent else None
+    db.commit()
+    db.refresh(company)
+    return {
+        "company_id": company.id,
+        "agent_id": company.agent_id,
+        "agent_name": agent.name if agent else None,
+        "agent_code": agent.code if agent else None,
+    }
 
 
 @router.get("/companies/{company_id}")
@@ -482,12 +925,16 @@ def get_company_detail(company_id: int, db: Session = Depends(get_db), _: User =
         "district": company.district,
         "is_active": company.is_active,
         "marketplace_agents_enabled": company.marketplace_agents_enabled,
+        "uzum_market_enabled": bool(getattr(company, "uzum_market_enabled", False)),
         # R0.5: biznes turi va restoran formati
         "business_type": getattr(company, "business_type", None) or "retail",
         "restaurant_format": ((company.restaurant_settings or {}).get("format")
                               if getattr(company, "business_type", None) == "restaurant" else None),
         "created_at": str(company.created_at),
         "balance": float(company.balance or 0),
+        "agent_id": company.agent_id,
+        "agent_name": company.agent.name if company.agent else None,
+        "agent_code": company.agent.code if company.agent else None,
         "tariff_id": company.tariff_id,
         "tariff_name": company.tariff.name if company.tariff else None,
         "subscription_ends_at": sub_ends.isoformat() if sub_ends else None,
@@ -1081,6 +1528,7 @@ class CompanyUpdate(BaseModel):
     email: Optional[str] = None
     is_active: Optional[bool] = None
     marketplace_agents_enabled: Optional[bool] = None
+    uzum_market_enabled: Optional[bool] = None
     # R0.5: biznes turini almashtirish ('retail' | 'restaurant') va restoran formati
     business_type: Optional[str] = None
     restaurant_format: Optional[str] = None
@@ -1114,6 +1562,7 @@ def update_company_super(
         if payload.email is not None: c.email = str(payload.email).strip() or None
         if payload.is_active is not None: c.is_active = payload.is_active
         if payload.marketplace_agents_enabled is not None: c.marketplace_agents_enabled = payload.marketplace_agents_enabled
+        if payload.uzum_market_enabled is not None: c.uzum_market_enabled = payload.uzum_market_enabled
         if payload.business_type is not None:
             _change_business_type(db, c, payload.business_type, payload.restaurant_format, admin, request)
 

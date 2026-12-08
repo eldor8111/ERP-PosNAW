@@ -39,6 +39,7 @@ from app.models import billing as billing_models  # noqa: F401 — ensure Alembi
 from app.models import bot_session  # noqa: F401 — ensure bot_sessions table exists
 from app.models import payme_transaction  # noqa: F401 — ensure payme_transactions table exists
 from app.models import uzum_transaction  # noqa: F401 — ensure uzum_transactions table exists
+from app.models import uzum_market  # noqa: F401 — ensure uzum_market_* tables exist
 from app.models import order  # noqa: F401 — ensure orders table exists
 from app.models import marketplace  # noqa: F401 — ensure marketplace tables exist
 from dotenv import load_dotenv
@@ -472,6 +473,27 @@ def _run_auto_migrations(engine):
         "ALTER TABLE batches ADD COLUMN IF NOT EXISTS status_changed_at TIMESTAMP;",
         "ALTER TABLE batches ADD COLUMN IF NOT EXISTS status_changed_by INTEGER REFERENCES users(id);",
         "UPDATE customers SET receipt_format = NULL WHERE receipt_format = 'text';",
+        # Hamkor agentlar bonus tizimi
+        "ALTER TABLE agents ADD COLUMN IF NOT EXISTS commission_percent NUMERIC(5, 2) NOT NULL DEFAULT 10;",
+        "ALTER TABLE agents ADD COLUMN IF NOT EXISTS commission_mode VARCHAR(20) NOT NULL DEFAULT 'all';",
+        "ALTER TABLE agents ADD COLUMN IF NOT EXISTS bonus_balance NUMERIC(18, 2) NOT NULL DEFAULT 0;",
+        "ALTER TABLE agents ADD COLUMN IF NOT EXISTS total_earned_bonus NUMERIC(18, 2) NOT NULL DEFAULT 0;",
+        "ALTER TABLE agents ADD COLUMN IF NOT EXISTS total_paid_bonus NUMERIC(18, 2) NOT NULL DEFAULT 0;",
+        """CREATE TABLE IF NOT EXISTS agent_bonus_logs (
+            id SERIAL PRIMARY KEY,
+            agent_id INTEGER NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+            company_id INTEGER REFERENCES companies(id) ON DELETE SET NULL,
+            balance_log_id INTEGER REFERENCES balance_logs(id) ON DELETE SET NULL,
+            log_type VARCHAR(30) NOT NULL,
+            base_amount NUMERIC(18, 2) NOT NULL DEFAULT 0,
+            rate_percent NUMERIC(5, 2) NOT NULL DEFAULT 0,
+            amount NUMERIC(18, 2) NOT NULL,
+            note VARCHAR(255),
+            created_by_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            created_at TIMESTAMP DEFAULT NOW()
+        );""",
+        "CREATE INDEX IF NOT EXISTS ix_agent_bonus_logs_agent_id ON agent_bonus_logs(agent_id);",
+        "CREATE INDEX IF NOT EXISTS ix_agent_bonus_logs_company_id ON agent_bonus_logs(company_id);",
     ]
     _sa_text = __import__('sqlalchemy').text
     pg = engine.dialect.name == "postgresql"
@@ -631,6 +653,15 @@ def _seed_default_feature_packages():
                 'bhm_percent': 25.0,
                 'price_per_month': 110000,
                 'sort_order': 4
+            },
+            {
+                'code': 'uzum_market',
+                'name': 'Uzum Market integratsiyasi',
+                'description': "Katalog bog'lash, real vaqtda qoldiq va narx sinxronizatsiyasi, "
+                               "stiker/nakladnoy qadoqlash, vozvratlar va sof foyda (P&L) hisobotlari",
+                'bhm_percent': 25.0,
+                'price_per_month': 110000,
+                'sort_order': 5
             }
         ]
         for p in pkgs:
@@ -700,6 +731,8 @@ async def lifespan(app: FastAPI):
     # 4. Standart paketlar
     _seed_default_feature_packages()
     _pharmacy_catalog.seed_pharma_substances()  # D2.1: umumiy dori moddalari (idempotent)
+    from app.services.uzum_market_service import register_uzum_stock_sync_hooks
+    register_uzum_stock_sync_hooks()
     # T3.15: scheduler va admin bot polling ko'p worker'da faqat bitta "rahbar" jarayonda ishlaydi
     # (background_leases ijarasi). RUN_BACKGROUND_JOBS=0 — web jarayon ularni ishga tushirmaydi
     # (alohida `python -m app.worker` jarayoni bajaradi).
@@ -988,6 +1021,8 @@ app.include_router(_restaurant_menu_periods_router.router, prefix=API_PREFIX)  #
 from app.routers import restaurant_kiosk as _restaurant_kiosk_router  # noqa: E402  # fast-food
 app.include_router(_restaurant_kiosk_router.public, prefix=API_PREFIX)  # fast-food: kiosk va raqam ekrani (qurilma)
 app.include_router(_restaurant_kiosk_router.router, prefix=API_PREFIX)  # fast-food: raqam ekrani (xodim)
+from app.routers import uzum_market as _uzum_market_router  # noqa: E402  # Uzum Market Seller OpenAPI
+app.include_router(_uzum_market_router.router, prefix=API_PREFIX)
 
 # Serve uploaded static files
 import os

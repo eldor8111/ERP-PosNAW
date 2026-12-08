@@ -98,6 +98,7 @@ class CompanyUpdate(BaseModel):
     # D1.1: Dorixona moduli va sozlamalari
     pharmacy_enabled: Optional[bool] = None
     pharmacy_settings: Optional[dict] = None
+    uzum_market_enabled: Optional[bool] = None
 
 
 # Chek shabloni (XSS himoyasi): faqat ma'lum kalitlar va cheklangan qiymatlar
@@ -215,6 +216,7 @@ class CompanyOut(BaseModel):
     tg_protect_content: bool = False
     pharmacy_enabled: bool = False
     pharmacy_settings: dict = {}
+    uzum_market_enabled: bool = False
 
     class Config:
         from_attributes = True
@@ -268,6 +270,7 @@ def list_companies(
         tg_protect_content=bool(getattr(c, 'tg_protect_content', False)),
         pharmacy_enabled=bool(getattr(c, 'pharmacy_enabled', False)),
         pharmacy_settings=pharmacy_settings_of(c),
+        uzum_market_enabled=bool(getattr(c, 'uzum_market_enabled', False)),
         ))  # type: ignore[call-arg]
     return result
 
@@ -282,6 +285,7 @@ def get_my_company_features(
     if not cid:
         return {
             "manufacturing": False, "distribution": False, "marketplace_agents": False,
+            "uzum_market": False,
             "require_shift": False, "credit_limit_scope": "distributor",
             "pharmacy": False, "pharmacy_settings": {}, "ai_assistant": False,
             "business_type": "retail", "restaurant": False, "restaurant_settings": {}, "restaurant_features": [],
@@ -295,6 +299,7 @@ def get_my_company_features(
         "manufacturing": company_has_feature(db, cid, "manufacturing"),
         "distribution": company_has_feature(db, cid, "distribution"),
         "marketplace_agents": company_has_feature(db, cid, "marketplace_agents"),
+        "uzum_market": company_has_feature(db, cid, "uzum_market"),
         "pharmacy": company_has_feature(db, cid, "pharmacy"),
         "pharmacy_settings": pharmacy_settings_of(c),
         "require_shift": bool(c and c.pos_require_shift),
@@ -391,6 +396,7 @@ def create_company(
         tg_protect_content=bool(getattr(c, 'tg_protect_content', False)),
         pharmacy_enabled=bool(getattr(c, 'pharmacy_enabled', False)),
         pharmacy_settings=pharmacy_settings_of(c),
+        uzum_market_enabled=bool(getattr(c, 'uzum_market_enabled', False)),
     )  # type: ignore[call-arg]
 
 
@@ -473,6 +479,7 @@ def update_company(
             ("distribution", "Distribyutsiya", "distribution_enabled"),
             ("delivery_automation", "Yetkazib berish avtomatikasi", "orders_auto_create_sale"),
             ("pharmacy", "Dorixona", "pharmacy_enabled"),
+            ("uzum_market", "Uzum Market integratsiyasi", "uzum_market_enabled"),
         ]:
             # T3.9: tarif yoki paket faqat modul YANGI yoqilayotganda talab qilinadi (o'chirish va
             # allaqachon yoqilgan bayroqni qayta saqlash — forma qayta saqlanishi — to'sqinlik qilmaydi)
@@ -557,6 +564,7 @@ def update_company(
         tg_protect_content=bool(getattr(c, 'tg_protect_content', False)),
         pharmacy_enabled=bool(getattr(c, 'pharmacy_enabled', False)),
         pharmacy_settings=pharmacy_settings_of(c),
+        uzum_market_enabled=bool(getattr(c, 'uzum_market_enabled', False)),
     )  # type: ignore[call-arg]
 
 

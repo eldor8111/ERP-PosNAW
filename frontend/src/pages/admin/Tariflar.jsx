@@ -496,6 +496,18 @@ function TariflarTab({ hasBhm, billing, settings, tariffs, bgAccent, btnColor, p
                             {tariff.has_distribution ? <><Check size={12} /> {tf('tariffs.has', 'Bor')}</> : <><X size={12} /> {tf('tariffs.hasNot', "Yo'q")}</>}
                           </span>
                         </div>
+
+                        <div className="flex items-center justify-between text-xs py-1">
+                          <span className="flex items-center gap-2 text-slate-600 font-medium">
+                            <Zap size={15} className="text-indigo-600 shrink-0" />
+                            {tf('tariffs.module.uzum_market', 'Uzum Market:')}
+                          </span>
+                          <span className={`font-black text-[11px] px-2 py-0.5 rounded-full flex items-center gap-1 ${
+                            tariff.has_uzum_market ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-400'
+                          }`}>
+                            {tariff.has_uzum_market ? <><Check size={12} /> {tf('tariffs.has', 'Bor')}</> : <><X size={12} /> {tf('tariffs.hasNot', "Yo'q")}</>}
+                          </span>
+                        </div>
                       </div>
 
                       {tariff.bhm_percent != null && tariff.price_per_month > 0 && (

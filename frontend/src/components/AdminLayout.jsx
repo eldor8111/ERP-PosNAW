@@ -486,6 +486,24 @@ function buildNavGroups(t, alertsCount = 0, approvalsCount = 0) {
       ],
     },
     {
+      key: 'uzum_market_group',
+      label: 'Uzum Market',
+      primaryPath: '/admin/uzum-market',
+      icon: <Store className="w-[20px] h-[20px]" />,
+      feature: 'uzum_market',
+      hideForRestaurant: true,
+      roles: ROLE_GROUPS.MANAGEMENT,
+      links: [
+        {
+          name: 'Uzum Market',
+          path: '/admin/uzum-market',
+          feature: 'uzum_market',
+          roles: ROLE_GROUPS.MANAGEMENT,
+          icon: <Store className="w-[18px] h-[18px]" />,
+        },
+      ],
+    },
+    {
       key: 'marketplace_agents_group',
       label: t('nav.marketplace_agents') || 'Marketplace agentlari',
       primaryPath: '/admin/marketplace-agents',

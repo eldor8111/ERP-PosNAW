@@ -73,6 +73,7 @@ const OrderBoard = lazy(() => import('./pages/OrderBoard'))  // fast-food: buyur
 const WaiterApp = lazy(() => import('./pages/waiter/WaiterApp'))  // R6.1: ofitsiant plansheti (PIN bilan)
 const Tariflar        = lazy(() => import('./pages/admin/Tariflar'))
 const MarketplaceAgents = lazy(() => import('./pages/admin/MarketplaceAgents'))
+const UzumMarket        = lazy(() => import('./pages/admin/UzumMarket'))
 const AICopilot       = lazy(() => import('./pages/admin/EcodeAI'))
 const Register        = lazy(() => import('./pages/Register'))
 // Tezlik: kam ochiladigan sahifalar asosiy bundle'dan chiqarildi
@@ -231,6 +232,7 @@ export default function App() {
             <Route path="payment-reconciliation" element={<PrivateRoute roles={[...ROLE_GROUPS.REPORTS_ACCESS, ROLES.SUPER_ADMIN]}><Suspense fallback={<PageLoader />}><div className="bg-white border border-slate-200 rounded-2xl shadow-sm m-4"><PaymentReconciliation /></div></Suspense></PrivateRoute>} />
             <Route path="tariflar" element={<Suspense fallback={<PageLoader />}><Tariflar /></Suspense>} />
             <Route path="marketplace-agents" element={<PrivateRoute roles={ROLE_GROUPS.MANAGEMENT}><RetailOnly><FeatureGate feature="marketplace_agents"><Suspense fallback={<PageLoader />}><MarketplaceAgents /></Suspense></FeatureGate></RetailOnly></PrivateRoute>} />
+            <Route path="uzum-market" element={<PrivateRoute roles={MANAGEMENT_ROUTE_ROLES}><RetailOnly><FeatureGate feature="uzum_market"><Suspense fallback={<PageLoader />}><UzumMarket /></Suspense></FeatureGate></RetailOnly></PrivateRoute>} />
             <Route path="ai-copilot" element={<Suspense fallback={<PageLoader />}><AICopilot /></Suspense>} />
             <Route path="ecode-ai" element={<Suspense fallback={<PageLoader />}><AICopilot /></Suspense>} />
             <Route path="ai" element={<Suspense fallback={<PageLoader />}><AICopilot /></Suspense>} />

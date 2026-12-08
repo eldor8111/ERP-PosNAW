@@ -10,6 +10,7 @@ import { useReportScope } from '../../hooks/useReportScope';
 import { useBranches } from '../../hooks/useBranches';
 import useCompanyFeatures from '../../hooks/useCompanyFeatures';
 import { exportFileName, sheetHeaderRows, periodText } from '../../utils/exportMeta';
+import UzumReportsPanel from './uzum/UzumReportsPanel';
 
 const fmt = (v) => Number(v || 0).toLocaleString('uz-UZ');
 const fmtS = (v) => Number(v || 0).toLocaleString('uz-UZ') + " so'm";
@@ -106,17 +107,22 @@ async function saveSheet(rows, sheetName, fileName, headerRows = []) {
   saveAs(new Blob([XLSX.write(wb, { type: 'array', bookType: 'xlsx' })]), fileName);
 }
 
-// ─── Umumiy Tab tugmasi ────────────────────────────────────────────────────────
+// ─── Umumiy Tab tugmasi (Akuratni underline uslubi) ─────────────────────────────
 function TabBtn({ label, icon, active, onClick }) {
   return (
-    <button onClick={onClick}
-      className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium transition-all whitespace-nowrap ${
-        active ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100'
-      }`}>
-      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+    <button
+      type="button"
+      onClick={onClick}
+      className={`relative flex items-center gap-2 px-3.5 py-3 text-xs sm:text-[13px] font-semibold transition-colors whitespace-nowrap shrink-0 border-b-2 -mb-px ${
+        active
+          ? 'border-slate-900 text-slate-900'
+          : 'border-transparent text-slate-500 hover:text-slate-800 hover:border-slate-300'
+      }`}
+    >
+      <svg className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-blue-600' : 'text-slate-400'}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d={icon} />
       </svg>
-      {label}
+      <span>{label}</span>
     </button>
   );
 }
@@ -131,30 +137,39 @@ function DateFilter({ dateFrom, dateTo, setDateFrom, setDateTo, onSearch, loadin
     { label: t('reports.date.last30'), from: daysAgo(29), to: today() },
   ];
   return (
-    <div className="flex flex-wrap items-end gap-2 px-6 py-4 border-b border-slate-100 bg-slate-50/50">
-      <div className="flex gap-1 flex-wrap">
-        {presets.map(p => (
-          <button key={p.label} onClick={() => { setDateFrom(p.from); setDateTo(p.to); }}
-            className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors ${
-              dateFrom === p.from && dateTo === p.to
-                ? 'bg-blue-100 text-blue-700'
-                : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
-            }`}>{p.label}</button>
-        ))}
+    <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 px-4 sm:px-6 py-3.5 border-b border-slate-200/70 bg-slate-50/70">
+      <div className="inline-flex items-center gap-0.5 bg-slate-200/60 p-1 rounded-xl w-full lg:w-fit overflow-x-auto">
+        {presets.map(p => {
+          const isCurrent = dateFrom === p.from && dateTo === p.to;
+          return (
+            <button
+              key={p.label}
+              type="button"
+              onClick={() => { setDateFrom(p.from); setDateTo(p.to); }}
+              className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all whitespace-nowrap shrink-0 ${
+                isCurrent
+                  ? 'bg-white text-slate-900 shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              {p.label}
+            </button>
+          );
+        })}
       </div>
-      <div className="flex items-end gap-2 ml-auto flex-wrap">
-        <div>
-          <label className="block text-xs font-medium text-slate-500 mb-1">{t('reports.date.from')}</label>
+      <div className="flex items-end gap-2 flex-wrap">
+        <div className="flex-1 sm:flex-none min-w-[130px]">
+          <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">{t('reports.date.from')}</label>
           <input type="date" value={dateFrom} max={dateTo || undefined} onChange={e => setDateFrom(e.target.value)}
-            className="px-3 py-2 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+            className="w-full h-9 px-3 bg-white border border-slate-200 rounded-lg text-xs font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500" />
         </div>
-        <div>
-          <label className="block text-xs font-medium text-slate-500 mb-1">{t('reports.date.to')}</label>
+        <div className="flex-1 sm:flex-none min-w-[130px]">
+          <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">{t('reports.date.to')}</label>
           <input type="date" value={dateTo} min={dateFrom || undefined} onChange={e => setDateTo(e.target.value)}
-            className="px-3 py-2 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+            className="w-full h-9 px-3 bg-white border border-slate-200 rounded-lg text-xs font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500" />
         </div>
-        <button onClick={onSearch} disabled={loading}
-          className="px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-sm font-semibold rounded-xl transition-colors">
+        <button type="button" onClick={onSearch} disabled={loading}
+          className="h-9 px-4 bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-xs font-semibold rounded-lg transition-colors shadow-2xs shrink-0">
           {loading ? t('reports.loading') : t('reports.search')}
         </button>
       </div>
@@ -165,30 +180,28 @@ function DateFilter({ dateFrom, dateTo, setDateFrom, setDateTo, onSearch, loadin
 // ─── Excel va PDF tugmalari ────────────────────────────────────────────────────
 function ExportBtns({ onExcel, onPdf, on1c }) {
   const { t } = useLang();
+  const btnCls = 'inline-flex items-center gap-1.5 h-8 px-3 bg-white hover:bg-slate-50 border border-slate-200 hover:border-slate-300 text-slate-700 text-xs font-semibold rounded-lg transition-all shadow-2xs';
   return (
-    <div className="flex gap-2">
+    <div className="flex items-center gap-1.5 flex-wrap">
       {onExcel && (
-        <button onClick={onExcel}
-          className="inline-flex items-center gap-1.5 px-3 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-sm font-semibold rounded-xl transition-colors">
-          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <button type="button" onClick={onExcel} className={btnCls}>
+          <svg className="w-3.5 h-3.5 text-emerald-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
           </svg>
           {t('reports.excel')}
         </button>
       )}
       {onPdf && (
-        <button onClick={onPdf}
-          className="inline-flex items-center gap-1.5 px-3 py-2 bg-blue-50 hover:bg-blue-100 text-blue-700 text-sm font-semibold rounded-xl transition-colors">
-          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <button type="button" onClick={onPdf} className={btnCls}>
+          <svg className="w-3.5 h-3.5 text-blue-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z" />
           </svg>
           {t('reports.pdf')}
         </button>
       )}
       {on1c && (
-        <button onClick={on1c}
-          className="inline-flex items-center gap-1.5 px-3 py-2 bg-blue-50 hover:bg-blue-100 text-blue-700 text-sm font-semibold rounded-xl transition-colors">
-          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <button type="button" onClick={on1c} className={btnCls}>
+          <svg className="w-3.5 h-3.5 text-indigo-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M8 9l3 3-3 3m5 0h3M5 20h14a2 2 0 002-2V6a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
           </svg>
           {t('reports.export1c')}
@@ -532,6 +545,10 @@ export default function Reports() {
       if (branchId) p.set('branch_id', branchId);
       return '?' + p.toString();
     };
+    if (tab === 'uzum-market') {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
       if (tab === 'sales') {
@@ -664,81 +681,152 @@ export default function Reports() {
   useEffect(() => { loadRef.current(); }, [tab, branchId, salesIncludeReturns, deadMonths, movWarehouseId, p1From, p1To, p2From, p2To]);
 
   const allTabs = [
-    { key: 'sales', label: t('reports.tab.sales'), icon: 'M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2' },
-    { key: 'profit', label: t('reports.tab.profit'), icon: 'M9 12l2 2 4-4M7.835 4.697a3.42 3.42 0 001.946-.806 3.42 3.42 0 014.438 0 3.42 3.42 0 001.946.806 3.42 3.42 0 013.138 3.138 3.42 3.42 0 00.806 1.946 3.42 3.42 0 010 4.438 3.42 3.42 0 00-.806 1.946 3.42 3.42 0 01-3.138 3.138 3.42 3.42 0 00-1.946.806 3.42 3.42 0 01-4.438 0 3.42 3.42 0 00-1.946-.806 3.42 3.42 0 01-3.138-3.138 3.42 3.42 0 00-.806-1.946 3.42 3.42 0 010-4.438 3.42 3.42 0 00.806-1.946 3.42 3.42 0 013.138-3.138z' },
-    { key: 'pl', label: t('reports.tab.pl'), icon: 'M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z' },
-    { key: 'pnl-compare', label: `⚖️ ${t('reports.tab.pnlCompare')}`, icon: 'M3 6l3 18h12l3-18H3zm15 4H6m9 4H9m7 4H8' },
-    ...(canSelectAll ? [{ key: 'branches', label: t('reports.tab.branches'), icon: 'M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4' }] : []),
-    { key: 'cashier', label: t('reports.tab.cashier'), icon: 'M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z' },
-    { key: 'staff', label: tf('reports.tab.staff', 'Xodimlar'), icon: 'M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z' },
-    { key: 'commissions', label: tf('staff.commission.title', 'Sotuvchi bonusi'), icon: 'M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z' },
-    { key: 'deadstock', label: t('reports.tab.deadstock'), icon: 'M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z' },
-    { key: 'expenses', label: t('reports.tab.expenses'), icon: 'M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2zm7-5a2 2 0 11-4 0 2 2 0 014 0z' },
-    { key: 'purchases', label: t('reports.tab.purchases'), icon: 'M3 3h2l.4 2M7 13h10l4-8H5.4M7 13L5.4 5M7 13l-2.293 2.293c-.63.63-.184 1.707.707 1.707H17m0 0a2 2 0 100 4 2 2 0 000-4zm-8 2a2 2 0 11-4 0 2 2 0 014 0z' },
-    { key: 'customer-debts', label: t('reports.tab.customerDebts'), icon: 'M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z' },
-    { key: 'supplier-debts', label: t('reports.tab.supplierDebts'), icon: 'M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4' },
-    { key: 'abc', label: t('reports.tab.abc'), icon: 'M7 12l3-3 3 3 4-4M8 21l4-4 4 4M3 4h18M4 4h16v12a1 1 0 01-1 1H5a1 1 0 01-1-1V4z' },
-    { key: 'batches', label: t('reports.tab.batches'), icon: 'M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4' },
-    { key: 'product-sales', label: t('reports.tab.productSales'), icon: 'M16 11V7a4 4 0 00-8 0v4M5 9h14l1 12H4L5 9z' },
-    { key: 'movements', label: `📦 ${t('reports.tab.movements')}`, icon: 'M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4' },
+    { key: 'sales', group: 'finance', label: t('reports.tab.sales'), icon: 'M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2' },
+    { key: 'profit', group: 'finance', label: t('reports.tab.profit'), icon: 'M9 12l2 2 4-4M7.835 4.697a3.42 3.42 0 001.946-.806 3.42 3.42 0 014.438 0 3.42 3.42 0 001.946.806 3.42 3.42 0 013.138 3.138 3.42 3.42 0 00.806 1.946 3.42 3.42 0 010 4.438 3.42 3.42 0 00-.806 1.946 3.42 3.42 0 01-3.138 3.138 3.42 3.42 0 00-1.946.806 3.42 3.42 0 01-4.438 0 3.42 3.42 0 00-1.946-.806 3.42 3.42 0 01-3.138-3.138 3.42 3.42 0 00-.806-1.946 3.42 3.42 0 010-4.438 3.42 3.42 0 00.806-1.946 3.42 3.42 0 013.138-3.138z' },
+    { key: 'pl', group: 'finance', label: t('reports.tab.pl'), icon: 'M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z' },
+    { key: 'pnl-compare', group: 'finance', label: t('reports.tab.pnlCompare'), icon: 'M3 6l3 18h12l3-18H3zm15 4H6m9 4H9m7 4H8' },
+    ...(canSelectAll ? [{ key: 'branches', group: 'finance', label: t('reports.tab.branches'), icon: 'M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4' }] : []),
+    { key: 'expenses', group: 'finance', label: t('reports.tab.expenses'), icon: 'M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2zm7-5a2 2 0 11-4 0 2 2 0 014 0z' },
+    { key: 'cashier', group: 'people', label: t('reports.tab.cashier'), icon: 'M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z' },
+    { key: 'staff', group: 'people', label: tf('reports.tab.staff', 'Xodimlar'), icon: 'M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z' },
+    { key: 'commissions', group: 'people', label: tf('staff.commission.title', 'Sotuvchi bonusi'), icon: 'M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z' },
+    { key: 'customer-debts', group: 'people', label: t('reports.tab.customerDebts'), icon: 'M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z' },
+    { key: 'supplier-debts', group: 'people', label: t('reports.tab.supplierDebts'), icon: 'M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4' },
+    { key: 'purchases', group: 'people', label: t('reports.tab.purchases'), icon: 'M3 3h2l.4 2M7 13h10l4-8H5.4M7 13L5.4 5M7 13l-2.293 2.293c-.63.63-.184 1.707.707 1.707H17m0 0a2 2 0 100 4 2 2 0 000-4zm-8 2a2 2 0 11-4 0 2 2 0 014 0z' },
+    { key: 'abc', group: 'inventory', label: t('reports.tab.abc'), icon: 'M7 12l3-3 3 3 4-4M8 21l4-4 4 4M3 4h18M4 4h16v12a1 1 0 01-1 1H5a1 1 0 01-1-1V4z' },
+    { key: 'product-sales', group: 'inventory', label: t('reports.tab.productSales'), icon: 'M16 11V7a4 4 0 00-8 0v4M5 9h14l1 12H4L5 9z' },
+    { key: 'batches', group: 'inventory', label: t('reports.tab.batches'), icon: 'M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4' },
+    { key: 'deadstock', group: 'inventory', label: t('reports.tab.deadstock'), icon: 'M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z' },
+    { key: 'movements', group: 'inventory', label: t('reports.tab.movements'), icon: 'M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4' },
+    ...(features?.uzum_market
+      ? [{ key: 'uzum-market', group: 'marketplace', label: tf('reports.tab.uzumMarket', 'Uzum Market'), icon: 'M16 11V7a4 4 0 00-8 0v4M5 9h14l1 12H4L5 9z' }]
+      : []),
   ];
   // Restoranda: sotuvchi bonusi, ABC (o'rniga menyu muhandisligi), partiyalar va mahsulot sotuvlari (o'rniga taomlar
   // hisoboti) Restoran hisobotlarida
   // Xodimlar (xizmat haqi, cheklar, choy puli): restoran cheklari bo'yicha, shuning uchun faqat restoranda
   const tabs = features?.restaurant ? allTabs.filter(x => !['commissions', 'abc', 'batches', 'product-sales'].includes(x.key)) : allTabs.filter(x => x.key !== 'staff');
+  const REPORT_GROUPS = [
+    { key: 'finance', label: tf('reports.group.finance', 'Sotuv va Moliya') },
+    { key: 'people', label: tf('reports.group.people', 'Xodimlar va Qarzlar') },
+    { key: 'inventory', label: tf('reports.group.inventory', 'Ombor va Tovar') },
+    { key: 'marketplace', label: tf('reports.group.marketplace', 'Marketpleys') },
+  ].filter(g => tabs.some(tb => tb.group === g.key));
+  const activeGroupKey = tabs.find(tb => tb.key === tab)?.group || REPORT_GROUPS[0]?.key || 'finance';
+  const groupTabs = tabs.filter(tb => tb.group === activeGroupKey);
 
   const dateFilter = <DateFilter dateFrom={dateFrom} dateTo={dateTo} setDateFrom={setDateFrom} setDateTo={setDateTo} onSearch={load} loading={loading} />;
   const uzsNote = <p className="text-xs text-slate-400 mt-0.5">{t('reports.uzsNote')}</p>;
 
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div>
-        <h1 className="text-2xl font-bold text-slate-800">{t('reports.title')}</h1>
-        <p className="text-slate-500 text-sm mt-0.5">{t('reports.subtitle')}</p>
+    <div className="reports-shell space-y-5">
+      <style>{`
+        .reports-shell table { font-variant-numeric: tabular-nums; }
+        .reports-shell table thead th {
+          background-color: #f8fafc;
+          color: #64748b;
+          font-size: 11px;
+          font-weight: 700;
+          letter-spacing: 0.04em;
+          border-bottom: 1px solid #e2e8f0;
+          white-space: nowrap;
+        }
+        .reports-shell table tbody td {
+          font-size: 13px;
+          vertical-align: middle;
+        }
+      `}</style>
+
+      {/* Executive Header + Scope Control */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900">{t('reports.title')}</h1>
+          <p className="text-slate-500 text-xs sm:text-sm mt-0.5">{t('reports.subtitle')}</p>
+        </div>
+
+        {branches.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2">
+            {reportScope.restricted && (
+              <span className="text-[11px] font-semibold text-sky-700 bg-sky-50 border border-sky-200 px-2.5 py-1.5 rounded-xl">
+                {tf('reports.scopeRestricted', "Faqat o'z filialingiz hisoboti")}
+              </span>
+            )}
+            <div className={`inline-flex items-center gap-2 bg-white border rounded-xl px-3 py-1.5 shadow-2xs transition-colors ${
+              BRANCH_TABS.has(tab) ? 'border-slate-200' : 'border-slate-200/70 bg-slate-50 opacity-85'
+            }`}>
+              <svg className="w-4 h-4 text-slate-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-2 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" />
+              </svg>
+              <span className="text-xs font-semibold text-slate-500">{t('reports.branchLabel')}</span>
+              <BranchSelect
+                value={branchId}
+                onChange={setBranchId}
+                branches={branches}
+                allLabel={t('common.allBranches')}
+                allowUnassigned={UNASSIGNED_TABS.has(tab)}
+                disabled={!BRANCH_TABS.has(tab)}
+                className="bg-transparent text-xs sm:text-sm font-semibold text-slate-800 focus:outline-none cursor-pointer pr-1 disabled:cursor-not-allowed"
+              />
+              {BRANCH_TABS.has(tab) ? (
+                branchId && !reportScope.restricted && (
+                  <button
+                    type="button"
+                    onClick={() => setBranchId('')}
+                    className="text-[11px] font-semibold text-slate-400 hover:text-slate-700 pl-1.5 border-l border-slate-200"
+                  >
+                    {t('admin.dict.clear') || 'Tozalash'}
+                  </button>
+                )
+              ) : (
+                <span className="text-[11px] font-semibold text-amber-700 bg-amber-50 border border-amber-200/80 px-2 py-0.5 rounded-md">
+                  {tf('reports.companyWideShort', 'Butun korxona')}
+                </span>
+              )}
+            </div>
+          </div>
+        )}
       </div>
 
-      {/* Branch filter — filial bo'yicha ajratiladigan hisobotlarda faol; qolganlarida "Butun korxona" yorlig'i (T2.5) */}
-      {branches.length > 0 && (
-        <div className="flex flex-wrap items-center gap-3">
-          {reportScope.restricted && (
-            <span className="text-xs font-medium text-sky-700 bg-sky-50 px-3 py-1 rounded-lg">
-              {tf('reports.scopeRestricted', "Siz faqat o'z filialingiz hisobotini ko'rasiz")}
-            </span>
-          )}
-          <svg className="w-4 h-4 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-2 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" />
-          </svg>
-          <span className="text-sm font-semibold text-slate-500">{t('reports.branchLabel')}</span>
-          <BranchSelect
-            value={branchId}
-            onChange={setBranchId}
-            branches={branches}
-            allowUnassigned={UNASSIGNED_TABS.has(tab)}
-            disabled={!BRANCH_TABS.has(tab)}
-          />
-          {BRANCH_TABS.has(tab) ? (branchId && !reportScope.restricted && (
-            <button onClick={() => setBranchId('')}
-              className="text-xs text-slate-400 hover:text-slate-600 underline">{t('admin.dict.clear') || 'Tozalash'}</button>
-          )) : (
-            <span className="text-xs font-medium text-amber-700 bg-amber-50 px-3 py-1 rounded-lg">
-              {tf('reports.companyWide', "Butun korxona bo'yicha (filial filtri qo'llanmaydi)")}
-            </span>
-          )}
+      {/* Top Category Switcher */}
+      <div className="flex items-center justify-between gap-3 flex-wrap">
+        <div className="inline-flex items-center gap-1 bg-slate-200/60 p-1 rounded-xl w-full sm:w-fit overflow-x-auto">
+          {REPORT_GROUPS.map(g => {
+            const isActiveGroup = g.key === activeGroupKey;
+            const gCount = tabs.filter(tb => tb.group === g.key).length;
+            return (
+              <button
+                key={g.key}
+                type="button"
+                onClick={() => {
+                  const firstTab = tabs.find(tb => tb.group === g.key);
+                  if (firstTab && g.key !== activeGroupKey) setTab(firstTab.key);
+                }}
+                className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 transition-all ${
+                  isActiveGroup
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <span>{g.label}</span>
+                <span className={`text-[10px] font-bold px-1.5 py-0.2 rounded-md ${
+                  isActiveGroup ? 'bg-slate-900 text-white' : 'bg-slate-300/60 text-slate-600'
+                }`}>
+                  {gCount}
+                </span>
+              </button>
+            );
+          })}
         </div>
-      )}
+      </div>
 
-      {/* Tab bar */}
-      <div className="bg-white rounded-2xl shadow-sm border border-slate-100 p-3">
-        <div className="flex flex-wrap gap-1">
-          {tabs.map(tb => (
+      {/* Main Executive Workspace Card */}
+      <div className="bg-white rounded-2xl shadow-xs border border-slate-200/80 overflow-hidden">
+        {/* Sub-report Underline Navigation */}
+        <div className="px-4 sm:px-6 border-b border-slate-200/80 bg-white flex items-center gap-1 overflow-x-auto">
+          {groupTabs.map(tb => (
             <TabBtn key={tb.key} label={tb.label} icon={tb.icon} active={tab === tb.key} onClick={() => setTab(tb.key)} />
           ))}
         </div>
-      </div>
-
-      {/* Content */}
-      <div className="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden">
 
         {/* ── Sotuvlar ── */}
         {tab === 'sales' && (() => {
@@ -1173,7 +1261,7 @@ export default function Reports() {
 
               {/* Summary */}
               {movementsData.length > 0 && (
-                <div className="grid grid-cols-3 gap-4 px-6 py-4 border-b border-slate-100">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 px-4 sm:px-6 py-4 border-b border-slate-100 bg-slate-50/40">
                   {[
                     { l: t('reports.totalMovements'), v: `${movementsData.length} ${t('common.item')}`, cls: 'text-slate-600' },
                     { l: t('reports.inCount'), v: `${inCount} ${t('common.item')}`, cls: 'text-emerald-600' },
@@ -1813,7 +1901,7 @@ export default function Reports() {
             </div>
             {loading ? <Spinner /> : deadStockData ? (
               <>
-                <div className="grid grid-cols-3 gap-4 p-6 border-b border-slate-100">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-4 sm:p-6 border-b border-slate-100 bg-slate-50/40">
                   <div className="bg-blue-50 rounded-xl p-4">
                     <div className="text-xs font-semibold text-blue-500 mb-1">{t('product.totalProducts')}</div>
                     <div className="text-2xl font-bold text-blue-700">{deadStockData.total_items} {t('common.item')}</div>
@@ -2206,7 +2294,7 @@ export default function Reports() {
             </div>
             {dateFilter}
             {!loading && batchData.length > 0 && (
-              <div className="grid grid-cols-4 gap-4 px-6 py-4 border-b border-slate-100 bg-slate-50">
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 px-4 sm:px-6 py-4 border-b border-slate-100 bg-slate-50/50">
                 {[
                   { label: t('reports.totalBatches'), val: `${batchData.length} ${t('common.item')}`, cls: 'text-blue-600' },
                   { label: t('reports.totalSold'), val: `${fmt(sumBy(batchData, 'sold_qty'))} ${t('reports.unitPiece')}`, cls: 'text-slate-700' },
@@ -2259,6 +2347,9 @@ export default function Reports() {
             )}
           </>
         )}
+
+        {/* ── Uzum Market chuqur analitikasi (MARGN uslubida) ── */}
+        {tab === 'uzum-market' && <UzumReportsPanel />}
       </div>
     </div>
   );
