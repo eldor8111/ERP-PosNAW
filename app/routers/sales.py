@@ -829,7 +829,23 @@ def get_sale(
             SalePrescription.sale_id == sale.id, SalePrescription.company_id == sale.company_id,
         ).order_by(SalePrescription.id).all()
     ]
+    out.returns = _sale_returns(db, sale)
     return out
+
+
+def _sale_returns(db: Session, sale: Sale) -> list:
+    """Asl sotuvga bog'langan qaytarish hujjatlari (sotuv oynasida "qaysi tovar, qachon, kim" ko'rinishi uchun)."""
+    docs = (db.query(Sale).options(joinedload(Sale.items).joinedload(SaleItem.product), joinedload(Sale.cashier))
+            .filter(Sale.original_sale_id == sale.id, Sale.company_id == sale.company_id)
+            .order_by(Sale.id).all())
+    return [{
+        "id": d.id, "number": d.number, "created_at": d.created_at.isoformat() if d.created_at else None,
+        "cashier_name": d.cashier.name if d.cashier else None,
+        "total_amount": float(d.total_amount or 0), "paid_amount": float(d.paid_amount or 0),
+        "payment_type": d.payment_type.value if hasattr(d.payment_type, "value") else d.payment_type,
+        "items": [{"product_id": i.product_id, "product_name": i.product.name if i.product else f"ID={i.product_id}",
+                   "quantity": float(i.quantity or 0), "subtotal": float(i.subtotal or 0)} for i in d.items],
+    } for d in docs]
 
 
 @router.get("/{sale_id}/pdf")

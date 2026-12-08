@@ -4513,6 +4513,9 @@ function SaleDetailContent({ saleId }) {
 
   const fmtL = v => Number(v || 0).toLocaleString('uz-UZ');
   const debt = Number(data.total_amount) - Number(data.paid_amount);
+  // Qaytarilgan tovarlar: qatorda "Qaytarildi" ustuni, pastda qaytarish hujjatlari (kim, qachon, nima)
+  const anyReturned = (data.items || []).some(it => Number(it.returned_quantity) > 0);
+  const returns = data.returns || [];
 
   return (
     <div className="space-y-4">
@@ -4524,19 +4527,25 @@ function SaleDetailContent({ saleId }) {
             <th className="text-center px-3 py-2.5 text-xs font-bold text-slate-500">{t('common.quantity')}</th>
             <th className="text-right px-3 py-2.5 text-xs font-bold text-slate-500">{t('common.price')}</th>
             <th className="text-right px-3 py-2.5 text-xs font-bold text-slate-500">{t('common.discount')}</th>
+            {anyReturned && <th className="text-center px-3 py-2.5 text-xs font-bold text-orange-600">{t('sale.statusRefunded')}</th>}
             <th className="text-right px-4 py-2.5 text-xs font-bold text-slate-500">{t('common.total')}</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-slate-50">
-          {(data.items || []).map(it => (
-            <tr key={it.id} className="hover:bg-slate-50">
-              <td className="px-4 py-3 font-semibold text-slate-800">{it.product_name}</td>
+          {(data.items || []).map(it => {
+            const rq = Number(it.returned_quantity) || 0;
+            const full = rq > 0 && rq >= Number(it.quantity);
+            return (
+            <tr key={it.id} className={full ? 'bg-orange-50/60' : 'hover:bg-slate-50'}>
+              <td className={`px-4 py-3 font-semibold ${full ? 'text-slate-400 line-through' : 'text-slate-800'}`}>{it.product_name}</td>
               <td className="px-3 py-3 text-center text-slate-600">{fmt(it.quantity)}</td>
               <td className="px-3 py-3 text-right text-slate-600">{fmtL(it.unit_price)} s</td>
               <td className="px-3 py-3 text-right text-amber-600">{it.discount > 0 ? `−${fmtL(it.discount)} s` : '—'}</td>
+              {anyReturned && <td className="px-3 py-3 text-center font-bold text-orange-600">{rq > 0 ? fmt(rq) : '—'}</td>}
               <td className="px-4 py-3 text-right font-bold text-slate-800">{fmtL(it.subtotal)} s</td>
             </tr>
-          ))}
+            );
+          })}
         </tbody>
       </table>
       <div className="bg-slate-50 rounded-xl p-4 space-y-2">
@@ -4551,6 +4560,29 @@ function SaleDetailContent({ saleId }) {
           </div>
         ))}
       </div>
+      {returns.length > 0 && (
+        <div className="border border-orange-200 rounded-xl overflow-hidden">
+          <div className="bg-orange-50 px-4 py-2 text-xs font-bold text-orange-700 uppercase tracking-wide">
+            {t('sale.statusRefunded')} ({returns.length})
+          </div>
+          {returns.map(r => (
+            <div key={r.id} className="px-4 py-3 border-t border-orange-100 text-sm">
+              <div className="flex flex-wrap justify-between gap-2">
+                <span className="font-mono font-bold text-slate-700">{r.number}</span>
+                <span className="font-bold text-orange-700">−{fmtL(r.total_amount)} s</span>
+              </div>
+              <div className="text-xs text-slate-500 mt-0.5">
+                {r.created_at ? new Date(r.created_at).toLocaleString('uz-UZ') : ''}{r.cashier_name ? ` · ${r.cashier_name}` : ''}
+                {Number(r.paid_amount) > 0 ? ` · ${t(`pay.${r.payment_type}`)} ${fmtL(r.paid_amount)} s` : ''}
+                {Number(r.total_amount) - Number(r.paid_amount) > 0.01 ? ` · ${t('pay.debt')} −${fmtL(Number(r.total_amount) - Number(r.paid_amount))} s` : ''}
+              </div>
+              <div className="text-xs text-slate-700 mt-1">
+                {(r.items || []).map(i => `${i.product_name}: ${fmt(i.quantity)}`).join(', ')}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
       <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
         <button
           onClick={async () => {

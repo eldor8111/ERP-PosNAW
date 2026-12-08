@@ -137,3 +137,40 @@ def test_web_sales_list_has_returns_filter():
     src = open(os.path.join(root, "frontend/src/pages/admin/UlgurjiSotuv.jsx"), encoding="utf-8").read()
     assert '<option value="refunded">' in src and '<option value="partial_refund">' in src
     assert "filters.status === 'refunded'" in src
+
+
+def test_sale_detail_shows_returns(client, db, mk):
+    """Sotuv oynasi: qaysi tovar qaytgani (returned_quantity) va qaytarish hujjatlari (raqam, kim, summa, tovarlar)."""
+    c, b, wh, admin = mk.tenant(UserRole.admin)
+    taker = mk.user(c, role=UserRole.cashier, branch=b, name="OZODBEK")
+    _wallet(db, c, b, 1000000)
+    prods = []
+    for name in ("Duymovka", "Gipsakarton"):
+        p = Product(name=name, sku=name, barcode="B-" + name, company_id=c.id, cost_price=Decimal("1"),
+                    sale_price=Decimal("40000"), unit="dona")
+        db.add(p)
+        db.flush()
+        db.add(StockLevel(product_id=p.id, warehouse_id=wh.id, quantity=Decimal(100)))
+        prods.append(p)
+    db.flush()
+    cl = client.login(admin)
+    r = cl.post("/api/sales/", json={"items": [
+        {"product_id": prods[0].id, "quantity": 12, "unit_price": 40000, "warehouse_id": wh.id},
+        {"product_id": prods[1].id, "quantity": 4, "unit_price": 45000, "warehouse_id": wh.id}],
+        "payment_type": "cash", "paid_amount": 660000, "paid_cash": 660000})
+    assert r.status_code == 200, r.text
+    sid = r.json()["id"]
+    items = cl.get(f"/api/sales/{sid}").json()["items"]
+    duy = next(i for i in items if i["product_name"] == "Duymovka")
+    assert client.login(taker).post(f"/api/sales/{sid}/return-items", json={
+        "items": [{"sale_item_id": duy["id"], "quantity": 12}], "payment_type": "cash"}).status_code == 200
+    d = cl.get(f"/api/sales/{sid}").json()
+    q = {i["product_name"]: float(i["returned_quantity"]) for i in d["items"]}
+    assert q == {"Duymovka": 12.0, "Gipsakarton": 0.0}
+    assert len(d["returns"]) == 1
+    ret = d["returns"][0]
+    assert ret["cashier_name"] == "OZODBEK" and ret["total_amount"] == 480000 and ret["number"].startswith("R")
+    assert ret["items"] == [{"product_id": prods[0].id, "product_name": "Duymovka", "quantity": 12.0, "subtotal": 480000.0}]
+    st = db.query(StockLevel).filter(StockLevel.product_id == prods[0].id, StockLevel.warehouse_id == wh.id).one()
+    db.refresh(st)
+    assert float(st.quantity) == 100      # sotilgan 12 ta to'liq omborga qaytdi

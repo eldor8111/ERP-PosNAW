@@ -274,6 +274,8 @@ class SaleOut(BaseModel):
     original_sale_id: Optional[int] = None
     # D2.5: retseptlar (dorixona rejimi; oddiy korxonada bo'sh)
     prescriptions: List[SalePrescriptionOut] = []
+    # Shu sotuvdan qilingan qaytarishlar: hujjat raqami, vaqt, kim qaytarib oldi, summa, qaysi tovarlar
+    returns: list = []
 
     model_config = {"from_attributes": True}
 
