@@ -35,7 +35,7 @@ from app.utils import image_pipeline as ip  # noqa: E402
 MODEL = os.getenv("BG_REMOVAL_MODEL", "isnet-general-use")  # rembg standarti (bria-rmbg) tijoriy emas
 THREADS = int(os.getenv("BG_REMOVAL_THREADS", str(min(2, max(1, (os.cpu_count() or 2) - 1)))))
 IDLE_SEC = int(os.getenv("BG_REMOVAL_IDLE_SEC", "600"))
-POLL_SEC = float(os.getenv("BG_REMOVAL_POLL_SEC", "2"))
+POLL_SEC = float(os.getenv("BG_REMOVAL_POLL_SEC", "1"))
 MIN_FREE_MB = int(os.getenv("BG_REMOVAL_MIN_FREE_MB", "700"))  # model ~600 MB — swap'ga tushmaslik uchun
 JOB_TIMEOUT = int(os.getenv("BG_REMOVAL_JOB_TIMEOUT", "300"))
 MAX_ATTEMPTS = 3
@@ -60,6 +60,8 @@ def _get_session():
 
         opts = ort.SessionOptions()
         opts.enable_cpu_mem_arena = False
+        # xotira naqshi o'chiq: eng yuqori xotira ~1.2 GB -> ~1 GB (systemd MemoryHigh da bo'g'ilmasin)
+        opts.enable_mem_pattern = False
         opts.intra_op_num_threads = THREADS
         opts.inter_op_num_threads = 1
         opts.add_session_config_entry("session.intra_op.allow_spinning", "0")  # kutayotgan oqim CPU yemasin
@@ -69,19 +71,46 @@ def _get_session():
     return _session
 
 
+def refine_mask(mask):
+    """Model maskasini tozalash (L rejimdagi PIL rasm -> L rasm):
+    - asosiy jismdan uzilgan mayda dog'lar (eng kattasining 3% idan kichik bo'laklar) olib tashlanadi;
+    - jism ichidagi teshik model uni xira ko'rgan bo'lsa (qadoq, yaltiroq yuza) to'ldiriladi,
+      haqiqiy bo'shliq (tutqich ichi, alfa ~0) qoladi;
+    - chetlar yumshoq qoladi (avvalgi post_process_mask chetni tishli qilib qirqardi)."""
+    import numpy as np
+    from PIL import Image, ImageFilter
+    from scipy import ndimage as ndi
+
+    a = np.asarray(mask.convert("L"), dtype=np.float32) / 255.0
+    core = a > 0.5
+    if not core.any():
+        return Image.new("L", mask.size, 0)
+    lab, n = ndi.label(core)
+    sizes = np.asarray(ndi.sum(core, lab, range(1, n + 1)))
+    keep = np.isin(lab, np.flatnonzero(sizes >= sizes.max() * 0.03) + 1)
+    holes = ndi.binary_fill_holes(keep) & ~keep
+    hl, hn = ndi.label(holes)
+    if hn:
+        means = np.asarray(ndi.mean(a, hl, range(1, hn + 1)))
+        keep |= np.isin(hl, np.flatnonzero(means > 0.12) + 1)
+    near = ndi.binary_dilation(keep, iterations=6)
+    soft = np.clip((a - 0.08) / 0.55, 0.0, 1.0)
+    res = np.where(keep, 1.0, np.where(near, soft, 0.0))
+    return Image.fromarray((res * 255).astype(np.uint8), "L").filter(ImageFilter.GaussianBlur(0.7))
+
+
 def remove_background(data: bytes) -> bytes:
     """Rasm baytlari -> oq fonli JPEG. Foydalanuvchi xatosida (buzuq rasm, mahsulot yo'q) ValueError."""
     from PIL import Image
     from rembg import remove
 
-    src = ip.flatten_on_white(ip.load_image(data))
-    # post_process_mask: maskadagi xira "arvoh" dog'larni tozalaydi, chetlar tiniq
-    cut = remove(src, session=_get_session(), post_process_mask=True)
-    alpha = cut.getchannel("A")
+    src = ip.flatten_on_white(ip.load_image(data)).convert("RGB")
+    mask = remove(src, session=_get_session(), only_mask=True)
+    alpha = refine_mask(mask)
     if alpha.getbbox() is None:
         raise ValueError("Rasmda mahsulot aniqlanmadi")
-    out = Image.new("RGB", cut.size, (255, 255, 255))
-    out.paste(cut.convert("RGB"), mask=alpha)
+    out = Image.new("RGB", src.size, (255, 255, 255))
+    out.paste(src, mask=alpha)
     return ip.to_jpeg(out, quality=90)
 
 

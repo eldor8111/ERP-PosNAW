@@ -228,8 +228,8 @@ export const originalImageOf = (url) => (url || '').replace(NOBG_RE, '.$1');
 const isUploadedImage = (url) => (url || '').includes('/static/uploads/products/');
 const REMOVE_BG_KEY = 'product_img_remove_bg';
 const BG_ACTIVE = ['pending', 'processing'];
-const POLL_MIN = 2500;
-const POLL_MAX = 10000;
+const POLL_MIN = 1200;   // fon odatda 2-3 soniyada olib tashlanadi
+const POLL_MAX = 6000;
 const POLL_WINDOW = 10 * 60 * 1000; // oyna ochiq qolsa ham 10 daqiqadan keyin so'rash to'xtaydi
 
 let bgCapability = null;
@@ -287,7 +287,7 @@ export function ImageUploadZone({ images, onAdd, onRemove, onReplace, uploading 
     const again = () => {
       if (stopped || Date.now() - started > POLL_WINDOW) return;
       timer = setTimeout(tick, delay);
-      delay = Math.min(Math.round(delay * 1.4), POLL_MAX);
+      delay = Math.min(Math.round(delay * 1.3), POLL_MAX);
     };
     async function tick() {
       if (document.hidden) { again(); return; }

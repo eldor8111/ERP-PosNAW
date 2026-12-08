@@ -28,9 +28,10 @@ IOSchedulingClass=idle
 CPUWeight=@CPU_WEIGHT@
 CPUQuota=@CPU_QUOTA@
 
-# Xotira alohida cheklangan: oshsa faqat shu ishchi qayta ishga tushadi, ERP'ga tegilmaydi
-MemoryHigh=1G
-MemoryMax=1200M
+# Xotira alohida cheklangan: oshsa faqat shu ishchi qayta ishga tushadi, ERP'ga tegilmaydi.
+# Model ishlayotganda ~1-1.2 GB oladi: 1G chegarada jarayon bo'g'ilib bir rasm 100-300 s ga cho'zilardi
+MemoryHigh=1800M
+MemoryMax=2G
 MemorySwapMax=0
 OOMScoreAdjust=1000
 
