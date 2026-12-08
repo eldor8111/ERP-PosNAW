@@ -70,7 +70,7 @@ const Sync = {
   downloadData() {},
   refreshStock: async () => { Stub.calls.refreshStock = (Stub.calls.refreshStock || 0) + 1; return 0; },
 };
-const Journal = { recordSale() {}, isNet: () => false };
+const Journal = { recordSale() {}, isNet: () => false, setDetail() {}, get: async () => null };
 const App = { nav() {}, updateOnlineStatus() {} };
 const Customers = { load() {} };
 window.addEventListener('error', (e) => console.log('JS XATO: ' + e.message + ' @' + (e.filename || '').split('/').pop() + ':' + e.lineno));

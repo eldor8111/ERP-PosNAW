@@ -298,6 +298,23 @@
   ok(Stub.calls.returnItems[0]?.payment_type === 'debt' && Stub.calls.returnItems[0].items[0].quantity === 2, "qarzdan chegirish yuborildi");
   ok(Stub.calls.refreshStock === 1, "qaytarishdan keyin qoldiq serverdan yangilandi");
 
+  console.log("10c) Sotuv oynasi: qaysi tovar qaytarilgani va qaytarish hujjati");
+  await reset(OFF, [bread()]);
+  Stub.saleGet = { id: 50, number: 'S-50', status: 'partial_refund', total_amount: 660000, paid_amount: 660000, payment_type: 'cash',
+    items: [{ id: 81, product_id: 2, product_name: 'Duymovka', quantity: 12, returned_quantity: 12, unit_price: 40000, subtotal: 480000 },
+            { id: 82, product_id: 3, product_name: 'Gipsakarton', quantity: 4, returned_quantity: 0, unit_price: 45000, subtotal: 180000 }],
+    returns: [{ id: 51, number: 'R-0001', created_at: '2026-12-08T11:36:21', cashier_name: 'OZODBEK', total_amount: 480000,
+      paid_amount: 480000, payment_type: 'cash', items: [{ product_id: 2, product_name: 'Duymovka', quantity: 12, subtotal: 480000 }] }] };
+  await Sales.viewDetail(50); await sleep(30);
+  const mb = byId('modal-body');
+  const rows = [...mb.querySelectorAll('tbody tr')].map(tr => [...tr.children].map(td => td.textContent.trim()));
+  ok(/Qaytarildi/.test(mb.querySelector('thead').textContent) && rows[0][2] === '12' && rows[1][2] === '—',
+    "jadvalda 'Qaytarildi' ustuni: Duymovka 12, Gipsakarton —");
+  const rb2 = byId('sale-returns');
+  ok(!!rb2 && /R-0001/.test(rb2.textContent) && /OZODBEK/.test(rb2.textContent) && /Duymovka: 12/.test(rb2.textContent),
+    'pastda qaytarish hujjati: raqam, kim, qaysi tovar');
+  Modal.close();
+
   console.log("11) Yangi tovar (+ Yangi): dorixonada muddat ixtiyoriy");
   await reset(PH, [drug()]);
   await POS.openAddProductModal('4780000000888'); await sleep(50);

@@ -174,3 +174,32 @@ def test_sale_detail_shows_returns(client, db, mk):
     st = db.query(StockLevel).filter(StockLevel.product_id == prods[0].id, StockLevel.warehouse_id == wh.id).one()
     db.refresh(st)
     assert float(st.quantity) == 100      # sotilgan 12 ta to'liq omborga qaytdi
+
+
+def test_fully_returned_sale_stays_in_list(client, db, mk):
+    """To'liq qaytarilgan sotuv ro'yxatda qoladi (refunded), qaytarish hujjati (R...) yo'q; jamiga qo'shilmaydi."""
+    c, b, wh, admin = mk.tenant(UserRole.admin)
+    _wallet(db, c, b, 1000000)
+    p = Product(name="Shurup", sku="SH", barcode="B-SH", company_id=c.id, cost_price=Decimal("1"),
+                sale_price=Decimal("130000"), unit="dona")
+    db.add(p)
+    db.flush()
+    db.add(StockLevel(product_id=p.id, warehouse_id=wh.id, quantity=Decimal(10)))
+    db.flush()
+    cl = client.login(admin)
+    ids = []
+    for _ in range(2):
+        r = cl.post("/api/sales/", json={"items": [{"product_id": p.id, "quantity": 1, "unit_price": 130000, "warehouse_id": wh.id}],
+                                         "payment_type": "cash", "paid_amount": 130000, "paid_cash": 130000})
+        assert r.status_code == 200, r.text
+        ids.append(r.json()["id"])
+    item = cl.get(f"/api/sales/{ids[0]}").json()["items"][0]
+    assert cl.post(f"/api/sales/{ids[0]}/return-items", json={
+        "items": [{"sale_item_id": item["id"], "quantity": 1}], "payment_type": "cash"}).status_code == 200
+    page = cl.get("/api/sales/", params={"with_total": True}).json()
+    by = {s["id"]: s for s in page["items"]}
+    assert set(by) == set(ids)                       # qaytarish hujjati ro'yxatda yo'q
+    assert by[ids[0]]["status"] == "refunded"        # to'liq qaytarilgan sotuv ko'rinadi
+    assert page["sum_total"] == 130000               # jamiga faqat qaytarilmagan sotuv
+    docs = cl.get("/api/sales/", params={"status": "refunded"}).json()
+    assert len(docs) == 2 and any(d["number"].startswith("R") for d in docs)

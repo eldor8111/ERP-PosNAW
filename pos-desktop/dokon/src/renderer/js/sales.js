@@ -410,12 +410,28 @@ const Sales = (() => {
       if (!s.cashier_name  && listItem?.cashier_name)  s.cashier_name  = listItem.cashier_name;
 
       const isPending = s.status === 'pending' && !s._local;
+      // Qaytarilgan tovarlar: "Qaytarildi" ustuni (to'liq qaytgani chizilgan) va pastda qaytarish hujjatlari
+      const anyRet = (s.items || []).some(i => Number(i.returned_quantity) > 0);
       const itemsHtml = (s.items || []).map(i => {
         const name  = i.name || i.product_name || i.item_name || i.title || (_t('common.product', 'Tovar') + ' #' + (i.product_id ?? ''));
         const qty   = i.quantity ?? i.qty ?? 0;
         const price = i.unit_price ?? i.price ?? 0;
         const sum   = i.total ?? i.subtotal ?? Math.round(qty * price);
-        return `<tr><td>${esc(name)}</td><td style="text-align:center">${qty}</td><td style="text-align:right">${fmtNum(price)}</td><td style="text-align:right">${fmtNum(sum)}</td></tr>`;
+        const rq    = Number(i.returned_quantity) || 0;
+        const full  = rq > 0 && rq >= Number(qty);
+        const retTd = anyRet ? `<td style="text-align:center;font-weight:700;color:var(--orange)">${rq > 0 ? fmtNum(rq) : '—'}</td>` : '';
+        return `<tr${full ? ' style="background:rgba(249,115,22,.08)"' : ''}><td${full ? ' style="text-decoration:line-through;color:var(--text3)"' : ''}>${esc(name)}</td><td style="text-align:center">${fmtNum(Number(qty))}</td>${retTd}<td style="text-align:right">${fmtNum(price)}</td><td style="text-align:right">${fmtNum(sum)}</td></tr>`;
+      }).join('');
+      const returnsHtml = (Array.isArray(s.returns) ? s.returns : []).map(r => {
+        const debtPart = Number(r.total_amount) - Number(r.paid_amount);
+        const meta = [fmtDate(r.created_at), r.cashier_name ? esc(r.cashier_name) : '',
+          Number(r.paid_amount) > 0 ? `${payLabel(r.payment_type)} ${fmt(r.paid_amount)}` : '',
+          debtPart > 0.01 ? `${_t('sales.ret_from_debt', 'Qarzdan')} -${fmt(debtPart)}` : ''].filter(Boolean).join(' · ');
+        const what = (r.items || []).map(x => `${esc(x.product_name)}: ${fmtNum(Number(x.quantity))}`).join(', ');
+        return `<div style="padding:8px 12px;border-top:1px solid rgba(249,115,22,.25);font-size:12px">
+            <div style="display:flex;justify-content:space-between;gap:8px"><b>${esc(r.number || '')}</b><b style="color:var(--orange)">-${fmt(r.total_amount)}</b></div>
+            <div style="color:var(--text2);margin-top:2px">${meta}</div>
+            <div style="margin-top:3px">${what}</div></div>`;
       }).join('');
       const custName = s.customer_name || (s.customer && s.customer.name) ||
                        s.client_name || s.buyer_name || s.buyer || '—';
@@ -444,15 +460,17 @@ const Sales = (() => {
           ${s.note && !s._local ? `<div><span style="color:var(--text2)">${_t('sales.note_lbl', 'Izoh:')}</span> ${esc(s.note)}</div>` : ''}
         </div>
         <table style="margin-bottom:10px">
-          <thead><tr><th>${_t('common.product', 'Tovar')}</th><th>${_t('common.qty', 'Miqdor')}</th><th style="text-align:right">${_t('common.price', 'Narx')}</th><th style="text-align:right">${_t('common.amount', 'Summa')}</th></tr></thead>
-          <tbody>${itemsHtml || `<tr><td colspan="4" style="text-align:center;color:var(--text3);padding:14px">${_t('sales.no_items_row', "Tovarlar ro'yxati mavjud emas")}</td></tr>`}</tbody>
+          <thead><tr><th>${_t('common.product', 'Tovar')}</th><th>${_t('common.qty', 'Miqdor')}</th>${anyRet ? `<th style="text-align:center;color:var(--orange)">${_t('sales.returned_col', 'Qaytarildi')}</th>` : ''}<th style="text-align:right">${_t('common.price', 'Narx')}</th><th style="text-align:right">${_t('common.amount', 'Summa')}</th></tr></thead>
+          <tbody>${itemsHtml || `<tr><td colspan="${anyRet ? 5 : 4}" style="text-align:center;color:var(--text3);padding:14px">${_t('sales.no_items_row', "Tovarlar ro'yxati mavjud emas")}</td></tr>`}</tbody>
         </table>
         <div style="border-top:1px solid var(--border);padding-top:8px;display:flex;flex-direction:column;gap:4px;font-size:13px">
           ${s.discount_amount > 0 ? `<div style="display:flex;justify-content:space-between"><span style="color:var(--text2)">${_t('sales.discount', 'Chegirma')}:</span><span style="color:var(--orange)">-${fmt(s.discount_amount)}</span></div>` : ''}
           <div style="display:flex;justify-content:space-between"><span style="color:var(--text2)">${_t('common.total', 'Jami')}:</span><strong>${fmt(s.total_amount)}</strong></div>
           <div style="display:flex;justify-content:space-between"><span style="color:var(--text2)">${_t('sales.paid', "To'langan")}:</span><span style="color:var(--green)">${fmt(s.paid_amount)}</span></div>
           ${_debt(s) > 0 ? `<div style="display:flex;justify-content:space-between"><span style="color:var(--text2)">${_t('common.debt', 'Qarz')}:</span><span style="color:var(--red)">${fmt(_debt(s))}</span></div>` : ''}
-        </div>`,
+        </div>
+        ${returnsHtml ? `<div id="sale-returns" style="margin-top:12px;border:1px solid rgba(249,115,22,.35);border-radius:10px;overflow:hidden">
+          <div style="background:rgba(249,115,22,.1);padding:6px 12px;font-size:11px;font-weight:800;color:var(--orange);text-transform:uppercase">${_t('sales.returns_title', 'Qaytarishlar')} (${s.returns.length})</div>${returnsHtml}</div>` : ''}`,
         actions
       );
     } catch (e) { Toast.error(e.message); }

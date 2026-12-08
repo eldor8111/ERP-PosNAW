@@ -634,8 +634,11 @@ def list_sales(
     if status:
         q = q.filter(Sale.status == status)
     else:
-        # Default: vazvratlarni (refunded) ro'yxatdan chiqarib tashlash
-        q = q.filter(Sale.status != SaleStatus.refunded)
+        # Default: faqat qaytarish HUJJATLARI (R..., asl sotuvga bog'langan) chiqariladi. To'liq qaytarilgan
+        # sotuvning o'zi ro'yxatda "Qaytarildi" holati bilan qoladi (avval u ham yo'qolib qolardi).
+        from sqlalchemy import and_
+        q = q.filter(~and_(Sale.status == SaleStatus.refunded,
+                           or_(Sale.original_sale_id.isnot(None), Sale.number.like("R%"))))
     if search:
         CustomerQ = aliased(Customer, name='customer_q')
         q = q.outerjoin(CustomerQ, Sale.customer_id == CustomerQ.id)
@@ -693,7 +696,8 @@ def list_sales(
     ]
     if with_total:
         # Jamilar butun filtr bo'yicha (ro'yxat ostidagi "N ta sotuv" faqat sahifadagini ko'rsatmasin)
-        s_total, s_paid, s_debt = q.with_entities(
+        # Jamilarga to'liq qaytarilgan sotuv qo'shilmaydi (pul qaytgan)
+        s_total, s_paid, s_debt = (q if status else q.filter(Sale.status != SaleStatus.refunded)).with_entities(
             func.coalesce(func.sum(Sale.total_amount), 0),
             func.coalesce(func.sum(Sale.paid_amount), 0),
             func.coalesce(func.sum(case((Sale.total_amount > Sale.paid_amount, Sale.total_amount - Sale.paid_amount), else_=0)), 0),

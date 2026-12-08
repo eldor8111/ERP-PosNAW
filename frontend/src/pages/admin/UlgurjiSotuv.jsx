@@ -3376,8 +3376,8 @@ export default function UlgurjiSotuv() {
                 </thead>
                 <tbody className="divide-y divide-slate-50">
                   {sales.length === 0 && <tr><td colSpan={11} className="text-center py-16 text-slate-400">{t('sale.noSales')}</td></tr>}
-                  {/* qaytarish hujjatlari va to'liq qaytarilgan sotuvlar faqat "Qaytarildi" filtri tanlanganda */}
-                  {sales.filter((s) => s?.status !== 'refunded' || filters.status === 'refunded').map((s, i) => {
+                  {/* qaytarish hujjatlari (R...) faqat "Qaytarildi" filtri tanlanganda; to'liq qaytarilgan sotuv doim ko'rinadi */}
+                  {sales.filter((s) => !(s?.status === 'refunded' && (s?.original_sale_id || String(s?.number || '').startsWith('R'))) || filters.status === 'refunded').map((s, i) => {
                     const dbt = Number(s?.total_amount) - Number(s?.paid_amount);
                     return (
                       <tr key={s.id} onClick={() => { setSelectedSale(s); setOpenMenuId(null); }}
