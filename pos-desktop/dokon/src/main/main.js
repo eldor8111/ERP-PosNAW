@@ -310,15 +310,11 @@ async function _doPrint(receiptHtml, width, printerName, cut) {
       );
     } catch (e) {}
 
-    // Sahifa balandligi = chek balandligi (+8 mm): "sahifa oxirida kesish" sozlamali drayverlar chek tugashi
-    // bilan kesadi (avval 3.2 m sahifa edi — ba'zi printerlar umuman kesmasdi). Windows DEVMODE 16-bit:
-    // 3276 mm dan oshsa chop etilmaydi, shuning uchun eng ko'pi 3200 mm.
-    let mmH = 3200;
-    try {
-      const px = await win.webContents.executeJavaScript(
-        'Math.max(document.body ? document.body.scrollHeight : 0, document.documentElement.scrollHeight)');
-      if (px > 0) mmH = Math.min(3200, Math.max(60, Math.ceil(px * 25.4 / 96) + 8));
-    } catch (e) {}
+    // Sahifa balandligi doim 3200 mm (1.1.38 gacha shunday edi va barcha printerlarda chiqardi).
+    // 1.1.39 da chek balandligiga tenglashtirilgan edi — ba'zi drayverlar (XP-80C) bunday o'lchamda umuman chop etmadi.
+    // Windows DEVMODE 16-bit: 3276 mm dan oshsa chop etilmaydi. Termal printer bo'sh joyni o'zi qirqadi.
+    // Drayveri o'zi kesmaydigan printer uchun Sozlamalar > Printer > "Chekni kesish" (ESC/POS) bor.
+    const mmH = 3200;
     const opts = {
       silent: true,
       printBackground: true,
