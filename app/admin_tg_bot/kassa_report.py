@@ -31,7 +31,7 @@ REF_NAMES = {
     "supplier_payment": "Ta'minotchiga to'lov", "purchase_order": "Xarid to'lovi", "purchase_order_delete": "Xarid bekor",
     "return_to_supplier": "Ta'minotchiga qaytarish", "delivery_fee": "Yetkazish haqi", "sale_delivery": "Yetkazib berish",
     "sale_delivery_cancel": "Yetkazish bekor", "sale_delete_revert": "Sotuv o'chirildi", "return_revert": "Qaytarish bekor",
-    "restaurant_order": "Restoran buyurtma", "reservation_deposit": "Bron depoziti", "transaction_void": "Tranzaksiya bekor",
+    "transaction_void": "Tranzaksiya bekor",
     "shift_shortage": "Smena kamomadi", "shift_surplus": "Smena ortiqchasi", "adjustment": "Tuzatish",
 }
 # Yopilishning o'z yozuvlari harakatlar ro'yxatida emas, alohida bo'limda ko'rsatiladi

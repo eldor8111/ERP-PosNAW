@@ -92,16 +92,12 @@ def test_five_tiers_monthly_only_from_80_and_cover_api_cost():
         assert price / m >= 0.022 * usd
 
 
-def test_ai_packages_listed_for_shop_and_restaurant(db, mk, client):
+def test_ai_packages_listed_for_shop(db, mk, client):
     for code, name, price, monthly, vision, order, desc in _migration().TIERS:
         _package(db, code, name=name, price=price, ai_monthly_limit=monthly, ai_daily_user_limit=0, sort_order=order)
     shop = mk.tenant()[3]
-    rest_c, rb, rw, rest = mk.tenant()
-    rest_c.business_type = "restaurant"
-    db.flush()
-    for u in (shop, rest):
-        codes = [p["code"] for p in client.login(u).get("/api/billing/my-company/packages").json()]
-        assert sum(1 for x in codes if x.startswith("ai_assistant")) == 5, codes
+    codes = [p["code"] for p in client.login(shop).get("/api/billing/my-company/packages").json()]
+    assert sum(1 for x in codes if x.startswith("ai_assistant")) == 5, codes
     p = next(x for x in client.login(shop).get("/api/billing/my-company/packages").json() if x["code"] == "ai_assistant_max")
     assert p["ai_monthly_limit"] == 700 and p["ai_daily_user_limit"] == 0 and float(p["price_per_month"]) == 200000
     assert db.query(FeaturePackage).count() >= 5

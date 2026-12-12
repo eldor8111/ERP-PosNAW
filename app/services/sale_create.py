@@ -41,7 +41,6 @@ from app.services.warehouse_resolver import resolve_warehouse
 from app.services.promotion_service import load_sale_pricing_context
 from app.services.wallet_resolver import resolve_wallet
 from app.services.tenant_guards import NO_BRANCH_COMPANY
-from app.models.product import NO_STOCK_ITEM_KINDS  # R5: restoran turlari (o'z qoldig'isiz)
 
 
 def _send_sale_debt_notice(db: Session, sale, token: str, chat_id: str, new_debt) -> bool:
@@ -904,20 +903,6 @@ def create_sale(
         ratio = Decimal(str(item_d["conversion"].ratio)) if is_virtual else Decimal("1")
         qty_to_deduct = qty_needed * ratio if is_virtual else qty_needed
 
-        # R5: restoran taomi / modifikator / xizmat haqi — o'z qoldig'i yo'q (qoldiq va partiya yechilmaydi);
-        # taom ingredientlarini restoran servisi tex karta bo'yicha yechadi va tannarxni yozadi.
-        if getattr(product, "item_kind", "goods") in NO_STOCK_ITEM_KINDS:
-            new_sale_items.append((SaleItem(
-                sale_id=sale.id, product_id=product.id, variant_id=variant_id,
-                warehouse_id=item_d.get("item_warehouse_id") or preferred_wh_id,
-                unit=product.unit or "dona", quantity=qty_needed, unit_price=item_d["unit_price"],
-                cost_price=Decimal("0"), discount=item_d["discount"], subtotal=item_d["subtotal"],
-                currency_code=item_d["currency_code"], exchange_rate=item_d["exchange_rate"],
-                marking_codes=item_d["marking_codes"] or None,
-                promotion_id=item_d.get("promotion_id"), promotion_discount=item_d.get("promotion_discount"),
-            ), []))
-            continue
-
         item_preferred_wh = item_d.get("item_warehouse_id") or preferred_wh_id
         if not item_preferred_wh:
             # T1.5: ombor har doim aniqlangan (resolve_warehouse); boshqa omborlardan yechilmaydi
@@ -1115,10 +1100,6 @@ def create_sale(
                                 pt = str(_sale.payment_type.value if hasattr(_sale.payment_type, "value") else _sale.payment_type)
                                 pay_lines = f"{pay_labels.get(pt, pt)}: som {FMT(_sale.total_amount)}"
 
-                            # restoran: chek faqat matnda, "dona"/"Sotuvchi" o'rniga restoran so'zlari (do'kon cheki o'zgarmaydi)
-                            from app.services.restaurant import is_restaurant as _is_rest_co
-                            _rest = _is_rest_co(_db, _sale.company_id)
-
                             item_lines = []
                             total_qty = 0
                             for it in _sale.items:
@@ -1126,7 +1107,7 @@ def create_sale(
                                 qty = float(it.quantity)
                                 total_qty += qty
                                 qty_str = str(int(qty)) if qty == int(qty) else f"{qty:g}"
-                                unit = "x" if _rest else "dona x"
+                                unit = "dona x"
                                 item_lines.append(f"{pname}\n{qty_str} {unit} som {FMT(it.unit_price)} = som {FMT(it.subtotal)}")
 
                             status_map = {
@@ -1163,27 +1144,6 @@ def create_sale(
                                 f"Jami miqdor: {tqty_str}\n"
                                 f"🏷 Jami chegirma: som {FMT(_sale.discount_amount)}"
                             )
-
-                            if _rest:
-                                # restoran: qisqa matnli chek (A4 nakladnoy rasm/PDF do'kon uchun), sozlama tugmasisiz
-                                debt_lines = ""
-                                if abs(float(prev_debt or 0)) > 0.01 or abs(float(new_debt or 0)) > 0.01:
-                                    debt_lines = f"💴 Oldingi balans: som {FMT(prev_debt)}\n💰 Hozirgi balans: som {FMT(new_debt)}\n"
-                                disc_line = (f"🏷 Chegirma: som {FMT(_sale.discount_amount)}\n"
-                                             if float(_sale.discount_amount or 0) > 0 else "")
-                                receipt = (
-                                    f"🧾 <b>Chek #{_sale.number}</b>\n"
-                                    f"🍽 {_esc(comp_name)}\n{branch_lines}\n"
-                                    + "\n".join(item_lines)
-                                    + f"\n\nTo'lov:\n{pay_lines}\n{disc_line}"
-                                    f"<b>Jami: som {FMT(_sale.total_amount)}</b>\n{debt_lines}"
-                                    f"Kassir: {_esc(seller)}\n📅 {sale_date}\n\nYoqimli ishtaha!"
-                                )
-                                from app.models.company import Company as _RComp
-                                _rc = _db.get(_RComp, _sale.company_id)
-                                send_tg_sync(token, chat_id, receipt,
-                                             protect_content=bool(getattr(_rc, "tg_protect_content", False)))
-                                return
 
                             # Tizim mijozining chek formati (rasm, pdf, matn) sozlamasiga asosan yuborish
                             _sent = False

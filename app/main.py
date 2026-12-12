@@ -984,43 +984,6 @@ from app.routers import pharmacy_recall as _pharmacy_recall_router  # noqa: E402
 app.include_router(_pharmacy_recall_router.router, prefix=API_PREFIX)  # D4.2: seriya kuzatuvi va qaytarib olish
 from app.routers import pharmacy_units as _pharmacy_units_router  # noqa: E402  # D2.4
 app.include_router(_pharmacy_units_router.router, prefix=API_PREFIX)  # D2.4: quti/blister/dona birliklari
-from app.routers import restaurant as _restaurant_router  # noqa: E402  # R0
-app.include_router(_restaurant_router.router, prefix=API_PREFIX)  # R0: restoran rejimi (sozlamalar, sexlar, zal va stollar)
-from app.routers import restaurant_menu as _restaurant_menu_router  # noqa: E402  # R1
-app.include_router(_restaurant_menu_router.router, prefix=API_PREFIX)  # R1: restoran menyusi, tex kartalar, sexlar
-from app.routers import restaurant_floor as _restaurant_floor_router  # noqa: E402  # R2
-app.include_router(_restaurant_floor_router.router, prefix=API_PREFIX)  # R2: zallar, stollar va zal sxemasi
-from app.routers import restaurant_orders as _restaurant_orders_router  # noqa: E402  # R3
-app.include_router(_restaurant_orders_router.router, prefix=API_PREFIX)  # R3: restoran cheklari, oshxona tiketlari, PIN
-from app.routers import restaurant_reports as _restaurant_reports_router  # noqa: E402  # 12-bo'lim
-app.include_router(_restaurant_reports_router.router, prefix=API_PREFIX)  # Restoran hisobotlari
-from app.routers import restaurant_kds as _restaurant_kds_router  # noqa: E402  # R4.2
-app.include_router(_restaurant_kds_router.router, prefix=API_PREFIX)  # R4.2: oshxona ekrani (KDS)
-from app.routers import restaurant_print as _restaurant_print_router  # noqa: E402  # R4.1
-app.include_router(_restaurant_print_router.router, prefix=API_PREFIX)  # R4.1: oshxona tiketlari chop etish navbati
-from app.routers import restaurant_stops as _restaurant_stops_router  # noqa: E402  # R1.5
-app.include_router(_restaurant_stops_router.router, prefix=API_PREFIX)  # R1.5: stop-list va porsiya hisoblagichi
-from app.routers import restaurant_terminal as _restaurant_terminal_router  # noqa: E402  # R6.1
-app.include_router(_restaurant_terminal_router.router, prefix=API_PREFIX)  # R6.1: ofitsiant planshetlari (boshqaruv)
-app.include_router(_restaurant_terminal_router.public, prefix=API_PREFIX)  # R6.1: planshetda PIN bilan kirish
-from app.routers import restaurant_production as _restaurant_production_router  # noqa: E402  # R7.2
-app.include_router(_restaurant_production_router.router, prefix=API_PREFIX)  # R7.2: yarim tayyor mahsulot tayyorlash
-from app.routers import restaurant_reservations as _restaurant_reservations_router  # noqa: E402  # R8.1
-app.include_router(_restaurant_reservations_router.router, prefix=API_PREFIX)  # R8.1: stol bron qilish
-from app.routers import restaurant_offline as _restaurant_offline_router  # noqa: E402  # R5.0
-app.include_router(_restaurant_offline_router.router, prefix=API_PREFIX)  # R5.0: E-Code POS Restoran oflayn sinxronlash
-from app.routers import restaurant_delivery as _restaurant_delivery_router  # noqa: E402  # R8.2
-app.include_router(_restaurant_delivery_router.router, prefix=API_PREFIX)  # R8.2: yetkazish va olib ketish paneli
-from app.routers import restaurant_qr as _restaurant_qr_router  # noqa: E402  # R8.3
-app.include_router(_restaurant_qr_router.public, prefix=API_PREFIX)  # R8.3: stol QR menyusi (ochiq)
-app.include_router(_restaurant_qr_router.router, prefix=API_PREFIX)  # R8.3: QR kodlar va chaqiruvlar
-from app.routers import restaurant_customers as _restaurant_customers_router  # noqa: E402  # R8.4
-app.include_router(_restaurant_customers_router.router, prefix=API_PREFIX)  # R8.4: mijozlar va sodiqlik
-from app.routers import restaurant_menu_periods as _restaurant_menu_periods_router  # noqa: E402  # R1.6
-app.include_router(_restaurant_menu_periods_router.router, prefix=API_PREFIX)  # R1.6: vaqtga bog'liq menyu va narx
-from app.routers import restaurant_kiosk as _restaurant_kiosk_router  # noqa: E402  # fast-food
-app.include_router(_restaurant_kiosk_router.public, prefix=API_PREFIX)  # fast-food: kiosk va raqam ekrani (qurilma)
-app.include_router(_restaurant_kiosk_router.router, prefix=API_PREFIX)  # fast-food: raqam ekrani (xodim)
 from app.routers import uzum_market as _uzum_market_router  # noqa: E402  # Uzum Market Seller OpenAPI
 app.include_router(_uzum_market_router.router, prefix=API_PREFIX)
 

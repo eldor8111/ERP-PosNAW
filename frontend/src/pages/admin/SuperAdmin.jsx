@@ -2654,8 +2654,6 @@ function SettingsTab() {
   );
 }
 /* ─── TARIFLAR TAB ───────────────────────────────────── */
-// Bu loyihada faqat bitta biznes turi tariflari ko'rsatiladi va yaratiladi
-const ONLY_BIZ = 'retail';
 function TariffsTab() {
   const { t } = useLang();
   const tf = (key, fallback) => { const v = t(key); return v === key ? fallback : v; };
@@ -2667,12 +2665,7 @@ function TariffsTab() {
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
   const [editItem, setEditItem] = useState(null);
-  const typeFilter = ONLY_BIZ;
   const defaultForm = {
-    business_type: ONLY_BIZ,
-    max_waiter_devices: '',
-    max_kds_screens: '',
-    restaurant_features: null,
     name: '',
     description: '',
     price_per_month: 0,
@@ -2695,6 +2688,12 @@ function TariffsTab() {
   };
   const [form, setForm] = useState(defaultForm);
   const [saving, setSaving] = useState(false);
+  // BHM summasi (platforma sozlamasi): foiz yozilganda narx shundan hisoblanadi (server ham shunday hisoblaydi)
+  const [bhmAmount, setBhmAmount] = useState(440000);
+  useEffect(() => {
+    api.get('/billing/settings').then(r => { const v = Number(r.data?.bhm_amount); if (v > 0) setBhmAmount(v); }).catch(() => {});
+  }, []);
+  const bhmPrice = (pct) => Math.round(bhmAmount * Number(pct || 0) / 100);
 
   const load = () => {
     setLoading(true);
@@ -2704,17 +2703,13 @@ function TariffsTab() {
 
   const openNew = () => {
     setEditItem(null);
-    setForm({ ...defaultForm, business_type: ONLY_BIZ });
+    setForm({ ...defaultForm });
     setShowForm(true);
   };
 
   const openEdit = (tariff) => {
     setEditItem(tariff);
     setForm({
-      business_type: tariff.business_type || 'retail',
-      max_waiter_devices: tariff.max_waiter_devices ?? '',
-      max_kds_screens: tariff.max_kds_screens ?? '',
-      restaurant_features: tariff.restaurant_features ?? null,
       name: tariff.name || '',
       description: tariff.description || '',
       price_per_month: tariff.price_per_month || 0,
@@ -2741,13 +2736,7 @@ function TariffsTab() {
   const save = async () => {
     if (!form.name.trim()) return alert(t('superAdmin.enterTariffName'));
     setSaving(true);
-    // R9.1: bo'sh limit = cheklovsiz (null); restoran maydonlari faqat restoran tarifida
-    const body = {
-      ...form,
-      max_waiter_devices: form.business_type === 'restaurant' && form.max_waiter_devices !== '' ? Number(form.max_waiter_devices) : null,
-      max_kds_screens: form.business_type === 'restaurant' && form.max_kds_screens !== '' ? Number(form.max_kds_screens) : null,
-      restaurant_features: form.business_type === 'restaurant' ? form.restaurant_features : null,
-    };
+    const body = { ...form };
     try {
       if (editItem) {
         await api.put(`/billing/tariffs/${editItem.id}`, body);
@@ -2789,7 +2778,7 @@ function TariffsTab() {
           <div className="flex justify-center py-16"><div className="w-8 h-8 border-4 border-blue-500 border-t-transparent rounded-full animate-spin" /></div>
         ) : (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 p-6">
-            {tariffs.filter(x => (x.business_type || 'retail') === typeFilter).map(tariff => {
+            {tariffs.map(tariff => {
               const nameLower = (tariff.name || '').toLowerCase();
               let tierBadge = 'Distribyutor Start';
               let badgeCls = 'bg-sky-600 text-white shadow-xs';
@@ -3024,45 +3013,6 @@ function TariffsTab() {
               <button onClick={() => setShowForm(false)} className="text-slate-400 hover:text-slate-600 cursor-pointer"><Ic d="M6 18L18 6M6 6l12 12" /></button>
             </div>
             <div className="space-y-4">
-              {/* R9.1: restoran limitlari (faqat restoran tariflarida) */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                {form.business_type === 'restaurant' && (
-                  <>
-                    <div>
-                      <label className="block text-xs font-bold text-slate-600 mb-1">{t('restTar.waiterDevices')}</label>
-                      <input type="number" min="0" value={form.max_waiter_devices} placeholder={t('restTar.unlimitedPh')}
-                             onChange={e => setForm(p => ({ ...p, max_waiter_devices: e.target.value === '' ? '' : Math.max(0, Number(e.target.value)) }))} className={inp} />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-slate-600 mb-1">{t('restTar.kdsScreens')}</label>
-                      <input type="number" min="0" value={form.max_kds_screens} placeholder={t('restTar.unlimitedPh')}
-                             onChange={e => setForm(p => ({ ...p, max_kds_screens: e.target.value === '' ? '' : Math.max(0, Number(e.target.value)) }))} className={inp} />
-                    </div>
-                  </>
-                )}
-              </div>
-              {form.business_type === 'restaurant' && (
-                <div className="border border-slate-200 rounded-xl p-3 space-y-2">
-                  <label className="flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
-                    <input type="checkbox" checked={form.restaurant_features == null}
-                           onChange={e => setForm(p => ({ ...p, restaurant_features: e.target.checked ? null : [...REST_FEATURES] }))} />
-                    {t('restTar.allFeaturesCheck')}
-                  </label>
-                  {form.restaurant_features != null && (
-                    <div className="flex flex-wrap gap-3">
-                      {REST_FEATURES.map(f => (
-                        <label key={f} className="flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer">
-                          <input type="checkbox" checked={form.restaurant_features.includes(f)}
-                                 onChange={e => setForm(p => ({ ...p, restaurant_features: e.target.checked ? [...p.restaurant_features, f] : p.restaurant_features.filter(x => x !== f) }))} />
-                          {t(`restTar.f.${f}`)}
-                        </label>
-                      ))}
-                    </div>
-                  )}
-                  <p className="text-[11px] text-slate-500">{t('restTar.featuresHint')}</p>
-                </div>
-              )}
-
               {/* Asosiy */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="sm:col-span-2">
@@ -3075,7 +3025,8 @@ function TariffsTab() {
                 </div>
                 <div>
                   <label className="block text-xs font-bold text-slate-600 mb-1">{t('superAdmin.priceSumPerMonth')}</label>
-                  <input type="number" value={form.price_per_month} onChange={e => setForm(p => ({ ...p, price_per_month: Number(e.target.value) }))} className={inp} min="0" />
+                  <input type="number" value={form.price_per_month} onChange={e => setForm(p => ({ ...p, price_per_month: Number(e.target.value) }))}
+                         readOnly={form.bhm_percent > 0} className={`${inp} ${form.bhm_percent > 0 ? 'bg-slate-50 text-slate-700' : ''}`} min="0" />
                 </div>
                 <div>
                   <label className="block text-xs font-bold text-slate-600 mb-1">{t('superAdmin.durationDays')}</label>
@@ -3083,7 +3034,16 @@ function TariffsTab() {
                 </div>
                 <div>
                   <label className="block text-xs font-bold text-slate-600 mb-1">{t('superAdmin.bhmPercentLabel')}</label>
-                  <input type="number" value={form.bhm_percent} onChange={e => setForm(p => ({ ...p, bhm_percent: e.target.value === '' ? '' : Number(e.target.value) }))} className={inp} min="0" step="0.1" placeholder={t('superAdmin.bhmPercentPlaceholder')} />
+                  <input type="number" value={form.bhm_percent} min="0" step="0.1" placeholder={t('superAdmin.bhmPercentPlaceholder')} className={inp}
+                         onChange={e => {
+                           const pct = e.target.value === '' ? '' : Number(e.target.value);
+                           setForm(p => ({ ...p, bhm_percent: pct, ...(pct > 0 ? { price_per_month: bhmPrice(pct) } : {}) }));
+                         }} />
+                  {form.bhm_percent > 0 && (
+                    <p className="mt-1 text-[11px] text-slate-500">
+                      {t('superAdmin.bhmCalcHint', { bhm: fmtMoney(bhmAmount), pct: form.bhm_percent, sum: fmtMoney(bhmPrice(form.bhm_percent)) })}
+                    </p>
+                  )}
                 </div>
                 <div>
                   <label className="block text-xs font-bold text-slate-600 mb-1">{t('superAdmin.minDurationMonths')}</label>
@@ -3189,9 +3149,6 @@ function TariffsTab() {
     </div>
   );
 }
-
-/* ─── R9.1: restoran tarifi imkoniyatlari ─────────────── */
-const REST_FEATURES = ['kds', 'reservations', 'delivery', 'aggregators', 'qr_menu', 'kiosk'];
 
 /* ─── ANNOUNCEMENTS TAB ────────────────────────────── */
 function AnnouncementsTab({ companies }) {

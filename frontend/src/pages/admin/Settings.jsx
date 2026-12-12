@@ -15,7 +15,7 @@ import Promotions from './Promotions';
 import Warehouse from './Warehouse';
 import PaymentReconciliation from './PaymentReconciliation';
 import FiscalCoverage from './FiscalCoverage';
-import useCompanyFeatures, { refreshCompanyFeatures } from '../../hooks/useCompanyFeatures';
+import { refreshCompanyFeatures } from '../../hooks/useCompanyFeatures';
 import { useBranches, invalidateBranches } from '../../hooks/useBranches';
 
 // Add placeholder for missing tabs
@@ -2035,8 +2035,6 @@ function NakladnoyFields({ cfg, upd }) {
 function ReceiptTab() {
   const { t } = useLang();
   const { user } = useAuth();
-  const features = useCompanyFeatures();
-  const restOn = !!features?.restaurant;     // restoranda nakladnoy (ulgurji hujjat) shabloni kerak emas
   // Chek shablonlarini faqat admin/direktor/super_admin saqlaydi
   const canSaveReceipt = ['admin', 'director', 'super_admin'].includes(user?.role);
   const [loading, setLoading] = useState(true);
@@ -2112,7 +2110,7 @@ function ReceiptTab() {
     <div className="space-y-4">
       {/* Sub-tab bar */}
       <div className="flex gap-1 bg-slate-100 p-1 rounded-xl w-fit">
-        {SUB_TABS(t).filter(st => !(restOn && st.id === 'nak')).map(st => (
+        {SUB_TABS(t).map(st => (
           <button key={st.id} onClick={() => setSub(st.id)}
             className={`flex items-center gap-1.5 px-4 py-2 text-sm font-semibold rounded-lg transition-all ${sub === st.id ? 'bg-white text-blue-700 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}>
             <span>{st.icon}</span>{st.label}

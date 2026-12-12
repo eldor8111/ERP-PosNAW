@@ -13,7 +13,7 @@ import {
   ChevronRight, ShoppingBag, Navigation, Package, DollarSign, BarChart3,
   Settings as SettingsIcon, ShieldAlert, Layers, ShieldCheck, Store, Truck, Shield,
   Users, AlertTriangle, FileText, CheckCircle2, SlidersHorizontal,
-  Building2, Tag, Landmark, Scale, MapPin, MessageSquare, UtensilsCrossed, LayoutGrid, ClipboardList, ChefHat, Printer, Ban, Tablet, CookingPot, Percent, CalendarDays, LayoutDashboard, QrCode, Clock
+  Building2, Tag, Landmark, Scale, MapPin, MessageSquare
 } from 'lucide-react';
 import AnnouncementModal from './AnnouncementModal';
 import AnnouncementBanner from './AnnouncementBanner';
@@ -30,10 +30,6 @@ const fmt = (n) => Number(n || 0).toLocaleString('ru-RU');
 function isNavLinkVisible(user, link, features) {
   if (!user) return false;
   if (link.feature && !features?.[link.feature]) return false;
-  // R0.4: restoran korxonasida savdoga xos bo'limlar (ulgurji sotuv, SFA, marketplace, dorixona) yashiriladi
-  if (link.hideForRestaurant && features?.restaurant) return false;
-  // R9.1: restoran tarifiga kirmagan bo'lim (KDS, bron) menyuda ko'rinmaydi
-  if (link.restFeature && Array.isArray(features?.restaurant_features) && !features.restaurant_features.includes(link.restFeature)) return false;
   if (user.role === 'super_admin') return true;
 
   const permKey = link.path.split('?')[0].split('/').pop();
@@ -78,126 +74,11 @@ function buildNavGroups(t, alertsCount = 0, approvalsCount = 0) {
       icon: <ShoppingBag className="w-[20px] h-[20px]" />,
       roles: ROLE_GROUPS.SALES,
       isDirect: true,
-      hideForRestaurant: true,
       links: [
         {
           name: t('nav.saleScreen') || 'Sotuv',
           path: '/admin/sotuv',
           roles: ROLE_GROUPS.SALES,
-          hideForRestaurant: true,
-        },
-      ],
-    },
-    {
-      // R1: restoran bo'limi — faqat restoran korxonasida (features.restaurant)
-      key: 'restaurant_group',
-      label: t('nav.restaurant') || 'Restoran',
-      primaryPath: '/admin/restaurant/orders',
-      icon: <UtensilsCrossed className="w-[20px] h-[20px]" />,
-      feature: 'restaurant',
-      roles: ROLE_GROUPS.WAREHOUSE_ACCESS,
-      links: [
-        {
-          name: t('nav.restaurantDashboard') || 'Bosh sahifa',
-          path: '/admin/restaurant/dashboard',
-          feature: 'restaurant',
-          roles: ROLE_GROUPS.REPORTS_ACCESS,
-          icon: <LayoutDashboard className="w-[18px] h-[18px]" />,
-        },
-        {
-          name: t('nav.restaurantOrders') || 'Buyurtmalar (zal)',
-          path: '/admin/restaurant/orders',
-          feature: 'restaurant',
-          roles: ROLE_GROUPS.SALES,
-          icon: <ClipboardList className="w-[18px] h-[18px]" />,
-        },
-        {
-          name: t('nav.restaurantDelivery') || 'Yetkazish',
-          path: '/admin/restaurant/delivery',
-          feature: 'restaurant',
-          restFeature: 'delivery',
-          roles: ROLE_GROUPS.SALES,
-          icon: <Truck className="w-[18px] h-[18px]" />,
-        },
-        {
-          name: t('nav.restaurantQr') || 'QR menyu',
-          path: '/admin/restaurant/qr',
-          feature: 'restaurant',
-          restFeature: 'qr_menu',
-          roles: ROLE_GROUPS.POS_ACCESS,
-          icon: <QrCode className="w-[18px] h-[18px]" />,
-        },
-        {
-          name: t('nav.restaurantReservations') || 'Bron',
-          path: '/admin/restaurant/reservations',
-          feature: 'restaurant',
-          restFeature: 'reservations',
-          roles: ROLE_GROUPS.SALES,
-          icon: <CalendarDays className="w-[18px] h-[18px]" />,
-        },
-        {
-          name: t('nav.restaurantMenuPeriods') || "Vaqt bo'yicha menyu",
-          path: '/admin/restaurant/menu-periods',
-          feature: 'restaurant',
-          roles: ROLE_GROUPS.POS_ACCESS,
-          icon: <Clock className="w-[18px] h-[18px]" />,
-        },
-        {
-          name: t('nav.restaurantKds') || 'Oshxona ekrani',
-          path: '/admin/restaurant/kds',
-          feature: 'restaurant',
-          restFeature: 'kds',
-          roles: ROLE_GROUPS.WAREHOUSE_ACCESS,
-          icon: <ChefHat className="w-[18px] h-[18px]" />,
-        },
-        {
-          name: t('nav.restaurantStopList') || 'Stop-list',
-          path: '/admin/restaurant/stop-list',
-          feature: 'restaurant',
-          roles: ROLE_GROUPS.WAREHOUSE_ACCESS,
-          icon: <Ban className="w-[18px] h-[18px]" />,
-        },
-        {
-          name: t('nav.restaurantProduction') || 'Yarim tayyor tayyorlash',
-          path: '/admin/restaurant/production',
-          feature: 'restaurant',
-          roles: ROLE_GROUPS.WAREHOUSE_ACCESS,
-          icon: <CookingPot className="w-[18px] h-[18px]" />,
-        },
-        {
-          name: t('nav.restaurantFoodCost') || 'Food cost',
-          path: '/admin/restaurant/food-cost',
-          feature: 'restaurant',
-          roles: ROLE_GROUPS.WAREHOUSE_ACCESS,
-          icon: <Percent className="w-[18px] h-[18px]" />,
-        },
-        {
-          name: t('nav.restaurantTerminals') || 'Ofitsiant planshetlari',
-          path: '/admin/restaurant/terminals',
-          feature: 'restaurant',
-          roles: ROLE_GROUPS.POS_ACCESS,
-          icon: <Tablet className="w-[18px] h-[18px]" />,
-        },
-        {
-          name: t('nav.restaurantPrint') || 'Chop etish stansiyasi',
-          path: '/admin/restaurant/print',
-          feature: 'restaurant',
-          roles: ROLE_GROUPS.WAREHOUSE_ACCESS,
-          icon: <Printer className="w-[18px] h-[18px]" />,
-        },
-        {
-          name: t('nav.restaurantReports') || 'Restoran hisobotlari',
-          path: '/admin/restaurant/reports',
-          feature: 'restaurant',
-          roles: ROLE_GROUPS.REPORTS_ACCESS,
-          icon: <BarChart3 className="w-[18px] h-[18px]" />,
-        },
-        {
-          name: t('nav.restaurantFloor') || 'Zal va stollar',
-          path: '/admin/restaurant/floor',
-          feature: 'restaurant',
-          roles: ROLE_GROUPS.WAREHOUSE_ACCESS,
-          icon: <LayoutGrid className="w-[18px] h-[18px]" />,
         },
       ],
     },
@@ -292,7 +173,6 @@ function buildNavGroups(t, alertsCount = 0, approvalsCount = 0) {
           name: t('nav.production') || 'Ishlab chiqarish',
           path: '/admin/production',
           feature: 'manufacturing',
-          hideForRestaurant: true,          // restoranda: Restoran > Yarim tayyor tayyorlash
           roles: ROLE_GROUPS.WAREHOUSE_ACCESS,
           icon: <svg className="w-[18px] h-[18px]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19.428 15.428a2 2 0 00-1.022-.547l-2.387-.477a6 6 0 00-3.86.517l-.318.158a6 6 0 01-3.86.517L6.05 15.21a2 2 0 00-1.806.547M8 4h8l-1 1v5.172a2 2 0 00.586 1.414l5 5c1.26 1.26.367 3.414-1.415 3.414H4.828c-1.782 0-2.674-2.154-1.414-3.414l5-5A2 2 0 009 10.172V5L8 4z" /></svg>,
         },
@@ -302,7 +182,6 @@ function buildNavGroups(t, alertsCount = 0, approvalsCount = 0) {
           path: '/admin/pharmacy',
           feature: 'pharmacy',
           roles: ROLE_GROUPS.OPS_ACCESS,
-          hideForRestaurant: true,
           icon: <svg className="w-[18px] h-[18px]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 6v12m6-6H6M5 3h14a2 2 0 012 2v14a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2z" /></svg>,
         },
       ],
@@ -313,7 +192,6 @@ function buildNavGroups(t, alertsCount = 0, approvalsCount = 0) {
       primaryPath: '/admin/sfa',
       icon: <Navigation className="w-[20px] h-[20px]" />,
       feature: 'distribution',
-      hideForRestaurant: true,
       roles: [ROLES.ADMIN, ROLES.DIRECTOR, ROLES.MANAGER],
       links: [
         {
@@ -400,14 +278,12 @@ function buildNavGroups(t, alertsCount = 0, approvalsCount = 0) {
         {
           name: t('nav.pos') || 'POS (Chakana kassa)',
           path: '/admin/pos-kassa',
-          hideForRestaurant: true,          // restoranda: Restoran > Buyurtmalar (zal)
           roles: ROLE_GROUPS.SALES,
           icon: <ShoppingBag className="w-[18px] h-[18px]" />,
         },
         {
           name: t('nav.promotions') || 'Aksiyalar & Chegirmalar',
           path: '/admin/promotions',
-          hideForRestaurant: true,          // restoranda: vaqt bo'yicha menyu, tug'ilgan kun va mijoz chegirmasi
           roles: ROLE_GROUPS.SALES,
           icon: <Tag className="w-[18px] h-[18px]" />,
         },
@@ -491,7 +367,6 @@ function buildNavGroups(t, alertsCount = 0, approvalsCount = 0) {
       primaryPath: '/admin/uzum-market',
       icon: <Store className="w-[20px] h-[20px]" />,
       feature: 'uzum_market',
-      hideForRestaurant: true,
       roles: ROLE_GROUPS.MANAGEMENT,
       links: [
         {
@@ -509,7 +384,6 @@ function buildNavGroups(t, alertsCount = 0, approvalsCount = 0) {
       primaryPath: '/admin/marketplace-agents',
       icon: <Store className="w-[20px] h-[20px]" />,
       feature: 'marketplace_agents',
-      hideForRestaurant: true,
       roles: ROLE_GROUPS.MANAGEMENT,
       links: [
         {
@@ -849,7 +723,6 @@ export default function AdminLayout() {
           {navGroups.map((group) => {
             if (!user) return null;
             if (group.feature && !features?.[group.feature]) return null;
-            if (group.hideForRestaurant && features?.restaurant) return null;
             // Guruh — kamida bitta havolasi ko'rinsagina (rol + huquq filtri havola darajasida)
             if (!group.links.some((l) => isNavLinkVisible(user, l, features))) return null;
 

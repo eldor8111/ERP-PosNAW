@@ -1,4 +1,4 @@
-import { useRef, useState, useEffect, useLayoutEffect, useCallback, useMemo, lazy, Suspense } from 'react';
+import { useRef, useState, useEffect, useLayoutEffect, useCallback, useMemo } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { loadXLSX, loadSaveAs } from '../../utils/excelLazy';
 import api from '../../api/axios';
@@ -27,9 +27,6 @@ import {
 import SizeMatrixModal from './products/SizeMatrixModal';
 import useCompanyFeatures from '../../hooks/useCompanyFeatures';
 // Restoran: taomlar, yarim tayyor, ingredientlar, tex kartalar, qo'shimchalar va sexlar shu sahifadagi "Menyu" tabida
-const RestaurantMenu = lazy(() => import('./restaurant/RestaurantMenu'));
-import { ImagePick, imgSrc } from './restaurant/ImagePick';
-import RecipeEditor from './products/RecipeEditor';
 import PharmacyProductModal, { SubstancePicker, CONTROL_CLASSES, DOSAGE_FORMS, emptyPack, packLevels, packPrices, packToUnits, packSummary } from '../../components/PharmacyProductModal';
 import {
   PHARMA_IMPORT_FIELDS, PHARMA_NUM_KEYS, cleanPharmaNum, pharmaMapHeader, pharmaImportPreview, downloadPharmacyTemplate,
@@ -153,14 +150,7 @@ function BranchPricesSection({ productId }) {
   );
 }
 
-// Restoran: mahsulot turlari (backend restaurant_menu.ITEM_KINDS) va birliklar (UNITS)
-const REST_KINDS = ['dish', 'goods', 'ingredient', 'semi', 'modifier'];
-const REST_UNITS = ['porsiya', 'dona', 'kg', 'g', 'l', 'ml'];
-const REST_DEFAULT_UNIT = { dish: 'porsiya', goods: 'dona', ingredient: 'kg', semi: 'kg' };
-const REST_KIND_CLS = {
-  dish: 'bg-blue-50 text-blue-700', goods: 'bg-slate-100 text-slate-700', ingredient: 'bg-amber-50 text-amber-800',
-  semi: 'bg-violet-50 text-violet-700', modifier: 'bg-emerald-50 text-emerald-700',
-};
+const imgSrc = u => (u && u.startsWith('/static') ? BASE_URL + u : u);
 
 export default function Products() {
   const { t } = useLang();
@@ -171,10 +161,9 @@ export default function Products() {
   const [printProducts, setPrintProducts] = useState(null);   // ommaviy shtrix-kod chop etish
   const [printLoading, setPrintLoading] = useState(false);
   const location = useLocation();
-  // ?tab=menu (eski /admin/restaurant/menu havolasi shu yerga yo'naltiriladi)
   const [activeTab, setActiveTab] = useState(() => {
     const q = new URLSearchParams(location.search).get('tab');
-    return ['products', 'menu', 'categories', 'binloc', 'marketplace'].includes(q) ? q : 'products';
+    return ['products', 'categories', 'binloc', 'marketplace'].includes(q) ? q : 'products';
   });
 
   /* products state */
@@ -349,14 +338,6 @@ export default function Products() {
   /* D2.2: dorixona rejimi — "Dori ma'lumotlari" formasi va ro'yxat filtrlari (oddiy korxonada ishlatilmaydi) */
   const features = useCompanyFeatures();
   const pharmacyOn = !!features?.pharmacy;
-  // Restoran korxonasi: mahsulot turi (taom, yarim tayyor, ingredient, tovar), sex; do'konga xos qismlar yashiriladi
-  const restOn = !!features?.restaurant;
-  const [filterKind, setFilterKind] = useState('');
-  const [stations, setStations] = useState([]);
-  useEffect(() => {
-    if (!restOn) return;
-    api.get('/restaurant/stations', { _silent: true }).then(r => setStations(r.data || [])).catch(() => setStations([]));
-  }, [restOn]);
   // P.2: "Dori qo'shish" / "Dorini tahrirlash" alohida oynasi: null | { product: null | {...} }
   const [pharmModal, setPharmModal] = useState(null);
   // Narxni yaxlitlash qadami (masalan 100 so'm) — faqat dorixona sozlamasi. Server pharmacy_settings ni oddiy do'konga
@@ -396,10 +377,9 @@ export default function Products() {
   const [seeding, setSeeding] = useState(false);
   const seedClothingCategories = async () => {
     try {
-      // restoranda kiyim-kechak emas, menyu bo'limlari (Salatlar, Gril, Ichimliklar ...)
-      if (!window.confirm(t(restOn ? 'product.confirmSeedRestaurant' : 'product.confirmSeedClothing'))) return;
+      if (!window.confirm(t('product.confirmSeedClothing'))) return;
       setSeeding(true);
-      const { data } = await api.post(restOn ? '/categories/seed-restaurant' : '/categories/seed-clothing');
+      const { data } = await api.post('/categories/seed-clothing');
       toast.success(data.message);
       loadCategories();
     } catch (e) {
@@ -520,7 +500,6 @@ export default function Products() {
     if (filterBranch) params.append('branch_id', filterBranch);
     if (filterMeasure) params.append('unit', filterMeasure); // o'lchov birligi filter
     if (filterStock) params.append('stock_status', filterStock); // ombor holati filter
-    if (restOn && filterKind) params.append('item_kind', filterKind); // restoran: mahsulot turi
     if (sortBy && sortOrder) {
       params.append('sort_by', sortBy);       // 'sale_price' | 'wholesale_price' | 'cost_price' | 'profit'
       params.append('sort_order', sortOrder); // 'asc' | 'desc'
@@ -550,7 +529,7 @@ export default function Products() {
       })
       .catch((err) => { if (seq === loadSeq.current) toast.error(err.response?.data?.detail || err.message || "Xatolik yuz berdi") })
       .finally(() => { if (seq === loadSeq.current) setLoading(false); });
-  }, [search, filterCat, filterStatus, filterWarehouse, filterBranch, filterMeasure, filterStock, sortBy, sortOrder, limit, page, loadBarcodeLimit, pharmacyOn, filterSubstance, filterManufacturer, filterRx, filterControl, restOn, filterKind]);
+  }, [search, filterCat, filterStatus, filterWarehouse, filterBranch, filterMeasure, filterStock, sortBy, sortOrder, limit, page, loadBarcodeLimit, pharmacyOn, filterSubstance, filterManufacturer, filterRx, filterControl]);
 
   // Filter yoki saralash o'zgarganda 1-sahifaga qaytish
   useEffect(() => { setPage(1); }, [search, filterCat, filterStatus, filterWarehouse, filterBranch, filterMeasure, filterStock, sortBy, sortOrder, limit, filterSubstance, filterManufacturer, filterRx, filterControl]);
@@ -571,7 +550,7 @@ export default function Products() {
     if (activeTab === 'categories') { loadCategories(); loadBinLocations(); }
     if (activeTab === 'marketplace') loadMarketplaceProducts();
     // esliet-disable-next-line react-hooks/exhaustive-deps
-  }, [activeTab, page, filterCat, filterStatus, filterWarehouse, filterBranch, filterMeasure, filterStock, sortBy, sortOrder, limit, loadMarketplaceProducts, pharmacyOn, filterSubstance, filterManufacturer, filterRx, filterControl, filterKind]);
+  }, [activeTab, page, filterCat, filterStatus, filterWarehouse, filterBranch, filterMeasure, filterStock, sortBy, sortOrder, limit, loadMarketplaceProducts, pharmacyOn, filterSubstance, filterManufacturer, filterRx, filterControl]);
 
   useEffect(() => {
     // birinchi ochilishda ro'yxatni yuqoridagi effekt yuklaydi (aks holda sahifa ikki marta yuklanardi)
@@ -627,8 +606,6 @@ export default function Products() {
     conversion_source_id: p.conversion?.source_product_id || '',
     conversion_source_name: p.conversion?.source_product_name || '',
     conversion_ratio: p.conversion?.ratio ?? 1,
-    item_kind: p.item_kind || 'goods',
-    station_id: p.station_id ? String(p.station_id) : '',
   });
 
   const emptyBoxCalc = { open: false, cost_price: '', sale_price: '', big_qty: '', mid_qty: '', stock_big: '' };
@@ -702,8 +679,7 @@ export default function Products() {
   };
 
   const openAdd = () => {
-    setForm({ ...emptyProduct, barcode: genBarcodeByFormat('ean8'),
-      ...(restOn ? { item_kind: 'dish', unit: 'porsiya', station_id: '' } : {}) });
+    setForm({ ...emptyProduct, barcode: genBarcodeByFormat('ean8') });
     setBoxCalc(emptyBoxCalc);
     setMxikCode('');
     setBarcodeInput('');
@@ -819,17 +795,11 @@ export default function Products() {
     return String(detail);
   };
 
-  // restoran: taom / yarim tayyor tarkibi (tex karta) shu formada; mahsulot saqlangach yoziladi
-  const recipeRef = useRef(null);
-
   const handleSave = async (e) => {
     e.preventDefault();
     if (!form.name?.trim()) { setError(t('product.enterNameError')); return; }
-    const recipe = restOn && ['dish', 'semi'].includes(form.item_kind) ? recipeRef.current : null;
-    if (recipe?.dirty && recipe.error) { setError(recipe.error); return; }
-    const restNoSale = restOn && ['ingredient', 'semi'].includes(form.item_kind);   // sotilmaydi
-    if (!form.barcode?.trim() && !restOn) { setError(t('product.enterBarcodeError')); return; }
-    if (!restNoSale && (form.sale_price === '' || form.sale_price === null || form.sale_price === undefined)) {
+    if (!form.barcode?.trim()) { setError(t('product.enterBarcodeError')); return; }
+    if (form.sale_price === '' || form.sale_price === null || form.sale_price === undefined) {
       setError(t('product.enterSalePriceError')); return;
     }
     // D2.2: dorixona rejimida MXIK kodi majburiy (oddiy korxonada tekshirilmaydi)
@@ -873,10 +843,6 @@ export default function Products() {
         requires_marking: !!form.requires_marking,
         product_type: effectiveType,
         price_currency_id: form.sale_price_cur ? Number(form.sale_price_cur) : null,
-        ...(restOn ? {
-          item_kind: form.item_kind || 'goods',
-          station_id: ['dish', 'goods'].includes(form.item_kind) && form.station_id ? Number(form.station_id) : null,
-        } : {}),
         variants: (form.product_type === 'variant' || form.product_type === 'parent' || (form.variants && form.variants.length > 0)) ? (form.variants || []).filter(v => v.size || v.color).map(v => ({
           ...v,
           cost_price: v.cost_price !== '' ? Number(v.cost_price) : null,
@@ -891,13 +857,6 @@ export default function Products() {
           _stock: undefined, _multiWh: undefined, _qty0: undefined,
         })) : undefined,
       };
-      if (restOn) {
-        // restoranda ulgurji narx, joylashuv, vazn va o'lcham ishlatilmaydi; sotilmaydigan turga narx 0
-        Object.assign(payload, { wholesale_price: null, bin_location: null, weight: null, dimensions: null, max_stock: null, brand: null,
-          product_type: 'stock', variants: undefined });
-        if (restNoSale) payload.sale_price = 0;
-        if (form.item_kind === 'dish') payload.cost_price = 0;
-      }
       const otherAttrs = Array.isArray(selected?.attributes)
         ? selected.attributes.filter(a => !a || a.key !== 'pack_config')
         : [];
@@ -915,21 +874,10 @@ export default function Products() {
         payload.initial_stock = form.initial_stock !== '' ? Number(form.initial_stock) : 0;
         payload.initial_warehouse_id = form.initial_warehouse_id ? Number(form.initial_warehouse_id) : undefined;
       }
-      let savedRes;
       if (modal === 'add') {
-        savedRes = await api.post('/products', payload);
+        await api.post('/products', payload);
       } else {
-        savedRes = await api.put(`/products/${selected.id}`, payload);
-      }
-      // tex karta: ingredientlar taomga biriktiriladi (sotilganda qoldig'idan ayriladi)
-      const savedId = savedRes?.data?.id || selected?.id;
-      if (recipe?.dirty && recipe.body.items.length && savedId) {
-        try {
-          await api.put(`/restaurant/menu/items/${savedId}/card`, recipe.body);
-          toast.success(tf('restRecipe.saved', 'Tarkib saqlandi'));
-        } catch (err) {
-          toast.error(`${tf('restRecipe.saveFailed', 'Tarkib saqlanmadi')}: ${err.response?.data?.detail || err.message}`);
-        }
+        await api.put(`/products/${selected.id}`, payload);
       }
       if (effectiveType === 'sell') {
         toast.success(t('product.componentSavedMsg', { name: form.conversion_source_name }));
@@ -1047,7 +995,6 @@ export default function Products() {
         sort_order: Number(catForm.sort_order),
         is_perishable: catForm.is_perishable || false,
       };
-      if (restOn && (catModal === 'edit' || catForm.image_url)) payload.image_url = catForm.image_url || '';
       if (catModal === 'add') await api.post('/categories', payload);
       else await api.put(`/categories/${catSelected.id}`, payload);
       closeCatModal();
@@ -1365,7 +1312,7 @@ export default function Products() {
       let warns = [];
       let whName = null;
       const CHUNK_SIZE = 500;
-      const whParam = (importWarehouseId ? `&warehouse_id=${importWarehouseId}` : '') + (restOn ? `&item_kind=${restBulkKind}` : '');
+      const whParam = (importWarehouseId ? `&warehouse_id=${importWarehouseId}` : '');
       // P.12: dorixonada bitta dorining partiya qatorlari bitta so'rovga tushadi (bo'lak guruh chegarasida kesiladi)
       const chunks = pharmacyOn ? pharmaChunks(payload, CHUNK_SIZE) : [];
       if (!pharmacyOn) for (let i = 0; i < payload.length; i += CHUNK_SIZE) chunks.push(payload.slice(i, i + CHUNK_SIZE));
@@ -1417,7 +1364,6 @@ export default function Products() {
   const [bulkResult, setBulkResult] = useState(null);
   const [bulkError, setBulkError] = useState('');
   const [bulkWarehouseId, setBulkWarehouseId] = useState('');
-  const [restBulkKind, setRestBulkKind] = useState('ingredient');   // restoran: ommaviy qo'shish va import turi
   // Ovoz bilan kiritish: har bir katak alohida aytiladi, keyingisiga o'zi o'tadi
   const bulkVoice = useBulkVoice({
     enabled: bulkAddOpen, rows: bulkRows, setRows: setBulkRows,
@@ -1613,7 +1559,6 @@ export default function Products() {
           unit: row.unit || 'dona',
           category_id: row.category_id ? Number(row.category_id) : null,
           product_type: 'stock',
-          ...(restOn ? { item_kind: restBulkKind } : {}),
           initial_stock: Number(row.initial_stock) || 0,
           initial_warehouse_id: Number(row.initial_stock) > 0 && bulkWarehouseId ? Number(bulkWarehouseId) : undefined,
           min_stock: Number(row.min_stock) || 0,
@@ -1866,7 +1811,7 @@ export default function Products() {
 
         <div className='flex flex-col ml-auto items-center sm:items-end gap-2 xl:gap-3'>
           <div className='flex gap-2 flex-wrap'>
-            {activeTab === 'menu' ? null : pharmacyOn && activeTab === 'products' ? (
+            {pharmacyOn && activeTab === 'products' ? (
               <>
                 {/* P.2: dorixona rejimida — asosiy tugma "Dori qo'shish", oddiy forma "Boshqa mahsulot" (kosmetika, gigiyena va h.k.) */}
                 <button
@@ -2068,18 +2013,12 @@ export default function Products() {
                   {t('product.excelExport')}
                 </button>
 
-                {restOn && (
-                  <button type="button" onClick={() => setActiveTab('menu')}
-                    className="cursor-pointer leading-none inline-flex items-center gap-1 sm:gap-2 px-2 xl:px-4 py-1 xl:py-2 bg-white hover:bg-slate-50 text-slate-700 text-[12px] xl:text-[15px] font-semibold rounded-md xl:rounded-lg transition-colors border border-slate-200">
-                    {tf('restProd.techCards', 'Tex kartalar')}
-                  </button>
-                )}
-                {!restOn && <button
+                <button
                   onClick={() => setScaleModalOpen(true)}
                   className="cursor-pointer leading-none inline-flex items-center gap-1 sm:gap-2 px-2 xl:px-4 py-1 xl:py-2 bg-orange-600 hover:bg-orange-500 text-white text-[12px] xl:text-[15px] font-semibold rounded-md xl:rounded-lg transition-colors border border-orange-200"
                 >
                   <Binary className='w-5 h-5' /> {t('product.scaleFileTitle')}
-                </button>}
+                </button>
 
                 {/* Shtrix-kodlar limiti ko'rsatkichi */}
                 {barcodeLimit && barcodeLimit.limit && (
@@ -2159,8 +2098,7 @@ export default function Products() {
 
           <div className="flex flex-wrap items-center">
             <div className="flex bg-slate-100 rounded-xl p-1 gap-1">
-              {(restOn ? [['products', t('product.title')], ['menu', tf('nav.restaurantMenu', 'Menyu va tex kartalar')], ['categories', t('product.categories')]]
-                : [['products', t('product.title')], ['categories', t('product.categories')], ['binloc', t('product.locations')], ['marketplace', 'Agentlar tovarlari']]).map(([key, label]) => (
+              {([['products', t('product.title')], ['categories', t('product.categories')], ['binloc', t('product.locations')], ['marketplace', 'Agentlar tovarlari']]).map(([key, label]) => (
                 <button key={key} onClick={() => setActiveTab(key)}
                   className={`px-2 md:px-4 leadingno cursor-pointer xl:py-1.5 py-1 rounded-lg text-[13px] xl:text-[15px] font-medium transition-all ${activeTab === key ? 'bg-white text-blue-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}>
                   {label}
@@ -2183,12 +2121,6 @@ export default function Products() {
         </div>
       </div>
 
-      {/* ── RESTORAN MENYUSI: taomlar, tex kartalar, qo'shimchalar, sexlar ── */}
-      {activeTab === 'menu' && restOn && (
-        <Suspense fallback={<div className="py-10 text-center text-slate-400 text-sm">...</div>}>
-          <RestaurantMenu embedded />
-        </Suspense>
-      )}
 
       {/* ── PRODUCTS TAB ─────────────────────────────── */}
       {activeTab === 'products' && (
@@ -2207,13 +2139,6 @@ export default function Products() {
               />
             </div>
 
-            {restOn && (
-              <select value={filterKind} onChange={e => { setFilterKind(e.target.value); setPage(1); }}
-                className="w-full sm:w-auto min-w-[170px] px-2 py-1 xl:px-3 xl:py-2.5 rounded-lg border border-slate-200 text-[14px] xl:text-[16px] bg-white text-slate-900 outline-none focus:border-blue-500 shadow-xs">
-                <option value="">{tf('restProd.allKinds', 'Barcha turlar')}</option>
-                {REST_KINDS.map(k => <option key={k} value={k}>{tf(`restProd.kind_${k}`, k)}</option>)}
-              </select>
-            )}
 
             {/* 2. KATEGORIYALAR LISTBOX */}
             <div className="w-full sm:w-auto min-w-[180px] flex-1 sm:flex-none">
@@ -2623,9 +2548,7 @@ export default function Products() {
                             className="w-3 h-3 xl:w-4 xl:h-4 text-blue-600 rounded border-slate-300 focus:ring-blue-500 cursor-pointer"
                           />
                         </th>
-                        {(restOn
-                          ? [t('product.thRowNum'), t('product.thImage'), t('product.thProduct'), tf('restProd.thKind', 'Turi'), t('product.category'), t('product.thUnit'), t('product.thCost'), tf('restProd.thPrice', 'Sotuv narxi'), t('product.stock'), t('common.status'), '']
-                          : [t('product.thRowNum'), t('product.thImage'), t('product.thProduct'), ...(pharmacyOn ? [tf('pharmaProduct.colSubstance', 'Modda'), tf('pharmaProduct.colManufacturer', 'Ishlab chiqaruvchi')] : []), t('product.category'), t('product.thUnit'), t('product.thCost'), t('product.thWholesale'), t('product.thRetail'), t('product.stock'), t('common.status'), '']).map(h => (
+                        {([t('product.thRowNum'), t('product.thImage'), t('product.thProduct'), ...(pharmacyOn ? [tf('pharmaProduct.colSubstance', 'Modda'), tf('pharmaProduct.colManufacturer', 'Ishlab chiqaruvchi')] : []), t('product.category'), t('product.thUnit'), t('product.thCost'), t('product.thWholesale'), t('product.thRetail'), t('product.stock'), t('common.status'), '']).map(h => (
                           <th key={h} className="py-3 text-left text-[10px] xl:text-[12px] font-bold text-slate-500 uppercase tracking-wider whitespace-nowrap overflow-hidden">{h}</th>
                         ))}
                       </tr>
@@ -2719,36 +2642,20 @@ export default function Products() {
                                 {p.pharma?.manufacturer || <span className="text-slate-300">—</span>}
                               </td>
                             )}
-                            {restOn && (
-                              <td className="px-2 py-3">
-                                <span className={`inline-flex px-2 py-1 text-[11px] font-semibold rounded-md ${REST_KIND_CLS[p.item_kind] || 'bg-slate-100 text-slate-600'}`}>
-                                  {tf(`restProd.kind_${p.item_kind || 'goods'}`, p.item_kind || 'goods')}
-                                </span>
-                              </td>
-                            )}
                             <td className="px-2 py-3 text-xs text-slate-600 font-medium truncate">{catName(p.category_id, p.category_name)}</td>
                             <td className="py-3">
                               <span className="inline-flex px-2 py-1 bg-slate-100 text-slate-700 text-xs font-semibold rounded-md">{p.unit}</span>
                             </td>
                             <td className="px-2 py-3 text-xs text-slate-500 font-medium">
-                              {restOn && (p.item_kind === 'dish' || p.item_kind === 'semi') ? (
-                                p.has_card ? (
-                                  <>
-                                    <div>{fmt(p.unit_cost)} so'm</div>
-                                    {p.food_cost_pct != null && <div className={`text-[11px] font-semibold ${p.food_cost_pct > (features?.restaurant_settings?.food_cost_alert_pct ?? 35) ? 'text-rose-600' : 'text-emerald-600'}`}>{tf('restProd.foodCost', 'Food cost')} {p.food_cost_pct}%</div>}
-                                  </>
-                                ) : <button type="button" onClick={() => setActiveTab('menu')} className="text-[11px] font-semibold text-amber-700 underline">{tf('restProd.noCard', "Tex karta yo'q")}</button>
-                              ) : (
-                                <>{fmt(p.cost_price)} {p.cost_currency === 'UZS' ? "so'm" : p.cost_currency === "USD" ? "$" : (p.cost_currency || "so'm")}</>
-                              )}
+                              <>{fmt(p.cost_price)} {p.cost_currency === 'UZS' ? "so'm" : p.cost_currency === "USD" ? "$" : (p.cost_currency || "so'm")}</>
                             </td>
-                            {!restOn && <td className="px-2 py-3 text-xs text-slate-500">
+                            <td className="px-2 py-3 text-xs text-slate-500">
                               {p.wholesale_price ? (
                                 <>
                                   {fmt(p.wholesale_price)} {p.wholesale_currency === 'UZS' ? "so'm" : p.wholesale_currency === "USD" ? "$" : (p.wholesale_currency || p.sale_currency || "so'm")}
                                 </>
                               ) : <span className="text-slate-300">—</span>}
-                            </td>}
+                            </td>
                             <td className="py-3">
                               <span className="text-[12px] xl:text-[14px] font-black text-slate-900">
                                 {fmt(p.sale_price)}
@@ -2756,9 +2663,6 @@ export default function Products() {
                               <span className="text-xs text-slate-400 ml-0.5">{p.sale_currency === 'UZS' ? "so'm" : p.sale_currency === "USD" ? "$" : (p.sale_currency || "so'm")}</span>
                             </td>
                             <td className="px-2 py-3">
-                              {restOn && (p.item_kind === 'dish' || p.item_kind === 'modifier') ? (
-                                <span className="text-[11px] text-slate-400">{tf('restProd.noStock', "qoldiqsiz (tex karta)")}</span>
-                              ) : (
                               <div className="flex flex-col gap-1">
                                 {/* Jami qoldiq */}
                                 <span className={`text-[12px] xl:text-[14px] font-black ${Number(p.stock_quantity) <= 0 ? 'text-red-500' :
@@ -2795,7 +2699,6 @@ export default function Products() {
                                   </div>
                                 )}
                               </div>
-                              )}
                             </td>
 
                             <td className="py-3 text-[12px]"><StatusBadge status={p.status} /></td>
@@ -2899,7 +2802,7 @@ export default function Products() {
           </div>
 
           {/* 📊 Value Stats Grid - Premium Design */}
-          <div className={`grid grid-cols-1 ${restOn ? 'sm:grid-cols-2' : 'sm:grid-cols-3'} gap-3 md:gap-5 my-4 md:my-8`}>
+          <div className={`grid grid-cols-1 sm:grid-cols-3 gap-3 md:gap-5 my-4 md:my-8`}>
 
             {/* Chakana Narxi Stats */}
             <div className="relative group overflow-hidden bg-white rounded-2xl border border-slate-200 p-3 md:p-5 shadow-sm hover:shadow-md transition-all duration-300">
@@ -2933,7 +2836,7 @@ export default function Products() {
             </div>
 
             {/* Ulgurji Narxi Stats */}
-            {!restOn && <div className="relative group overflow-hidden bg-white rounded-2xl border border-slate-200 p-3 md:p-5 shadow-sm hover:shadow-md transition-all duration-300">
+            <div className="relative group overflow-hidden bg-white rounded-2xl border border-slate-200 p-3 md:p-5 shadow-sm hover:shadow-md transition-all duration-300">
               <div className="absolute top-0 right-0 p-4 opacity-10 group-hover:opacity-20 transition-opacity">
                 <BarChart3 size={80} className="text-emerald-60 scale-55 md:scale-70 xl:scale-100 rotate-12" />
               </div>
@@ -2961,7 +2864,7 @@ export default function Products() {
                 </div>
               </div>
               <div className="absolute bottom-0 left-0 w-full h-0.5 md:h-1 bg-emerald-500/20 group-hover:h-1 md:group-hover:h-1.5 transition-all" />
-            </div>}
+            </div>
 
             {/* Kirim Narxi Stats */}
             <div className="relative group overflow-hidden bg-white rounded-2xl border border-slate-200 p-3 md:p-5 shadow-sm hover:shadow-md transition-all duration-300">
@@ -3036,8 +2939,7 @@ export default function Products() {
                   Barchasini o'chirish ({categories.length})
                 </button>
               )}
-              {/* Mir-maza marketplace kategoriyalari faqat agentlar integratsiyasi yoqilgan do'konda (restoranda kerak emas) */}
-              {features?.marketplace_agents && !restOn && <button
+              {features?.marketplace_agents && <button
                 onClick={syncMirmazaCategories}
                 disabled={syncingMirmaza}
                 className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[13px] sm:text-sm font-bold rounded-xl transition-all shadow-sm active:scale-[0.98] disabled:opacity-50"
@@ -3052,7 +2954,7 @@ export default function Products() {
                 className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-[13px] sm:text-sm font-bold rounded-xl transition-all shadow-sm active:scale-[0.98] disabled:opacity-50"
               >
                 <Layers size={18} />
-                {seeding ? t('product.syncing') : t(restOn ? 'product.loadRestaurantCategories' : 'product.loadDefaultCategories')}
+                {seeding ? t('product.syncing') : t('product.loadDefaultCategories')}
               </button>
               <button onClick={openAddCat}
                 className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-[13px] sm:text-sm font-bold rounded-xl transition-all shadow-sm active:scale-[0.98]">
@@ -3183,9 +3085,7 @@ export default function Products() {
                               ) : (
                                 <div className="w-5" />
                               )}
-                              {restOn && c.image_url
-                                ? <img src={imgSrc(c.image_url)} alt="" className="w-8 h-8 rounded-lg object-cover shrink-0" loading="lazy" />
-                                : <FolderOpen size={17} className="text-blue-600 shrink-0" />}
+                              <FolderOpen size={17} className="text-blue-600 shrink-0" />
                               <span className="text-[13px] sm:text-sm font-bold text-slate-800">{c.name}</span>
                               {c._childrenCount > 0 && (
                                 <span className="ml-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-100">
@@ -3618,26 +3518,9 @@ export default function Products() {
               {/* ── LEFT: main info (2/3) ── */}
               <div className="md:col-span-2 space-y-5">
 
-                {/* --- RESTORAN: MAHSULOT TURI --- */}
-                {restOn && (
-                  <div className="space-y-2">
-                    <div className="bg-slate-50 p-1.5 lg:p-2 rounded-lg border border-slate-200 grid grid-cols-2 sm:grid-cols-4 gap-2">
-                      {['dish', 'goods', 'ingredient', 'semi'].map(k => (
-                        <button key={k} type="button"
-                          onClick={() => setForm(f => ({ ...f, item_kind: k, unit: REST_DEFAULT_UNIT[k] && modal === 'add' ? REST_DEFAULT_UNIT[k] : f.unit }))}
-                          className={`px-3 py-2 lg:py-3 rounded-lg text-xs md:text-sm font-bold transition-all ${form.item_kind === k
-                            ? 'bg-white text-blue-700 shadow-sm border border-slate-200/60 ring-1 ring-blue-500/10'
-                            : 'text-slate-500 hover:bg-slate-100 hover:text-slate-700 border border-transparent'}`}>
-                          {tf(`restProd.kind_${k}`, k)}
-                        </button>
-                      ))}
-                    </div>
-                    <p className="text-xs text-slate-500">{tf(`restProd.kindHint_${form.item_kind || 'goods'}`, '')}</p>
-                  </div>
-                )}
 
                 {/* --- PRODUCT TYPE TOGGLE --- */}
-                {!restOn && <div className="bg-slate-50 p-1.5 lg:p-2 rounded-lg border border-slate-200 flex flex-col sm:flex-row gap-2">
+                <div className="bg-slate-50 p-1.5 lg:p-2 rounded-lg border border-slate-200 flex flex-col sm:flex-row gap-2">
                   <button
                     type="button"
                     onClick={() => {
@@ -3695,7 +3578,7 @@ export default function Products() {
                     <svg className="w-5 h-5 opacity-80" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M20.25 14.25v2.25a2.25 2.25 0 01-2.25 2.25h-12a2.25 2.25 0 01-2.25-2.25v-2.25M16.5 9.75l-4.5-4.5m0 0L7.5 9.75m4.5-4.5v13.5" /></svg>
                     {t('product.typeRawMaterial')}
                   </button>
-                </div>}
+                </div>
 
                 {/* Tarkibiy mahsulot (Virtual) UI */}
                 {form.product_type === 'sell' && (
@@ -3863,7 +3746,7 @@ export default function Products() {
                       <svg className="w-5 h-5 text-blue-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
                       {t('product.pricesAndProfitTitle')}
                     </h4>
-                    {form.product_type !== 'sell' && !restOn && (
+                    {form.product_type !== 'sell' && (
                       <button
                         type="button"
                         onClick={() => setBoxCalc(b => ({ ...b, open: !b.open }))}
@@ -3881,7 +3764,7 @@ export default function Products() {
                   </div>
 
                   {/* Quti / karobka bo'yicha hisoblash (faqat tugma bosilganda ochiladi) */}
-                  {form.product_type !== 'sell' && !restOn && boxCalc.open && (() => {
+                  {form.product_type !== 'sell' && boxCalc.open && (() => {
                     const bpk = { ...emptyPack, big_qty: boxCalc.big_qty ?? '', mid_qty: boxCalc.mid_qty ?? '' };
                     const bL = packLevels(bpk);
                     const bPr = bL.top && boxCalc.sale_price ? packPrices(bpk, boxCalc.sale_price, packRound) : null;
@@ -3969,14 +3852,9 @@ export default function Products() {
                   {/* Prices — each field has its own currency dropdown */}
                   <div className="space-y-4">
                     {/* Row 1: Tan + Ulgurji */}
-                    {restOn && form.item_kind === 'dish' && (
-                      <p className="text-xs text-slate-600 bg-white border border-slate-200 rounded-lg px-3 py-2">
-                        {tf('restProd.dishCostHint2', "Taom tannarxi tarkibidan hisoblanadi: quyidagi Tarkib bo'limida ingredientlarni biriktiring.")}
-                      </p>
-                    )}
-                    <div className={`grid grid-cols-1 ${restOn ? '' : 'sm:grid-cols-2'} gap-4`}>
+                    <div className={`grid grid-cols-1 sm:grid-cols-2 gap-4`}>
                       {/* Tan narxi */}
-                      {!(restOn && form.item_kind === 'dish') && <div>
+                      <div>
                         <label className="block text-sm font-semibold text-slate-600 mb-1.5">{t('product.costPriceLabel')}</label>
                         <div className="flex rounded-lg border border-slate-200 focus-within:ring-2 focus-within:ring-blue-500 bg-white shadow-sm">
                           <input type="text" inputMode="decimal"
@@ -3996,10 +3874,10 @@ export default function Products() {
                             <p className="text-xs text-amber-600 mt-1.5 font-medium">≈ {fmt(Math.round(Number(form.cost_price) * Number(cur.rate)))} {t('common.sum')}</p>
                           ) : null;
                         })()}
-                      </div>}
+                      </div>
 
                       {/* Ulgurji narxi */}
-                      {!restOn && <div>
+                      <div>
                         <label className="block text-sm font-semibold text-slate-600 mb-1.5">{t('product.wholesalePriceLabel')}</label>
                         <div className="flex rounded-lg border border-slate-200 focus-within:ring-2 focus-within:ring-blue-500 bg-white shadow-sm">
                           <input type="text" inputMode="decimal"
@@ -4019,14 +3897,14 @@ export default function Products() {
                             <p className="text-xs text-amber-600 mt-1.5 font-medium">≈ {fmt(Math.round(Number(form.wholesale_price) * Number(cur.rate)))} {t('common.sum')}</p>
                           ) : null;
                         })()}
-                      </div>}
+                      </div>
                     </div>
 
                     {/* Row 2: Chakana (full width — most important price) */}
-                    {!(restOn && ['ingredient', 'semi'].includes(form.item_kind)) && <div>
+                    <div>
                       <label className="block text-sm font-semibold text-slate-600 mb-1.5">
-                        {restOn ? tf('restProd.salePrice', 'Sotuv narxi (menyu narxi)') : t('product.retailPriceLabel')} <span className="text-red-500">*</span>
-                        {!restOn && <span className="ml-2 text-xs font-normal text-slate-400">{t('product.mainSalePrice')}</span>}
+                        {t('product.retailPriceLabel')} <span className="text-red-500">*</span>
+                        <span className="ml-2 text-xs font-normal text-slate-400">{t('product.mainSalePrice')}</span>
                       </label>
                       <div className={`flex rounded-lg border focus-within:ring-2 focus-within:ring-blue-500 bg-white shadow-sm ${(form.sale_price === '' || form.sale_price === null) && error ? 'border-red-400 ring-1 ring-red-400' : 'border-slate-300'
                         }`}>
@@ -4047,7 +3925,7 @@ export default function Products() {
                           <p className="text-sm text-blue-600 mt-2 font-bold">≈ {fmt(Math.round(Number(form.sale_price) * Number(cur.rate)))} {t('common.sum')}</p>
                         ) : null;
                       })()}
-                    </div>}
+                    </div>
                   </div>
 
                   {/* UZS preview & Margin hint combined */}
@@ -4076,11 +3954,6 @@ export default function Products() {
                   )}
                 </div>
 
-                {/* Restoran: taom / yarim tayyor tarkibi (yangi va tahrirlanayotgan mahsulotda) */}
-                {restOn && ['dish', 'semi'].includes(form.item_kind) && (
-                  <RecipeEditor key={modal === 'edit' ? `e${selected?.id}` : 'new'} productId={modal === 'edit' ? selected?.id : null}
-                    kind={form.item_kind} unit={form.unit} salePrice={form.sale_price} stateRef={recipeRef} tf={tf} />
-                )}
 
                 {/* T4.3: filial narxlari (faqat tahrirda, rahbariyat uchun) */}
                 {modal === 'edit' && selected?.id && form.product_type !== 'sell' && BRANCH_PRICE_ROLES.includes(String(authUser?.role?.value ?? authUser?.role ?? '')) && (
@@ -4088,7 +3961,7 @@ export default function Products() {
                 )}
 
                 {/* Stock (Yuqoriga ko'chirildi) */}
-                {form.product_type !== 'sell' && !(restOn && ['dish', 'modifier'].includes(form.item_kind)) && (
+                {form.product_type !== 'sell' && (
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
                     {modal === 'add' && (
                       <>
@@ -4143,25 +4016,25 @@ export default function Products() {
                         onChange={e => setForm({ ...form, min_stock: e.target.value.replace(/[^0-9.]/g, '') })}
                         placeholder="0" />
                     </Field>
-                    {!restOn && <Field label={t('product.maxStock')}>
+                    <Field label={t('product.maxStock')}>
                       <input type="text" inputMode="decimal" className={`${inputCls} text-base`}
                         value={form.max_stock}
                         onChange={e => setForm({ ...form, max_stock: e.target.value.replace(/[^0-9.]/g, '') })}
                         placeholder={t('product.maxStockPlaceholder')} />
-                    </Field>}
+                    </Field>
                     {modal !== 'add' && <div />}
                   </div>
                 )}
 
                 {/* Brand */}
-                {!restOn && <Field label={t('product.brandLabel')} hint={t('product.brandHint')}>
+                <Field label={t('product.brandLabel')} hint={t('product.brandHint')}>
                   <input
                     className={inputCls}
                     value={form.brand}
                     onChange={e => setForm({ ...form, brand: e.target.value })}
                     placeholder={t('product.brandPlaceholder')}
                   />
-                </Field>}
+                </Field>
 
                 {/* Barcode + SKU + Kod */}
                 <div className="space-y-3">
@@ -4181,7 +4054,7 @@ export default function Products() {
                       </div>
                     </div>
 
-                    {isScaleUnit(form.unit) && !restOn && (
+                    {isScaleUnit(form.unit) && (
                       <div className="w-full">
                         <Field label={tf('product.pluCode', 'PLU kodi (1-99999)')} hint={tf('product.pluHint', "Tarozi kodi; bo'sh qoldirilsa avtomatik beriladi")}>
                           <input className={`${inputCls} font-mono`} type="number" inputMode="numeric" min={1} max={99999}
@@ -4192,7 +4065,7 @@ export default function Products() {
                     )}
 
                     <div className="sm:col-span-6 w-full">
-                      <Field label={t('product.primaryBarcodeLabel')} required={!restOn}>
+                      <Field label={t('product.primaryBarcodeLabel')} required>
                         <div className="flex gap-2">
                           <select
                             className="px-2 py-3 border border-slate-200 rounded-lg text-xs font-semibold bg-wxhite focus:outline-none focus:ring-2 focus:ring-blue-500 text-slate-700 shrink-0"
@@ -4404,18 +4277,9 @@ export default function Products() {
                   />
                 </Field>
 
-                {/* Restoran: sex (oshxona tiketi va KDS shu sexga) */}
-                {restOn && ['dish', 'goods'].includes(form.item_kind) && (
-                  <Field label={tf('restProd.station', 'Sex')} hint={tf('restProd.stationHint', "Bo'sh: kategoriya sexi. Oshxona tiketi va oshxona ekrani shu sexga chiqadi")}>
-                    <select className={inputCls} value={form.station_id || ''} onChange={e => setForm({ ...form, station_id: e.target.value })}>
-                      <option value="">{tf('restProd.stationAuto', 'Kategoriya bo\'yicha')}</option>
-                      {stations.filter(st => st.is_active !== false).map(st => <option key={st.id} value={st.id}>{st.name}</option>)}
-                    </select>
-                  </Field>
-                )}
 
                 {/* Bin location */}
-                {!restOn && <Field label={t('product.binLocationLabel')} hint={t('product.binLocationHint')}>
+                <Field label={t('product.binLocationLabel')} hint={t('product.binLocationHint')}>
                   <div className="flex gap-2">
                     <select className={`${inputCls} flex-1`} value={form.bin_location}
                       onChange={e => setForm({ ...form, bin_location: e.target.value })}>
@@ -4432,10 +4296,10 @@ export default function Products() {
                       </svg>
                     </button>
                   </div>
-                </Field>}
+                </Field>
 
                 {/* Weight + Dimensions */}
-                {!restOn && <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-2 gap-3">
                   <Field label={t('product.weight')}>
                     <input type="text" inputMode="decimal" className={inputCls}
                       value={form.weight}
@@ -4446,7 +4310,7 @@ export default function Products() {
                     <input className={inputCls} value={form.dimensions}
                       onChange={e => setForm({ ...form, dimensions: e.target.value })} placeholder="UxBxH" />
                   </Field>
-                </div>}
+                </div>
 
                 {/* Status */}
                 <Field label={t('admin.dict.status') || 'Holat'}>
@@ -4478,10 +4342,9 @@ export default function Products() {
                   <Field label={t('product.unit')}>
                     <select className={inputCls} value={form.unit}
                       onChange={e => setForm({ ...form, unit: e.target.value })}>
-                      {(restOn ? REST_UNITS : ['dona', 'kg', 'litr', 'metr']).map(u => (
+                      {['dona', 'kg', 'litr', 'metr'].map(u => (
                         <option key={u} value={u}>{u}</option>
                       ))}
-                      {restOn && form.unit && !REST_UNITS.includes(form.unit) && <option value={form.unit}>{form.unit}</option>}
                     </select>
                   </Field>
                 </div>
@@ -4507,11 +4370,6 @@ export default function Products() {
       {catModal && (
         <Modal title={catModal === 'add' ? t('product.newCategory') : t('product.editCategory')} onClose={closeCatModal} size="sm" z="z-60">
           <form onSubmit={handleSaveCat} className="p-6 space-y-4">
-            {restOn && (
-              <Field label={t('restMenu.categoryImage')}>
-                <ImagePick value={catForm.image_url || ''} onChange={v => setCatForm(f => ({ ...f, image_url: v }))} t={t} />
-              </Field>
-            )}
             <Field label={t('product.categoryName')} required>
               <input required className={inputCls} value={catForm.name}
                 onChange={e => setCatForm({ ...catForm, name: e.target.value })} placeholder={t('product.categoryNamePlaceholder')} />
@@ -4726,12 +4584,6 @@ export default function Products() {
             <div className="flex items-center flex-wrap justify-end gap-y-1 gap-x-2 xl:gap-3">
               {bulkVoice.button}
               <span className="text-[13px] xl:text-base text-slate-500 leading-none font-semibold">{bulkRows.length} {t('product.rowsCount')}</span>
-              {restOn && (
-                <select value={restBulkKind} onChange={e => setRestBulkKind(e.target.value)} title={tf('restProd.bulkKind', 'Turi')}
-                  className="h-9 xl:h-10 px-3 cursor-pointer border border-slate-200 rounded-lg xl:rounded-xl text-sm font-semibold bg-white text-slate-700">
-                  {['ingredient', 'goods', 'dish', 'semi'].map(k => <option key={k} value={k}>{tf('restProd.bulkKind', 'Turi')}: {tf(`restProd.kind_${k}`, k)}</option>)}
-                </select>
-              )}
               {warehouses.length > 0 && (
                 <div className="flex items-center gap-2">
                   <label className="text-sm hidden md:block font-semibold text-slate-500 whitespace-nowrap">{t('product.warehouseLabel')}:</label>
@@ -5378,12 +5230,6 @@ export default function Products() {
 
                 {/* Ombor tanlash + Skip rows counter */}
                 <div className="ml-auto flex items-center gap-2 xl:gap-3">
-                  {restOn && (
-                    <select value={restBulkKind} onChange={e => setRestBulkKind(e.target.value)}
-                      className="h-9 px-3 border border-slate-200 rounded-xl text-sm font-semibold bg-white text-slate-700">
-                      {['ingredient', 'goods', 'dish', 'semi'].map(k => <option key={k} value={k}>{tf('restProd.bulkKind', 'Turi')}: {tf(`restProd.kind_${k}`, k)}</option>)}
-                    </select>
-                  )}
                   {warehouses.length > 0 && (
                     <div className="flex items-center gap-2">
                       <svg className="w-4 h-4 text-blue-500 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-2 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" /></svg>

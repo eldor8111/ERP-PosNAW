@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect } from 'react'
-import { BrowserRouter, HashRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom'
+import { BrowserRouter, HashRouter, Routes, Route, Navigate } from 'react-router-dom'
 import { AuthProvider } from './context/AuthContext'
 import { BranchProvider } from './context/BranchContext'
 import PrivateRoute from './components/PrivateRoute'
@@ -9,7 +9,6 @@ import { Toaster } from 'react-hot-toast'
 import Login from './pages/Login'
 import AdminLayout from './components/AdminLayout'
 import FeatureGate from './components/FeatureGate'
-import useCompanyFeatures from './hooks/useCompanyFeatures'
 
 // Lazy-loaded pages — faqat kerak bo'lganda yuklanadi
 const Products        = lazy(() => import('./pages/admin/Products'))
@@ -48,29 +47,6 @@ const BranchPlans     = lazy(() => import('./pages/admin/BranchPlans'))  // T4.7
 const Approvals       = lazy(() => import('./pages/admin/Approvals'))  // T4.6
 const PaymentReconciliation = lazy(() => import('./pages/admin/PaymentReconciliation'))  // T3.18
 const PharmacyHub     = lazy(() => import('./pages/admin/PharmacyHub'))  // D4.6
-// R1: menyu Mahsulotlar sahifasining "Menyu va tex kartalar" tabida; eski manzil yo'naltiriladi (bo'lim hash'i saqlanadi)
-function MenuToProducts() {
-  const loc = useLocation()
-  return <Navigate to={`/admin/products?tab=menu${loc.hash || ''}`} replace />
-}
-const RestaurantFloor = lazy(() => import('./pages/admin/restaurant/RestaurantFloor'))  // R2
-const RestaurantOrders = lazy(() => import('./pages/admin/restaurant/RestaurantOrders'))  // R3
-const RestaurantReports = lazy(() => import('./pages/admin/restaurant/RestaurantReports'))  // 12-bo'lim
-const RestaurantKds = lazy(() => import('./pages/admin/restaurant/RestaurantKds'))  // R4.2
-const RestaurantPrintStation = lazy(() => import('./pages/admin/restaurant/RestaurantPrintStation'))  // R4.1
-const RestaurantStopList = lazy(() => import('./pages/admin/restaurant/RestaurantStopList'))  // R1.5
-const RestaurantProduction = lazy(() => import('./pages/admin/restaurant/RestaurantProduction'))  // R7.2
-const RestaurantFoodCost = lazy(() => import('./pages/admin/restaurant/RestaurantFoodCost'))  // R7.5
-const RestaurantReservations = lazy(() => import('./pages/admin/restaurant/RestaurantReservations'))  // R8.1
-const RestaurantDashboard = lazy(() => import('./pages/admin/restaurant/RestaurantDashboard'))  // bosh sahifa
-const RestaurantTerminals = lazy(() => import('./pages/admin/restaurant/RestaurantTerminals'))  // R6.1
-const RestaurantDelivery = lazy(() => import('./pages/admin/restaurant/RestaurantDelivery'))  // R8.2
-const RestaurantQr = lazy(() => import('./pages/admin/restaurant/RestaurantQr'))  // R8.3
-const RestaurantMenuPeriods = lazy(() => import('./pages/admin/restaurant/RestaurantMenuPeriods'))  // R1.6
-const QrMenu = lazy(() => import('./pages/QrMenu'))  // R8.3: stol QR menyusi (ochiq)
-const Kiosk = lazy(() => import('./pages/Kiosk'))  // fast-food: o'zi buyurtma berish kiosk
-const OrderBoard = lazy(() => import('./pages/OrderBoard'))  // fast-food: buyurtma raqami ekrani
-const WaiterApp = lazy(() => import('./pages/waiter/WaiterApp'))  // R6.1: ofitsiant plansheti (PIN bilan)
 const Tariflar        = lazy(() => import('./pages/admin/Tariflar'))
 const MarketplaceAgents = lazy(() => import('./pages/admin/MarketplaceAgents'))
 const UzumMarket        = lazy(() => import('./pages/admin/UzumMarket'))
@@ -101,8 +77,6 @@ const FINANCE_ROUTE_ROLES = [...ROLE_GROUPS.FINANCE_ACCESS, ROLES.SUPER_ADMIN]
 const MANAGEMENT_ROUTE_ROLES = [...ROLE_GROUPS.MANAGEMENT, ROLES.SUPER_ADMIN]
 // D4.6: Dorixona markazi — backend pharmacy_* routerlari bilan mos (admin/direktor/menejer/buxgalter/omborchi)
 const PHARMACY_ROUTE_ROLES = [...ROLE_GROUPS.OPS_ACCESS, ROLES.SUPER_ADMIN]
-// R1: restoran sahifalari (backend: restaurant_menu READ_ROLES)
-const RESTAURANT_ROUTE_ROLES = [...ROLE_GROUPS.WAREHOUSE_ACCESS, ROLES.ACCOUNTANT, ROLES.SUPER_ADMIN]
 
 // Sahifa almashinayotganda ko'rinadigan loading spinner
 function PageLoader() {
@@ -117,18 +91,7 @@ function PageLoader() {
 }
 
 function AdminIndex() {
-  // R0.4/R3: restoran korxonasi bosh sahifasi zal buyurtmalari (ulgurji sotuv ekrani restoranda yo'q)
-  const features = useCompanyFeatures()
-  if (features === null) return <PageLoader />
-  return <Navigate to={features.restaurant ? "restaurant/orders" : "sotuv"} replace />
-}
-
-// R0.4: savdoga xos sahifa restoran korxonasida ochilmaydi (eski havola yoki /admin/sotuv ga yo'naltirish bo'lsa)
-function RetailOnly({ children }) {
-  const features = useCompanyFeatures()
-  if (features === null) return <PageLoader />
-  if (features.restaurant) return <Navigate to="/admin/restaurant/orders" replace />
-  return children
+  return <Navigate to="sotuv" replace />
 }
 
 function DocsRedirect() {
@@ -156,13 +119,9 @@ export default function App() {
         <BranchProvider>
         <Routes>
           <Route path="/login" element={<Login />} />
-          <Route path="/waiter" element={<Suspense fallback={<PageLoader />}><WaiterApp /></Suspense>} />
           <Route path="/pos-login" element={<Suspense fallback={<PageLoader />}><PosLogin /></Suspense>} />
           <Route path="/register" element={<Suspense fallback={<PageLoader />}><RegisterCompany /></Suspense>} />
           <Route path="/shop" element={<Suspense fallback={<PageLoader />}><TelegramShop /></Suspense>} />
-          <Route path="/m/:token" element={<Suspense fallback={<PageLoader />}><QrMenu /></Suspense>} />
-          <Route path="/kiosk" element={<Suspense fallback={<PageLoader />}><Kiosk /></Suspense>} />
-          <Route path="/board" element={<Suspense fallback={<PageLoader />}><OrderBoard /></Suspense>} />
           <Route path="/courier-app" element={<Suspense fallback={<PageLoader />}><CourierApp /></Suspense>} />
 
           <Route path="/admin" element={
@@ -185,11 +144,11 @@ export default function App() {
             <Route path="customers/:customerId" element={<Suspense fallback={<PageLoader />}><CustomerDetail /></Suspense>} />
             <Route path="suppliers/:supplierId" element={<Suspense fallback={<PageLoader />}><SupplierDetail /></Suspense>} />
             <Route path="customers" element={<Suspense fallback={<PageLoader />}><Customers /></Suspense>} />
-            <Route path="distributors" element={<RetailOnly><FeatureGate feature="distribution"><Suspense fallback={<PageLoader />}><Customers key="distributors" initialTab="distributors" /></Suspense></FeatureGate></RetailOnly>} />
+            <Route path="distributors" element={<FeatureGate feature="distribution"><Suspense fallback={<PageLoader />}><Customers key="distributors" initialTab="distributors" /></Suspense></FeatureGate>} />
             <Route path="orders" element={<Navigate to="/admin/customers" replace />} />
-            <Route path="promotions" element={<RetailOnly><Suspense fallback={<PageLoader />}><Promotions /></Suspense></RetailOnly>} />
-            <Route path="sotuv" element={<RetailOnly><Suspense fallback={<PageLoader />}><UlgurjiSotuv /></Suspense></RetailOnly>} />
-            <Route path="pos-kassa" element={<RetailOnly><Suspense fallback={<PageLoader />}><PosKassa /></Suspense></RetailOnly>} />
+            <Route path="promotions" element={<Suspense fallback={<PageLoader />}><Promotions /></Suspense>} />
+            <Route path="sotuv" element={<Suspense fallback={<PageLoader />}><UlgurjiSotuv /></Suspense>} />
+            <Route path="pos-kassa" element={<Suspense fallback={<PageLoader />}><PosKassa /></Suspense>} />
             <Route path="pos-return" element={<Suspense fallback={<PageLoader />}><PosReturn /></Suspense>} />
             <Route path="operations" element={<Suspense fallback={<PageLoader />}><Operations /></Suspense>} />
             <Route path="settings" element={<PrivateRoute roles={MANAGEMENT_ROUTE_ROLES}><Suspense fallback={<PageLoader />}><Settings /></Suspense></PrivateRoute>} />
@@ -200,28 +159,12 @@ export default function App() {
             <Route path="agents" element={<Suspense fallback={<PageLoader />}><AgentsPage /></Suspense>} />
             <Route path="ombor" element={<Suspense fallback={<PageLoader />}><Ombor /></Suspense>} />
             {/* D4.6: Dorixona markazi — faqat pharmacy moduli yoqilgan korxonada */}
-            <Route path="restaurant/terminals" element={<PrivateRoute roles={ROLE_GROUPS.POS_ACCESS}><FeatureGate feature="restaurant"><Suspense fallback={<PageLoader />}><RestaurantTerminals /></Suspense></FeatureGate></PrivateRoute>} />
-            <Route path="restaurant/stop-list" element={<PrivateRoute roles={RESTAURANT_ROUTE_ROLES}><FeatureGate feature="restaurant"><Suspense fallback={<PageLoader />}><RestaurantStopList /></Suspense></FeatureGate></PrivateRoute>} />
-            <Route path="restaurant/production" element={<PrivateRoute roles={RESTAURANT_ROUTE_ROLES}><FeatureGate feature="restaurant"><Suspense fallback={<PageLoader />}><RestaurantProduction /></Suspense></FeatureGate></PrivateRoute>} />
-            <Route path="restaurant/food-cost" element={<PrivateRoute roles={RESTAURANT_ROUTE_ROLES}><FeatureGate feature="restaurant"><Suspense fallback={<PageLoader />}><RestaurantFoodCost /></Suspense></FeatureGate></PrivateRoute>} />
-            <Route path="restaurant/menu-periods" element={<PrivateRoute roles={RESTAURANT_ROUTE_ROLES}><FeatureGate feature="restaurant"><Suspense fallback={<PageLoader />}><RestaurantMenuPeriods /></Suspense></FeatureGate></PrivateRoute>} />
-            <Route path="restaurant/qr" element={<PrivateRoute roles={RESTAURANT_ROUTE_ROLES}><FeatureGate feature="restaurant"><Suspense fallback={<PageLoader />}><RestaurantQr /></Suspense></FeatureGate></PrivateRoute>} />
-            <Route path="restaurant/delivery" element={<PrivateRoute roles={RESTAURANT_ROUTE_ROLES}><FeatureGate feature="restaurant"><Suspense fallback={<PageLoader />}><RestaurantDelivery /></Suspense></FeatureGate></PrivateRoute>} />
-            <Route path="restaurant/reservations" element={<PrivateRoute roles={RESTAURANT_ROUTE_ROLES}><FeatureGate feature="restaurant"><Suspense fallback={<PageLoader />}><RestaurantReservations /></Suspense></FeatureGate></PrivateRoute>} />
-            <Route path="restaurant/dashboard" element={<PrivateRoute roles={RESTAURANT_ROUTE_ROLES}><FeatureGate feature="restaurant"><Suspense fallback={<PageLoader />}><RestaurantDashboard /></Suspense></FeatureGate></PrivateRoute>} />
-            <Route path="restaurant/print" element={<PrivateRoute roles={RESTAURANT_ROUTE_ROLES}><FeatureGate feature="restaurant"><Suspense fallback={<PageLoader />}><RestaurantPrintStation /></Suspense></FeatureGate></PrivateRoute>} />
-            <Route path="restaurant/kds" element={<PrivateRoute roles={RESTAURANT_ROUTE_ROLES}><FeatureGate feature="restaurant"><Suspense fallback={<PageLoader />}><RestaurantKds /></Suspense></FeatureGate></PrivateRoute>} />
-            <Route path="restaurant/reports" element={<PrivateRoute roles={[...ROLE_GROUPS.REPORTS_ACCESS, ROLES.SUPER_ADMIN]}><FeatureGate feature="restaurant"><Suspense fallback={<PageLoader />}><RestaurantReports /></Suspense></FeatureGate></PrivateRoute>} />
-            <Route path="restaurant/orders" element={<PrivateRoute roles={RESTAURANT_ROUTE_ROLES}><FeatureGate feature="restaurant"><Suspense fallback={<PageLoader />}><RestaurantOrders /></Suspense></FeatureGate></PrivateRoute>} />
-            <Route path="restaurant/floor" element={<PrivateRoute roles={RESTAURANT_ROUTE_ROLES}><FeatureGate feature="restaurant"><Suspense fallback={<PageLoader />}><RestaurantFloor /></Suspense></FeatureGate></PrivateRoute>} />
-            {/* Menyu va tex kartalar endi Mahsulotlar sahifasida (bitta joy): eski havola u yerga olib boradi */}
-            <Route path="restaurant/menu" element={<MenuToProducts />} />
-            <Route path="pharmacy" element={<PrivateRoute roles={PHARMACY_ROUTE_ROLES}><RetailOnly><FeatureGate feature="pharmacy"><Suspense fallback={<PageLoader />}><PharmacyHub /></Suspense></FeatureGate></RetailOnly></PrivateRoute>} />
-            <Route path="production" element={<RetailOnly><FeatureGate feature="manufacturing"><Suspense fallback={<PageLoader />}><Production /></Suspense></FeatureGate></RetailOnly>} />
+            <Route path="pharmacy" element={<PrivateRoute roles={PHARMACY_ROUTE_ROLES}><FeatureGate feature="pharmacy"><Suspense fallback={<PageLoader />}><PharmacyHub /></Suspense></FeatureGate></PrivateRoute>} />
+            <Route path="production" element={<FeatureGate feature="manufacturing"><Suspense fallback={<PageLoader />}><Production /></Suspense></FeatureGate>} />
             {/* T1.19: audit jurnali — faqat admin/director (+ super_admin) */}
             <Route path="audit-logs" element={<PrivateRoute roles={[...ROLE_GROUPS.MANAGEMENT, ROLES.SUPER_ADMIN]}><Suspense fallback={<PageLoader />}><AuditLogs /></Suspense></PrivateRoute>} />
-            <Route path="logistics" element={<RetailOnly><FeatureGate feature="distribution"><Suspense fallback={<PageLoader />}><Logistics /></Suspense></FeatureGate></RetailOnly>} />
-            <Route path="sfa" element={<RetailOnly><FeatureGate feature="distribution"><Suspense fallback={<PageLoader />}><SFA /></Suspense></FeatureGate></RetailOnly>} />
+            <Route path="logistics" element={<FeatureGate feature="distribution"><Suspense fallback={<PageLoader />}><Logistics /></Suspense></FeatureGate>} />
+            <Route path="sfa" element={<FeatureGate feature="distribution"><Suspense fallback={<PageLoader />}><SFA /></Suspense></FeatureGate>} />
             <Route path="field-staff" element={<FeatureGate feature="distribution"><Suspense fallback={<PageLoader />}><SFA /></Suspense></FeatureGate>} />
             <Route path="filiallar" element={<PrivateRoute roles={MANAGEMENT_ROUTE_ROLES}><Suspense fallback={<PageLoader />}><Filiallar /></Suspense></PrivateRoute>} />
             {/* T4.7: filial savdo rejasi va reyting — hisobot rollari (backend: REPORT_ROLES) */}
@@ -231,8 +174,8 @@ export default function App() {
             {/* T3.18: to'lovlarni provayder ko'chirmasi bilan solishtirish — alohida sahifa (backend: RECON_ROLES) */}
             <Route path="payment-reconciliation" element={<PrivateRoute roles={[...ROLE_GROUPS.REPORTS_ACCESS, ROLES.SUPER_ADMIN]}><Suspense fallback={<PageLoader />}><div className="bg-white border border-slate-200 rounded-2xl shadow-sm m-4"><PaymentReconciliation /></div></Suspense></PrivateRoute>} />
             <Route path="tariflar" element={<Suspense fallback={<PageLoader />}><Tariflar /></Suspense>} />
-            <Route path="marketplace-agents" element={<PrivateRoute roles={ROLE_GROUPS.MANAGEMENT}><RetailOnly><FeatureGate feature="marketplace_agents"><Suspense fallback={<PageLoader />}><MarketplaceAgents /></Suspense></FeatureGate></RetailOnly></PrivateRoute>} />
-            <Route path="uzum-market" element={<PrivateRoute roles={MANAGEMENT_ROUTE_ROLES}><RetailOnly><FeatureGate feature="uzum_market"><Suspense fallback={<PageLoader />}><UzumMarket /></Suspense></FeatureGate></RetailOnly></PrivateRoute>} />
+            <Route path="marketplace-agents" element={<PrivateRoute roles={ROLE_GROUPS.MANAGEMENT}><FeatureGate feature="marketplace_agents"><Suspense fallback={<PageLoader />}><MarketplaceAgents /></Suspense></FeatureGate></PrivateRoute>} />
+            <Route path="uzum-market" element={<PrivateRoute roles={MANAGEMENT_ROUTE_ROLES}><FeatureGate feature="uzum_market"><Suspense fallback={<PageLoader />}><UzumMarket /></Suspense></FeatureGate></PrivateRoute>} />
             <Route path="ai-copilot" element={<Suspense fallback={<PageLoader />}><AICopilot /></Suspense>} />
             <Route path="ecode-ai" element={<Suspense fallback={<PageLoader />}><AICopilot /></Suspense>} />
             <Route path="ai" element={<Suspense fallback={<PageLoader />}><AICopilot /></Suspense>} />

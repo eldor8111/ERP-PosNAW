@@ -766,8 +766,6 @@ def list_companies(
             "is_trial": bool(c.is_trial),
             "days_left": days_left,
             "subscription_status": sub_status,
-            # R0.5: biznes turi
-            "business_type": getattr(c, "business_type", None) or "retail",
             # Modullar
             "modules": {
                 "pharmacy": bool(c.pharmacy_enabled or "pharmacy" in comp_pkgs),
@@ -926,10 +924,6 @@ def get_company_detail(company_id: int, db: Session = Depends(get_db), _: User =
         "is_active": company.is_active,
         "marketplace_agents_enabled": company.marketplace_agents_enabled,
         "uzum_market_enabled": bool(getattr(company, "uzum_market_enabled", False)),
-        # R0.5: biznes turi va restoran formati
-        "business_type": getattr(company, "business_type", None) or "retail",
-        "restaurant_format": ((company.restaurant_settings or {}).get("format")
-                              if getattr(company, "business_type", None) == "restaurant" else None),
         "created_at": str(company.created_at),
         "balance": float(company.balance or 0),
         "agent_id": company.agent_id,
@@ -1529,9 +1523,6 @@ class CompanyUpdate(BaseModel):
     is_active: Optional[bool] = None
     marketplace_agents_enabled: Optional[bool] = None
     uzum_market_enabled: Optional[bool] = None
-    # R0.5: biznes turini almashtirish ('retail' | 'restaurant') va restoran formati
-    business_type: Optional[str] = None
-    restaurant_format: Optional[str] = None
 
 @router.put("/companies/{company_id}")
 def update_company_super(
@@ -1544,13 +1535,6 @@ def update_company_super(
     c = db.query(Company).filter(Company.id == company_id).first()
     if not c:
         raise HTTPException(status_code=404, detail="Korxona topilmadi")
-    if payload.business_type is not None:
-        # R0.5: noto'g'ri tur/format hech narsa o'zgarmasdan 400
-        from app.services.restaurant import RESTAURANT, normalize_business_type, normalize_format
-        payload.business_type = normalize_business_type(payload.business_type)
-        if payload.business_type == RESTAURANT and payload.restaurant_format is not None:
-            payload.restaurant_format = normalize_format(payload.restaurant_format)
-
     import sqlalchemy.exc
     try:
         if payload.name is not None: c.name = str(payload.name)
@@ -1563,8 +1547,6 @@ def update_company_super(
         if payload.is_active is not None: c.is_active = payload.is_active
         if payload.marketplace_agents_enabled is not None: c.marketplace_agents_enabled = payload.marketplace_agents_enabled
         if payload.uzum_market_enabled is not None: c.uzum_market_enabled = payload.uzum_market_enabled
-        if payload.business_type is not None:
-            _change_business_type(db, c, payload.business_type, payload.restaurant_format, admin, request)
 
         db.commit()
         return {"ok": True, "message": "Korxona ma'lumotlari yangilandi"}
@@ -1577,25 +1559,6 @@ def update_company_super(
     except Exception as e:
         db.rollback()
         raise HTTPException(status_code=400, detail=f"Xatolik: {str(e)}")
-
-
-def _change_business_type(db: Session, c: Company, new_type: str, fmt: Optional[str], admin: User, request: Request) -> None:
-    """R0.5: korxona turini almashtirish. Restoranga o'tganda har bir faol filial tayyorlanadi (takroriy xavfsiz);
-    do'konga qaytganda restoran ma'lumotlari o'chirilmaydi, faqat yashiriladi."""
-    from app.core.audit import log_action
-    from app.services.restaurant import RESTAURANT, normalize_business_type, provision_restaurant
-    new_type = normalize_business_type(new_type)
-    old_type = c.business_type or "retail"
-    if new_type == old_type and not (new_type == RESTAURANT and fmt):
-        return
-    c.business_type = new_type
-    if new_type == RESTAURANT:
-        branches = db.query(Branch).filter(Branch.company_id == c.id, Branch.is_active == True).order_by(Branch.id).all()  # noqa: E712
-        for b in branches:
-            provision_restaurant(db, c, b, fmt)
-    log_action(db=db, action="BUSINESS_TYPE_CHANGE", entity_type="company", entity_id=c.id, user_id=admin.id,
-               old_values={"business_type": old_type}, new_values={"business_type": new_type, "format": fmt},
-               ip_address=request.client.host if request.client else None)
 
 
 @router.get("/companies/{company_id}/delete-preview")
@@ -1961,66 +1924,3 @@ def get_survey_results(
         "announcement": _ann_dict(ann),
         "results": results
     }
-
-
-# ── R9.1: Restoranlar bo'limi ─────────────────────────────────────
-
-@router.get("/restaurants")
-def list_restaurants(db: Session = Depends(get_db), _: User = Depends(require_super_admin)):
-    """Restoran korxonalari: format, filiallar, tarif va obuna, oxirgi faollik (chek ochilgan vaqt),
-    bugungi to'langan cheklar va tushum, hozir ochiq cheklar, faol ofitsiant planshetlari."""
-    from datetime import datetime, timezone
-    from app.models.restaurant import RestaurantTerminal
-    from app.models.restaurant_order import RestaurantOrder
-    from app.services.restaurant import restaurant_settings_of
-    from app.services.restaurant_reports import _utc_bounds
-    from app.services.document_numbers import tashkent_today
-    from app.services.restaurant_tariff import enabled_features
-
-    now = datetime.now(timezone.utc)
-    start, end = _utc_bounds(tashkent_today(), tashkent_today())
-    comps = (db.query(Company).options(joinedload(Company.tariff))
-             .filter(Company.business_type == "restaurant").order_by(Company.id).all())
-    ids = [c.id for c in comps] or [0]
-    branches = dict(db.query(Branch.company_id, func.count(Branch.id)).filter(Branch.company_id.in_(ids))
-                    .group_by(Branch.company_id).all())
-    last = dict(db.query(RestaurantOrder.company_id, func.max(RestaurantOrder.opened_at))
-                .filter(RestaurantOrder.company_id.in_(ids)).group_by(RestaurantOrder.company_id).all())
-    today = {cid: (n, total) for cid, n, total in db.query(
-        RestaurantOrder.company_id, func.count(RestaurantOrder.id), func.coalesce(func.sum(RestaurantOrder.total), 0))
-        .filter(RestaurantOrder.company_id.in_(ids), RestaurantOrder.status == "paid",
-                RestaurantOrder.closed_at >= start, RestaurantOrder.closed_at < end)
-        .group_by(RestaurantOrder.company_id).all()}
-    open_now = dict(db.query(RestaurantOrder.company_id, func.count(RestaurantOrder.id))
-                    .filter(RestaurantOrder.company_id.in_(ids), RestaurantOrder.status.in_(("open", "prechecked")))
-                    .group_by(RestaurantOrder.company_id).all())
-    terminals = dict(db.query(RestaurantTerminal.company_id, func.count(RestaurantTerminal.id))
-                     .filter(RestaurantTerminal.company_id.in_(ids), RestaurantTerminal.revoked_at.is_(None))
-                     .group_by(RestaurantTerminal.company_id).all())
-    out = []
-    for c in comps:
-        ends = c.subscription_ends_at
-        if ends is not None and ends.tzinfo is None:
-            ends = ends.replace(tzinfo=timezone.utc)
-        la = last.get(c.id)
-        n_today, sum_today = today.get(c.id, (0, 0))
-        t = c.tariff
-        out.append({
-            "id": c.id, "name": c.name, "org_code": c.org_code, "is_active": c.is_active,
-            "format": restaurant_settings_of(c).get("format"),
-            "branches": branches.get(c.id, 0),
-            "tariff_id": c.tariff_id, "tariff_name": t.name if t else None,
-            "tariff_type": (getattr(t, "business_type", None) or "retail") if t else None,
-            "is_trial": bool(c.is_trial),
-            "subscription_ends_at": ends.isoformat() if ends else None,
-            "subscription_active": bool(ends and ends > now),
-            "days_left": max(0, (ends - now).days) if ends and ends > now else 0,
-            "last_activity": (la.replace(tzinfo=timezone.utc) if la is not None and la.tzinfo is None else la).isoformat()
-            if la else None,
-            "today_checks": int(n_today or 0), "today_revenue": float(sum_today or 0),
-            "open_checks": int(open_now.get(c.id, 0)),
-            "waiter_devices": int(terminals.get(c.id, 0)),
-            "waiter_devices_limit": getattr(t, "max_waiter_devices", None) if t else None,
-            "features": enabled_features(db, c.id),
-        })
-    return out

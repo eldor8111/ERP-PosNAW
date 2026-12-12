@@ -1,6 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import api from '../api/axios';
-import useCompanyFeatures from '../hooks/useCompanyFeatures';
 import { useLang } from '../context/LangContext';
 import { closeKassaLabel, shiftKassaCloseMessage } from '../utils/shiftKassa';
 import toast from 'react-hot-toast';
@@ -27,25 +26,9 @@ export default function ShiftCloseModal({ shift, onClosed, onCancel }) {
   const [selectedCardWallet, setSelectedCardWallet] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  // R5.3: restoranda yopishdan oldin filialdagi ochiq cheklar ko'rsatiladi va tasdiq so'raladi
-  const features = useCompanyFeatures();
-  const isRestaurant = !!features?.restaurant;
-  const [rest, setRest] = useState(null);
-  const [ackOpen, setAckOpen] = useState(false);
-  useEffect(() => {
-    if (!isRestaurant || !shift?.id) return;
-    let alive = true;
-    api.get(`/shifts/${shift.id}/restaurant`, { _silent: true })
-      .then(r => { if (alive && r.data?.enabled) setRest(r.data); })
-      .catch(() => {});
-    return () => { alive = false; };
-  }, [isRestaurant, shift?.id]);
-  const openOrders = rest?.open_orders || [];
-  const needAck = openOrders.length > 0 && !ackOpen;
 
   const handleClose = async (e) => {
     e.preventDefault();
-    if (needAck) return;
     setSaving(true); setError('');
     try {
       const payload = {};
@@ -213,9 +196,6 @@ export default function ShiftCloseModal({ shift, onClosed, onCancel }) {
             <p className="text-xs text-slate-400">{t('shift.noHandoverWallets')}</p>
           )}
 
-          {openOrders.length > 0 && (
-            <OpenOrdersWarning orders={openOrders} total={rest.open_total} ack={ackOpen} onAck={setAckOpen} t={t} />
-          )}
 
           <label className="flex items-center gap-2.5 p-3 border border-slate-200 rounded-xl cursor-pointer select-none">
             <input type="checkbox" checked={closeKassa} onChange={e => setCloseKassa(e.target.checked)} className="w-4 h-4 accent-red-500" />
@@ -226,7 +206,7 @@ export default function ShiftCloseModal({ shift, onClosed, onCancel }) {
 
           <div className="flex gap-3 pt-1">
             <button type="button" onClick={onCancel} className="flex-1 py-2.5 border border-slate-200 text-slate-600 font-medium text-sm rounded-xl hover:bg-slate-50 transition-colors">{t('common.cancel')}</button>
-            <button type="submit" disabled={saving || needAck} className="flex-1 py-2.5 bg-red-500 hover:bg-red-600 disabled:opacity-60 text-white font-bold text-sm rounded-xl transition-colors shadow-sm shadow-red-200">
+            <button type="submit" disabled={saving} className="flex-1 py-2.5 bg-red-500 hover:bg-red-600 disabled:opacity-60 text-white font-bold text-sm rounded-xl transition-colors shadow-sm shadow-red-200">
               {saving ? '...' : `✓ ${t('shift.close')}`}
             </button>
           </div>
@@ -236,48 +216,3 @@ export default function ShiftCloseModal({ shift, onClosed, onCancel }) {
   );
 }
 
-const SHOW_OPEN = 8;
-
-function orderPlace(o, t) {
-  if (o.table_name) return `${tOr(t, 'shiftRest.table', 'Stol')} ${o.table_name}${o.hall_name ? ` (${o.hall_name})` : ''}`;
-  if (o.order_type === 'delivery') return tOr(t, 'shiftRest.delivery', 'Yetkazish');
-  return tOr(t, 'shiftRest.takeaway', 'Olib ketish');
-}
-
-// R5.3: filialdagi to'lanmagan cheklar ro'yxati va tasdiq belgisi
-function OpenOrdersWarning({ orders, total, ack, onAck, t }) {
-  const rest = orders.length - SHOW_OPEN;
-  return (
-    <div className="p-3 border border-amber-300 bg-amber-50 rounded-xl text-sm space-y-2">
-      <div>
-        <div className="font-bold text-amber-800">{tOr(t, 'shiftRest.openTitle', 'Filialda ochiq cheklar bor')}: {orders.length}</div>
-        <div className="text-xs text-amber-700 mt-0.5">{tOr(t, 'shiftRest.openHint', '')}</div>
-      </div>
-      <div className="divide-y divide-amber-200 border-y border-amber-200">
-        {orders.slice(0, SHOW_OPEN).map(o => (
-          <div key={o.id} className="flex items-center justify-between gap-2 py-1.5">
-            <div className="min-w-0">
-              <div className="font-semibold text-slate-800 truncate">
-                #{o.daily_no} {orderPlace(o, t)}
-                {o.status === 'prechecked' && <span className="ml-1.5 text-xs font-medium text-amber-700">{tOr(t, 'shiftRest.precheck', 'pre-chek')}</span>}
-              </div>
-              <div className="text-xs text-slate-500 truncate">
-                {o.waiter_name ? `${tOr(t, 'shiftRest.waiter', 'Ofitsiant')}: ${o.waiter_name}, ` : ''}{fmtDt(o.opened_at)}
-              </div>
-            </div>
-            <div className="font-bold text-slate-800 whitespace-nowrap">{fmt(o.total)}</div>
-          </div>
-        ))}
-      </div>
-      {rest > 0 && <div className="text-xs text-amber-700">{tOr(t, 'shiftRest.more', 'Yana {n} ta chek').replace('{n}', rest)}</div>}
-      <div className="flex justify-between font-bold text-amber-800">
-        <span>{tOr(t, 'shiftRest.openTotal', 'Ochiq cheklar jami')}:</span>
-        <span>{fmt(total)} so'm</span>
-      </div>
-      <label className="flex items-start gap-2 cursor-pointer select-none">
-        <input type="checkbox" checked={ack} onChange={e => onAck(e.target.checked)} className="mt-0.5 w-4 h-4 accent-amber-600" />
-        <span className="text-slate-700">{tOr(t, 'shiftRest.confirm', 'Ochiq cheklar borligini bilaman, smenani yopaman')}</span>
-      </label>
-    </div>
-  );
-}

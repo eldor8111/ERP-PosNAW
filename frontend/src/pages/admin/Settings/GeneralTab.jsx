@@ -25,7 +25,6 @@ import { useLang } from '../../../context/LangContext';
 import useCompanyFeatures, { refreshCompanyFeatures } from '../../../hooks/useCompanyFeatures';
 import { useBranches } from '../../../hooks/useBranches';
 
-const REST_HIDDEN_MODULES = ['manufacturing', 'distribution', 'delivery_automation', 'pharmacy', 'uzum_market'];
 const PHARMACY_ROUND_STEPS = [0, 1, 10, 50, 100, 500, 1000];
 
 function ToggleSwitch({ checked, onChange, disabled = false }) {
@@ -178,7 +177,7 @@ function ModulesCard({ companyId }) {
       }
     >
       <div className="divide-y divide-slate-100">
-        {MODULES.filter((m) => !(features?.restaurant && REST_HIDDEN_MODULES.includes(m.key))).map(
+        {MODULES.map(
           ({ key, column, name, desc, Icon, tone }) => {
             const pkg = packages.find((p) => p.code === key);
             const canUse = pkg ? pkg.included_in_tariff || pkg.is_active_package : !!features?.[key];
