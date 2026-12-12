@@ -738,7 +738,7 @@ export default function Login() {
       </div>
 
       {/* ── Top Header Bar ── */}
-      <header className="relative z-10 w-full max-w-7xl mx-auto px-6 py-6 flex items-center justify-between">
+      <header className="relative z-10 w-full max-w-7xl mx-auto px-6 py-3 flex items-center justify-between">
         <Link to="/landing" className="flex items-center gap-3 group">
           <ECodeLogo size={42} showText={true} />
         </Link>
@@ -746,11 +746,11 @@ export default function Login() {
       </header>
 
       {/* ── Main Container ── */}
-      <main className="relative z-10 flex-1 flex items-center justify-center px-4 py-8 sm:px-6 lg:px-8">
+      <main className="relative z-10 flex-1 flex items-center justify-center px-4 py-2 sm:px-6 lg:px-8">
         <div className="w-full max-w-6xl grid grid-cols-1 lg:grid-cols-12 gap-12 items-center">
           
           {/* ── Left Side: E-Code Enterprise Hero & Live Badges (Desktop) ── */}
-          <div className="hidden lg:flex lg:col-span-6 flex-col justify-center space-y-8 pr-4">
+          <div className="hidden lg:flex lg:col-span-6 flex-col justify-center space-y-6 pr-4">
             
             <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-blue-50 border border-blue-200/80 text-blue-700 text-xs font-bold w-fit shadow-xs">
               <Sparkles className="w-3.5 h-3.5 text-blue-600 animate-pulse" />
@@ -814,11 +814,11 @@ export default function Login() {
 
           {/* ── Right Side: Crystal Glass Login Card ── */}
           <div className="lg:col-span-6 flex justify-center">
-            <div className="w-full max-w-md bg-white/95 backdrop-blur-2xl border border-blue-100/90 rounded-3xl shadow-[0_20px_60px_-15px_rgba(37,99,235,0.12)] p-8 sm:p-10 relative">
+            <div className="w-full max-w-md bg-white/95 backdrop-blur-2xl border border-blue-100/90 rounded-3xl shadow-[0_20px_60px_-15px_rgba(37,99,235,0.12)] p-6 sm:p-8 relative">
 
               {/* Card Header */}
-              <div className="text-center mb-8">
-                <div className="inline-flex justify-center items-center mb-4">
+              <div className="text-center mb-5">
+                <div className="inline-flex justify-center items-center mb-3">
                   <ECodeIcon size={48} />
                 </div>
                 <h2 className="text-2xl font-black text-slate-900 tracking-tight">
@@ -831,7 +831,7 @@ export default function Login() {
 
               {/* Error Message */}
               {error && (
-                <div className="flex items-center gap-2.5 bg-rose-50 border border-rose-200 text-rose-700 rounded-2xl px-4 py-3 mb-6 text-xs font-medium animate-in fade-in">
+                <div className="flex items-center gap-2.5 bg-rose-50 border border-rose-200 text-rose-700 rounded-2xl px-4 py-2.5 mb-4 text-xs font-medium animate-in fade-in">
                   <AlertCircle className="w-4 h-4 shrink-0" />
                   <span>{error}</span>
                 </div>
@@ -925,7 +925,7 @@ export default function Login() {
 
               /* ── Primary Login Form ── */
               ) : (
-                <form onSubmit={handleSubmit} className="space-y-5">
+                <form onSubmit={handleSubmit} className="space-y-4">
                   
                   {/* Phone Input */}
                   <div>
@@ -950,7 +950,7 @@ export default function Login() {
                           if (e.key === 'Backspace' && form.phone.length <= 4) e.preventDefault()
                         }}
                         required
-                        className="w-full pl-12 pr-4 py-3.5 border border-slate-200/90 rounded-2xl bg-white text-sm font-semibold text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-4 focus:ring-blue-100 focus:border-blue-600 transition-all shadow-xs" 
+                        className="w-full pl-12 pr-4 py-3 border border-slate-200/90 rounded-2xl bg-white text-sm font-semibold text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-4 focus:ring-blue-100 focus:border-blue-600 transition-all shadow-xs" 
                       />
                     </div>
                   </div>
@@ -979,7 +979,7 @@ export default function Login() {
                         value={form.password}
                         onChange={e => setForm({ ...form, password: e.target.value })} 
                         required
-                        className="w-full pl-11 pr-11 py-3.5 border border-slate-200/90 rounded-2xl bg-white text-sm font-semibold text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-4 focus:ring-blue-100 focus:border-blue-600 transition-all shadow-xs" 
+                        className="w-full pl-11 pr-11 py-3 border border-slate-200/90 rounded-2xl bg-white text-sm font-semibold text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-4 focus:ring-blue-100 focus:border-blue-600 transition-all shadow-xs" 
                       />
                       <button 
                         type="button" 
@@ -995,7 +995,7 @@ export default function Login() {
                   <button 
                     type="submit" 
                     disabled={loading}
-                    className="w-full py-3.5 px-6 rounded-2xl bg-gradient-to-r from-blue-600 via-blue-700 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 disabled:opacity-50 text-white font-bold text-sm transition-all duration-300 shadow-lg shadow-blue-500/25 hover:shadow-blue-500/40 hover:-translate-y-0.5 active:translate-y-0 flex items-center justify-center gap-2 mt-2"
+                    className="w-full py-3 px-6 rounded-2xl bg-gradient-to-r from-blue-600 via-blue-700 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 disabled:opacity-50 text-white font-bold text-sm transition-all duration-300 shadow-lg shadow-blue-500/25 hover:shadow-blue-500/40 hover:-translate-y-0.5 active:translate-y-0 flex items-center justify-center gap-2 mt-2"
                   >
                     {loading ? (
                       <span className="flex items-center gap-2">
@@ -1044,7 +1044,7 @@ export default function Login() {
       </main>
 
       {/* ── Footer ── */}
-      <footer className="relative z-10 w-full py-6 text-center text-xs text-slate-400">
+      <footer className="relative z-10 w-full py-3 text-center text-xs text-slate-400 [@media(max-height:760px)]:hidden">
         <p>© {new Date().getFullYear()} E-Code ERP. Barcha huquqlar himoyalangan.</p>
       </footer>
 
