@@ -2,6 +2,7 @@ import { useState, useRef, useEffect } from 'react'
 import { useLang } from '../context/LangContext'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import api from '../api/axios'
+import { useAuth } from '../context/AuthContext'
 import ECodeLogo, { ECodeIcon } from '../components/ECodeLogo'
 import { REGIONS } from '../constants/regions'
 import { LANGUAGES } from '../i18n/index.js'
@@ -173,6 +174,7 @@ const REST_FORMATS = ['full_service', 'cafe', 'fast_food', 'canteen']
 export default function RegisterCompany() {
   const { t, lang, setLang } = useLang()
   const navigate = useNavigate()
+  const { applyAuthResponse } = useAuth()
   const [searchParams] = useSearchParams()
   // /register?type=restaurant — restoran reklamasidan kelganda karta oldindan tanlangan
   const initialType = searchParams.get('type') === 'restaurant' ? 'restaurant' : 'retail'
@@ -283,8 +285,9 @@ export default function RegisterCompany() {
       payload.business_type = form.business_type
       if (form.business_type === 'restaurant') payload.restaurant_format = form.restaurant_format
       const { data } = await api.post('/auth/register', payload)
-      localStorage.setItem('access_token', data.access_token)
-      localStorage.setItem('refresh_token', data.refresh_token)
+      // Token bilan birga foydalanuvchi ham saqlanadi: faqat token qolsa PrivateRoute /login ga,
+      // Login esa token borligi uchun yana /admin ga yuborib, sahifa pirpirab qolardi.
+      applyAuthResponse(data)
       setDone({ org_code: data.org_code, company_name: data.company_name })
     } catch (err) {
       const detail = err.response?.data?.detail

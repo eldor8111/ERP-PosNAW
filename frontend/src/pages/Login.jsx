@@ -609,18 +609,19 @@ export default function Login() {
   const [companyLoading, setCompanyLoading] = useState(false)
 
   useEffect(() => {
+    // Faqat token + foydalanuvchi ikkalasi bo'lsa ichkariga o'tamiz. Foydalanuvchisiz token
+    // (masalan, eski ro'yxatdan o'tish) PrivateRoute'dan /login ga qaytarilardi va sahifa
+    // /login <-> /admin orasida pirpirab qolardi: bunday chala sessiya tozalanadi, forma ko'rinadi.
     const token = localStorage.getItem('access_token')
-    if (token) {
-      try {
-        const u = JSON.parse(localStorage.getItem('user') || '{}')
-        if (u.role === 'super_admin') {
-          navigate('/admin/sotuv', { replace: true })
-        } else {
-          navigate('/admin/sotuv', { replace: true })
-        }
-      } catch {
-        navigate('/admin/sotuv', { replace: true })
-      }
+    if (!token) return
+    let u = null
+    try { u = JSON.parse(localStorage.getItem('user') || 'null') } catch { u = null }
+    if (u && u.id) {
+      navigate('/admin/sotuv', { replace: true })
+    } else {
+      localStorage.removeItem('access_token')
+      localStorage.removeItem('refresh_token')
+      localStorage.removeItem('user')
     }
   }, [navigate])
 
