@@ -458,12 +458,14 @@ def shop_debts(
                 "id": s.id,
                 "number": s.number,
                 "created_at": s.created_at.isoformat() if s.created_at else None,
-                "amount": round(rest, 2),
-                "currency": code,
+                # bitta valyutali sotuv uchun eski maydonlar; ko'p valyutali — "amounts" (har biri alohida)
+                "amount": round(next(iter(debts.values())), 2) if len(debts) == 1 else None,
+                "currency": next(iter(debts)) if len(debts) == 1 else None,
+                "amounts": debts,
                 "due_date": s.debt_due_date.isoformat() if s.debt_due_date else None,
                 "days_left": (s.debt_due_date - today).days if s.debt_due_date else None,
             }
-            for s, rest, code in sm["sales"]
+            for s, debts in sm["sales"]
         ],
     }
 
@@ -485,11 +487,16 @@ def shop_purchases(
         .limit(30)
         .all()
     )
+    from app.services.sale_currency import breakdowns
+    parts = breakdowns(db, sales, net_of_returns=False)
     result = []
     for s in sales:
         result.append({
             "id": s.id,
             "total_amount": float(s.total_amount or 0),
+            # valyutalar bo'yicha alohida: sotilgan (USD tovar USD da) va qolgan qarz
+            "amounts": parts[s.id]["sold"],
+            "debts": parts[s.id]["debt"],
             "payment_type": s.payment_type.value if hasattr(s.payment_type, "value") else str(s.payment_type),
             "status": s.status.value if hasattr(s.status, "value") else str(s.status),
             "created_at": s.created_at.isoformat() if s.created_at else None,

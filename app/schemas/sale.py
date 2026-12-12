@@ -311,6 +311,8 @@ class SaleListOut(BaseModel):
     debt_amounts: Optional[dict] = None
     before_debt_balances: Optional[dict] = None
     delivery_status: Optional[str] = None
+    # Valyutalar bo'yicha: {"sold": {...}, "paid": {...}, "debt": {...}} (app/services/sale_currency.py)
+    currency_breakdown: Optional[dict] = None
     # Qaytarish hujjati (R...) uchun asl sotuv (T0.30)
     original_sale_id: Optional[int] = None
     # T1.9: sotuv filiali (snapshot)

@@ -274,6 +274,12 @@ def _money(amount, code: str) -> str:
     return f"{float(amount or 0):,.2f} {code}".replace(",", " ")
 
 
+def _money_multi(amounts: dict) -> str:
+    """Valyutalar alohida: "12.50 USD + 30 000 so'm" (so'm oxirida)."""
+    items = sorted((amounts or {}).items(), key=lambda kv: (kv[0] == "UZS", kv[0]))
+    return " + ".join(_money(v, k) for k, v in items if abs(float(v or 0)) > 0.005) or _money(0, "UZS")
+
+
 def _due_text(due, today) -> str:
     delta = (due - today).days
     d = due.strftime("%d.%m.%Y")
@@ -318,9 +324,9 @@ async def _handle_qarzlarim(db: Session, token: str, chat_id: str, company, cust
     today = datetime.now(timezone.utc).date()
     if sm["sales"]:
         lines += ["", f"🧾 <b>To'lanmagan xaridlar:</b>"]
-        for s, rest, code in sm["sales"]:
+        for s, debts in sm["sales"]:
             d = s.created_at.strftime("%d.%m.%Y") if s.created_at else ""
-            lines.append(f"🔖 {d} · №{_h(s.number)}: <b>{_money(rest, code)}</b>")
+            lines.append(f"🔖 {d} · №{_h(s.number)}: <b>{_money_multi(debts)}</b>")
             if s.debt_due_date:
                 lines.append(f"   └ {_due_text(s.debt_due_date, today)}")
     bg.add_task(send_telegram_message, token, chat_id, "\n".join(lines), _build_main_keyboard(company, chat_id))
@@ -343,11 +349,15 @@ async def _handle_sotuvlar(db: Session, token: str, chat_id: str, company, custo
     if not sales:
         msg = f"📦 <b>{customer.name}</b>\n\nHozircha xarid tarixi mavjud emas."
     else:
+        from app.services.sale_currency import breakdowns
+        parts = breakdowns(db, sales, net_of_returns=False)
         lines = [f"📦 <b>{customer.name}</b> — oxirgi xaridlar:\n"]
         for s in sales:
             d = s.created_at.strftime("%d.%m.%Y")
             emoji = PAY_EMOJI.get(s.payment_type, "💰")
-            lines.append(f"{emoji} {d} — <b>{FMT(s.total_amount)} so'm</b>")
+            lines.append(f"{emoji} {d} — <b>{_money_multi(parts[s.id]['sold'])}</b>")
+            if parts[s.id]["debt"]:
+                lines.append(f"   └ Qarz: {_money_multi(parts[s.id]['debt'])}")
             if s.payment_type == PaymentType.debt and s.debt_due_date:
                 lines.append(f"   └ Muddat: {s.debt_due_date.strftime('%d.%m.%Y')}")
         msg = "\n".join(lines)

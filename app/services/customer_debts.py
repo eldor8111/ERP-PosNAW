@@ -23,16 +23,22 @@ def _open_debt_filter(customer):
 
 
 def open_debt_sales(db: Session, customer, limit: int = 15):
-    """To'lanmagan qarzli sotuvlar (yangilari avval): [(sotuv, qoldiq sotuv valyutasida, valyuta kodi)]
+    """To'lanmagan qarzli sotuvlar (yangilari avval): [(sotuv, {valyuta: qoldiq})] — har bir valyuta alohida
+    (USD tovar qarzi USD da, so'mlik tovar qarzi so'mda; app/services/sale_currency.py),
     va BARCHA shunday sotuvlar qoldig'ining UZS dagi yig'indisi."""
+    from app.services.sale_currency import breakdowns
     flt = _open_debt_filter(customer)
     rows = db.query(Sale).filter(*flt).order_by(Sale.created_at.desc()).limit(limit).all()
+    parts = breakdowns(db, rows)
     out = []
     for s in rows:
-        exr = float(s.exchange_rate or 1) or 1.0
-        code = (s.currency.code if getattr(s, "currency", None) else "UZS") or "UZS"
-        rest_uzs = float(s.total_amount or 0) - float(s.paid_amount or 0) * exr
-        out.append((s, rest_uzs if code == "UZS" else rest_uzs / exr, code))
+        debts = parts[s.id]["debt"]
+        if not debts:
+            exr = float(s.exchange_rate or 1) or 1.0
+            code = (s.currency.code if getattr(s, "currency", None) else "UZS") or "UZS"
+            rest_uzs = float(s.total_amount or 0) - float(s.paid_amount or 0) * exr
+            debts = {code: round(rest_uzs if code == "UZS" else rest_uzs / exr, 2)}
+        out.append((s, debts))
     total_uzs = db.query(func.coalesce(func.sum(
         func.coalesce(Sale.total_amount, 0) - func.coalesce(Sale.paid_amount, 0) * sale_rate()), 0)).filter(*flt).scalar()
     return out, float(total_uzs or 0)

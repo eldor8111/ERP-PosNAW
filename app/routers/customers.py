@@ -334,6 +334,11 @@ class CustomerOut(BaseModel):
     branch_id: Optional[int] = None
     receipt_format: Optional[str] = "text"
     birth_date: Optional[date] = None      # R8.4
+    # Ro'yxat (paginated) uchun sotuv ko'rsatkichlari: soni, valyutalar bo'yicha summa, ochiq qarzli sotuvlar
+    sales_count: Optional[int] = None
+    sales_by_currency: Optional[dict] = None
+    debt_sales_count: Optional[int] = None
+    last_sale_at: Optional[datetime] = None
 
     class Config:
         from_attributes = True
@@ -403,6 +408,10 @@ class CustomerOut(BaseModel):
                 "branch_id": getattr(data, "branch_id", None),
                 "is_active": getattr(data, "is_active", True) is not False,
                 "birth_date": getattr(data, "birth_date", None),
+                "sales_count": getattr(data, "_sales_count", None),
+                "sales_by_currency": getattr(data, "_sales_by_currency", None),
+                "debt_sales_count": getattr(data, "_debt_sales_count", None),
+                "last_sale_at": getattr(data, "_last_sale_at", None),
             }
             return data_dict
 
@@ -859,8 +868,14 @@ def list_customers_paginated(
 
     total = q.count()
 
-    # Sorting
-    if sort_by:
+    agg = _customer_sales_agg(db, current_user.company_id)
+    # Sorting: sotuvlar soni / summa (UZS ekvivalenti) / ochiq qarzli sotuvlar / oxirgi xarid
+    if sort_by in SALES_SORT_KEYS:
+        col = {"sales_count": func.coalesce(agg.c.cnt, 0), "sales_sum": func.coalesce(agg.c.sum_uzs, 0),
+               "debt_sales": func.coalesce(agg.c.debt_cnt, 0), "last_sale": agg.c.last_at}[sort_by]
+        q = q.outerjoin(agg, agg.c.cid == Customer.id)
+        q = q.order_by(col.desc().nullslast() if sort_order == "desc" else col.asc().nullsfirst(), Customer.name)
+    elif sort_by:
         col = getattr(Customer, sort_by, None)
         if col:
             if sort_order == "desc":
@@ -873,11 +888,66 @@ def list_customers_paginated(
         q = q.order_by(Customer.name)
 
     items = q.offset(skip).limit(limit).all()
+    _attach_sales_stats(db, current_user.company_id, items, agg)
 
     return {
         "items": items,
         "total": total
     }
+
+
+SALES_SORT_KEYS = ("sales_count", "sales_sum", "debt_sales", "last_sale")
+
+
+def _customer_sales_agg(db: Session, company_id: int):
+    """Mijoz bo'yicha sotuv agregati (subquery): soni, UZS ekvivalent summa, ochiq qarzli sotuvlar, oxirgi xarid.
+    Haqiqiy sotuvlar: qaytarish hujjati (R...) emas, bekor/to'liq qaytarilmagan."""
+    from sqlalchemy import case, not_
+    from app.models.sale import Sale, SaleStatus
+    from app.utils.report_utils import is_return_doc, sale_rate
+    return db.query(
+        Sale.customer_id.label("cid"),
+        func.count(Sale.id).label("cnt"),
+        func.coalesce(func.sum(Sale.total_amount), 0).label("sum_uzs"),
+        func.max(Sale.created_at).label("last_at"),
+        func.sum(case((Sale.total_amount - Sale.paid_amount * sale_rate() > 0.01, 1), else_=0)).label("debt_cnt"),
+    ).filter(
+        Sale.company_id == company_id, Sale.customer_id.isnot(None), not_(is_return_doc()),
+        Sale.status.in_((SaleStatus.completed, SaleStatus.partial_refund)),
+    ).group_by(Sale.customer_id).subquery()
+
+
+def _attach_sales_stats(db: Session, company_id: int, customers: list, agg) -> None:
+    """Sahifadagi mijozlarga sotuv ko'rsatkichlari (CustomerOut maydonlari) — uchta guruhlangan so'rov."""
+    from sqlalchemy import not_
+    from app.models.sale import Sale, SaleItem, SaleStatus
+    from app.utils.report_utils import is_return_doc
+    ids = [c.id for c in customers]
+    if not ids:
+        return
+    stats = {r.cid: r for r in db.query(agg).filter(agg.c.cid.in_(ids)).all()}
+    real = (Sale.company_id == company_id, Sale.customer_id.in_(ids), not_(is_return_doc()),
+            Sale.status.in_((SaleStatus.completed, SaleStatus.partial_refund)))
+    net = SaleItem.subtotal * (SaleItem.quantity - func.coalesce(SaleItem.returned_quantity, 0)) \
+        / func.nullif(SaleItem.quantity, 0)
+    by_cur: dict = {}
+    for cid, code, amt in db.query(Sale.customer_id, SaleItem.currency_code, func.coalesce(func.sum(net), 0)) \
+            .join(Sale, Sale.id == SaleItem.sale_id).filter(*real) \
+            .group_by(Sale.customer_id, SaleItem.currency_code).all():
+        c = (code or "UZS").upper()
+        m = by_cur.setdefault(cid, {})
+        m[c] = m.get(c, 0) + float(amt or 0)
+    # sotuv chegirmasi (UZS) — sotuv tafsilotidagi kabi UZS dan ayiriladi
+    for cid, disc in db.query(Sale.customer_id, func.coalesce(func.sum(Sale.discount_amount), 0)) \
+            .filter(*real).group_by(Sale.customer_id).all():
+        if float(disc or 0) > 0 and cid in by_cur:
+            by_cur[cid]["UZS"] = max(0.0, by_cur[cid].get("UZS", 0) - float(disc))
+    for c in customers:
+        r = stats.get(c.id)
+        c._sales_count = int(r.cnt) if r else 0
+        c._debt_sales_count = int(r.debt_cnt or 0) if r else 0
+        c._last_sale_at = r.last_at if r else None
+        c._sales_by_currency = {k: round(v, 2) for k, v in by_cur.get(c.id, {}).items() if abs(v) > 0.005}
 
 
 @router.post("", status_code=201, response_model=CustomerOut)
@@ -1450,7 +1520,22 @@ def get_customer_stats(customer_id: int, db: Session = Depends(get_db), current_
         Sale.company_id == current_user.company_id
     ).all()
     completed = [s for s in all_sales if s.status != SaleStatus.refunded and s.status != SaleStatus.cancelled]
-    returned = [s for s in all_sales if s.status == SaleStatus.refunded]
+    # Qaytarishlar: R-hujjatlar; R-hujjati yo'q eski to'liq qaytarilgan sotuv ham (ikki marta sanalmasin)
+    _r_docs = [s for s in all_sales if s.status == SaleStatus.refunded and str(s.number or "").startswith("R")]
+    _r_orig = {s.original_sale_id for s in _r_docs if s.original_sale_id}
+    returned = _r_docs + [s for s in all_sales if s.status == SaleStatus.refunded
+                          and not str(s.number or "").startswith("R") and s.id not in _r_orig]
+
+    # Valyutalar bo'yicha (qatorlar valyutasida): sotilgan, to'langan (keyingi qarz to'lovlari bilan), qaytarilgan
+    from app.services.sale_currency import breakdowns, add_into, _clean
+    _parts = breakdowns(db, completed + returned)
+    sales_by_cur, paid_by_cur, returns_by_cur = {}, {}, {}
+    for s in completed:
+        add_into(sales_by_cur, _parts[s.id]["sold"])
+        add_into(paid_by_cur, _parts[s.id]["paid"])
+    for s in returned:
+        add_into(returns_by_cur, _parts[s.id]["sold"] if str(s.number or "").startswith("R")
+                 else breakdowns(db, [s], net_of_returns=False)[s.id]["sold"])
 
     # debt_balances ni normalize qilish (eski debt_balance ni ham hisobga olish)
     balances = dict(cust.debt_balances or {})
@@ -1478,6 +1563,9 @@ def get_customer_stats(customer_id: int, db: Session = Depends(get_db), current_
         "total_paid_amount": sum(float(s.paid_amount) for s in completed),
         "total_returns_count": len(returned),
         "total_returns_amount": sum(float(s.total_amount) for s in returned),
+        "sales_by_currency": _clean(sales_by_cur),
+        "paid_by_currency": _clean(paid_by_cur),
+        "returns_by_currency": _clean(returns_by_cur),
     }
 
 

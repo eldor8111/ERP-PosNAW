@@ -12,6 +12,18 @@ import useCompanyFeatures from '../../hooks/useCompanyFeatures';
 import { canAssignBranch, tBranch } from '../../components/customer/customerProfile';
 
 const fmt = (v) => Number(v || 0).toLocaleString('uz-UZ')
+// Ko'p valyuta: har bir valyuta alohida ("120 $ + 300 000 so'm"), so'm oxirida
+const curLabel = (c) => (!c || c === 'UZS') ? "so'm" : c === 'USD' ? '$' : c
+const curEntries = (m) => Object.entries(m || {}).filter(([, v]) => Math.abs(Number(v)) > 0.005)
+  .sort(([a], [b]) => (a === 'UZS') - (b === 'UZS') || a.localeCompare(b))
+const fmtMulti = (m, empty = "0 so'm") => {
+  const e = curEntries(m)
+  return e.length ? e.map(([c, v]) => `${fmt(v)} ${curLabel(c)}`).join(' + ') : empty
+}
+const sumInto = (acc, m) => {
+  for (const [c, v] of Object.entries(m || {})) acc[c] = (acc[c] || 0) + Number(v || 0)
+  return acc
+}
 const fmtDate = (d) => d ? new Date(d).toLocaleString('uz-UZ', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'
 
 const TIER_STYLES = {
@@ -403,29 +415,23 @@ export default function CustomerDetail() {
                     color="indigo"
                     label={t('customerDetail.totalSales')}
                     value={`${fmt(stats.total_sales_count)} ${t('common.item')}`}
-                    sub={`${fmt(stats.total_sales_amount)} ${stats.debt_currency === 'USD' ? '$' : "so'm"}`}
+                    sub={stats.sales_by_currency ? fmtMulti(stats.sales_by_currency) : `${fmt(stats.total_sales_amount)} so'm`}
                     icon={<svg className="w-7 h-7" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 11V7a4 4 0 00-8 0v4M5 9h14l1 12H4L5 9z" /></svg>}
                   />
                   <StatCard
                     color="emerald"
                     label={t('customerDetail.paidLabel')}
-                    value={`${fmt(stats.total_paid_amount)} ${stats.debt_currency === 'USD' ? '$' : "so'm"}`}
+                    value={stats.paid_by_currency ? fmtMulti(stats.paid_by_currency) : `${fmt(stats.total_paid_amount)} so'm`}
                     sub={`${fmt(stats.total_sales_count)} ${t('customerDetail.fromSalesCount')}`}
                     icon={<svg className="w-7 h-7" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>}
                   />
                   <StatCard
                     color="red"
                     label={t('customer.debtBalance')}
-                    value={`${fmt(dynamicBalance)} so'm`}
+                    value={curEntries(stats.debt_balances).length > 0 ? fmtMulti(stats.debt_balances) : `${fmt(dynamicBalance)} so'm`}
                     sub={
-                      stats.debt_balances && Object.keys(stats.debt_balances).length > 0 ? (
-                        <div className="flex gap-x-3 flex-wrap mt-1">
-                          {Object.entries(stats.debt_balances).map(([curr, amt]) => (
-                            <span key={curr} className="px-1.5 py-0.5 bg-white/50 rounded border border-black/5 text-[10px] font-bold text-slate-600">
-                              {fmt(amt)} {curr === 'USD' ? '$' : curr}
-                            </span>
-                          ))}
-                        </div>
+                      curEntries(stats.debt_balances).some(([c]) => c !== 'UZS') ? (
+                        `≈ ${fmt(dynamicBalance)} so'm`
                       ) : (
                         stats.debt_limit > 0 ? `${t('customer.creditLimit')}: ${fmt(stats.debt_limit)} so'm` : t('customerDetail.limitNotSet')
                       )
@@ -436,7 +442,7 @@ export default function CustomerDetail() {
                     color="amber"
                     label={t('customerDetail.tabReturns')}
                     value={`${fmt(stats.total_returns_count)} ${t('common.item')}`}
-                    sub={`${fmt(stats.total_returns_amount)} ${stats.debt_currency === 'USD' ? '$' : "so'm"}`}
+                    sub={stats.returns_by_currency ? fmtMulti(stats.returns_by_currency) : `${fmt(stats.total_returns_amount)} so'm`}
                     icon={<svg className="w-7 h-7" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 10h10a8 8 0 018 8v2M3 10l6 6m-6-6l6-6" /></svg>}
                   />
                 </div>
@@ -684,6 +690,9 @@ function SalesTable({ rows, stats, salesData, loading, onRefresh, emptyText }) {
                   
                   const curr = s.currency_code || s.currency || 'UZS';
                   const currSign = curr === 'USD' ? '$' : "so'm";
+                  // valyutalar bo'yicha alohida (USD tovar $ da, so'mlik so'mda); qarz — hozirgi qoldiq
+                  const cb = s.currency_breakdown;
+                  if (cb) debtStr = curEntries(cb.debt).length ? fmtMulti(cb.debt) : '—';
                   return (
                     <tr key={s.id} onClick={() => openSaleDetail(s.id)} className="hover:bg-slate-50 transition-colors cursor-pointer">
                       <td className="px-4 py-4 font-mono text-xs text-slate-600">{s.number}</td>
@@ -697,8 +706,8 @@ function SalesTable({ rows, stats, salesData, loading, onRefresh, emptyText }) {
                           {PAY_LABEL_KEYS[s.payment_type] ? t(PAY_LABEL_KEYS[s.payment_type]) : s.payment_type}
                         </span>
                       </td>
-                      <td className="px-4 py-4 text-left font-semibold text-slate-800">{fmt(s.total_amount)} {currSign}</td>
-                      <td className="px-4 py-4 text-left text-emerald-600 font-medium">{fmt(s.paid_amount)} {currSign}</td>
+                      <td className="px-4 py-4 text-left font-semibold text-slate-800">{cb ? fmtMulti(cb.sold) : `${fmt(s.total_amount)} ${currSign}`}</td>
+                      <td className="px-4 py-4 text-left text-emerald-600 font-medium">{cb ? fmtMulti(cb.paid) : `${fmt(s.paid_amount)} ${currSign}`}</td>
                       <td className={`px-4 py-4 text-left font-medium ${debtStr !== '—' ? 'text-red-500' : 'text-slate-400'}`}>
                         {debtStr}
                       </td>
@@ -724,15 +733,18 @@ function SalesTable({ rows, stats, salesData, loading, onRefresh, emptyText }) {
               <tfoot>
                 <tr className="border-t-2 border-slate-200 bg-slate-50/50">
                   <td colSpan={3} className="px-4 py-4 text-xs font-semibold text-slate-400 uppercase">{t('admin.dict.total')}</td>
-                  <td className="px-4 py-4 text-left font-bold text-slate-800">
-                    {fmt(filteredByEmployeeSales.reduce((s, r) => s + Number(r.total_amount), 0))} {stats.debt_currency === 'USD' ? '$' : "so'm"}
-                  </td>
-                  <td className="px-4 py-4 text-left font-bold text-emerald-600">
-                    {fmt(filteredByEmployeeSales.reduce((s, r) => s + Number(r.paid_amount), 0))} {stats.debt_currency === 'USD' ? '$' : "so'm"}
-                  </td>
-                  <td className="px-4 py-4 text-left font-bold text-red-500">
-                    {fmt(filteredByEmployeeSales.reduce((s, r) => s + Math.max(0, Number(r.total_amount) - Number(r.paid_amount)), 0))} {stats.debt_currency === 'USD' ? '$' : "so'm"}
-                  </td>
+                  {['sold', 'paid', 'debt'].map((k, i) => {
+                    // jamilar valyutalar bo'yicha alohida; eski (breakdown'siz) qator so'mda qo'shiladi
+                    const tot = filteredByEmployeeSales.reduce((acc, r) => r.currency_breakdown
+                      ? sumInto(acc, r.currency_breakdown[k])
+                      : sumInto(acc, { UZS: k === 'sold' ? Number(r.total_amount) : k === 'paid' ? Number(r.paid_amount)
+                        : Math.max(0, Number(r.total_amount) - Number(r.paid_amount)) }), {})
+                    return (
+                      <td key={k} className={`px-4 py-4 text-left font-bold ${['text-slate-800', 'text-emerald-600', 'text-red-500'][i]}`}>
+                        {curEntries(tot).length ? curEntries(tot).map(([c, v]) => <div key={c} className="whitespace-nowrap">{fmt(v)} {curLabel(c)}</div>) : "0 so'm"}
+                      </td>
+                    )
+                  })}
                   <td />
                 </tr>
               </tfoot>
@@ -1572,15 +1584,15 @@ function KirimTolovlar({ stats, income, loading, openEdit, handleDelete }) {
                     </span>
                   </td>
                   {/* Agar obyektingizda 'amount' o'rniga 'value' bo'lsa, i.value deb o'zgartiring */}
-                  <td className="px-4 py-3 font-bold text-emerald-600">{fmt(i.amount || i.value)}</td>
+                  <td className="px-4 py-3 font-bold text-emerald-600 whitespace-nowrap">{fmt(i.amount || i.value)} {curLabel(i.currency_code)}</td>
 
                   {/* To'lov turlari bo'yicha filterlar */}
-                  <td className="px-2 py-3 text-center border-x border-slate-50">{['cash', 'naqd'].includes(i.payment_type) ? fmt(i.amount || i.value) : 0}</td>
-                  <td className="px-2 py-3 text-center border-x border-slate-50">{['card', 'plastik', 'uzcard', 'humo'].includes(i.payment_type) ? fmt(i.amount || i.value) : 0}</td>
-                  <td className="px-2 py-3 text-center border-x border-slate-50">{['bank', 'bank_transfer'].includes(i.payment_type) ? fmt(i.amount || i.value) : 0}</td>
-                  <td className="px-2 py-3 text-center border-x border-slate-50">{i.payment_type === 'click' ? fmt(i.amount || i.value) : 0}</td>
-                  <td className="px-2 py-3 text-center border-x border-slate-50">{i.payment_type === 'payme' ? fmt(i.amount || i.value) : 0}</td>
-                  <td className="px-2 py-3 text-center border-x border-slate-50">{i.payment_type === 'uzum' ? fmt(i.amount || i.value) : 0}</td>
+                  <td className="px-2 py-3 text-center border-x border-slate-50">{['cash', 'naqd'].includes(i.payment_type) ? `${fmt(i.amount || i.value)}${i.currency_code && i.currency_code !== 'UZS' ? ' ' + curLabel(i.currency_code) : ''}` : 0}</td>
+                  <td className="px-2 py-3 text-center border-x border-slate-50">{['card', 'plastik', 'uzcard', 'humo'].includes(i.payment_type) ? `${fmt(i.amount || i.value)}${i.currency_code && i.currency_code !== 'UZS' ? ' ' + curLabel(i.currency_code) : ''}` : 0}</td>
+                  <td className="px-2 py-3 text-center border-x border-slate-50">{['bank', 'bank_transfer'].includes(i.payment_type) ? `${fmt(i.amount || i.value)}${i.currency_code && i.currency_code !== 'UZS' ? ' ' + curLabel(i.currency_code) : ''}` : 0}</td>
+                  <td className="px-2 py-3 text-center border-x border-slate-50">{i.payment_type === 'click' ? `${fmt(i.amount || i.value)}${i.currency_code && i.currency_code !== 'UZS' ? ' ' + curLabel(i.currency_code) : ''}` : 0}</td>
+                  <td className="px-2 py-3 text-center border-x border-slate-50">{i.payment_type === 'payme' ? `${fmt(i.amount || i.value)}${i.currency_code && i.currency_code !== 'UZS' ? ' ' + curLabel(i.currency_code) : ''}` : 0}</td>
+                  <td className="px-2 py-3 text-center border-x border-slate-50">{i.payment_type === 'uzum' ? `${fmt(i.amount || i.value)}${i.currency_code && i.currency_code !== 'UZS' ? ' ' + curLabel(i.currency_code) : ''}` : 0}</td>
 
                   <td className="px-4 py-3">
                     <span className="px-2 py-1 rounded-md text-xs bg-blue-50 text-blue-600 border border-blue-100">
@@ -1624,6 +1636,19 @@ function KirimTolovlar({ stats, income, loading, openEdit, handleDelete }) {
               </tr>
             )}
           </tbody>
+          {/* Jami kirim valyutalar bo'yicha alohida */}
+          {correct_income.length > 0 && (
+            <tfoot>
+              <tr className="border-t-2 border-slate-200 bg-slate-50/50">
+                <td colSpan={3} className="px-4 py-3 text-xs font-semibold text-slate-400 uppercase">{t('admin.dict.total')}</td>
+                <td className="px-4 py-3 font-bold text-emerald-600">
+                  {curEntries(correct_income.reduce((acc, i) => sumInto(acc, { [i.currency_code || 'UZS']: Number(i.amount || i.value || 0) }), {}))
+                    .map(([c, v]) => <div key={c} className="whitespace-nowrap">{fmt(v)} {curLabel(c)}</div>)}
+                </td>
+                <td colSpan={11} />
+              </tr>
+            </tfoot>
+          )}
         </table>
       </div>
     </div>
@@ -1668,8 +1693,8 @@ function ReturnsTable({ rows, loading }) {
                     {PAY_LABEL_KEYS[s.payment_type] ? t(PAY_LABEL_KEYS[s.payment_type]) : s.payment_type}
                   </span>
                 </td>
-                <td className="px-4 py-3 font-semibold text-slate-800">{fmt(s.total_amount)} so'm</td>
-                <td className="px-4 py-3 text-emerald-600 font-medium">{fmt(s.paid_amount)} so'm</td>
+                <td className="px-4 py-3 font-semibold text-slate-800">{s.currency_breakdown ? fmtMulti(s.currency_breakdown.sold) : `${fmt(s.total_amount)} so'm`}</td>
+                <td className="px-4 py-3 text-emerald-600 font-medium">{s.currency_breakdown ? fmtMulti(s.currency_breakdown.paid) : `${fmt(s.paid_amount)} so'm`}</td>
                 <td className="px-4 py-3 text-slate-500 whitespace-nowrap">{fmtDate(s.created_at)}</td>
                 <td className="px-4 py-3">
                   <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${STATUS_STYLES[s.status] || ''}`}>
@@ -1679,6 +1704,22 @@ function ReturnsTable({ rows, loading }) {
               </tr>
             ))}
           </tbody>
+          {/* Jamilar valyutalar bo'yicha alohida */}
+          <tfoot>
+            <tr className="border-t-2 border-slate-200 bg-slate-50/50">
+              <td colSpan={2} className="px-4 py-3 text-xs font-semibold text-slate-400 uppercase">{t('admin.dict.total')}</td>
+              {['sold', 'paid'].map((k, i) => {
+                const tot = rows.reduce((acc, r) => sumInto(acc, r.currency_breakdown
+                  ? r.currency_breakdown[k] : { UZS: Number(k === 'sold' ? r.total_amount : r.paid_amount) }), {})
+                return (
+                  <td key={k} className={`px-4 py-3 font-bold ${i ? 'text-emerald-600' : 'text-slate-800'}`}>
+                    {curEntries(tot).length ? curEntries(tot).map(([c, v]) => <div key={c} className="whitespace-nowrap">{fmt(v)} {curLabel(c)}</div>) : "0 so'm"}
+                  </td>
+                )
+              })}
+              <td colSpan={2} />
+            </tr>
+          </tfoot>
         </table>
       </div>
     </div>

@@ -262,6 +262,13 @@ export function SotuvMijozlar({ stats, reloadStats, customerType }) {
     { label: t('customer.sortNameAsc'), sort_by: "name", sort_order: "asc" },
     { label: t('customer.sortCreatedDesc'), sort_by: "id", sort_order: "desc" },
     { label: t('customer.sortCreatedAsc'), sort_by: "id", sort_order: "asc" },
+    { label: t('customer.sortSalesCountDesc'), sort_by: "sales_count", sort_order: "desc" },
+    { label: t('customer.sortSalesCountAsc'), sort_by: "sales_count", sort_order: "asc" },
+    { label: t('customer.sortSalesSumDesc'), sort_by: "sales_sum", sort_order: "desc" },
+    { label: t('customer.sortSalesSumAsc'), sort_by: "sales_sum", sort_order: "asc" },
+    { label: t('customer.sortDebtSalesDesc'), sort_by: "debt_sales", sort_order: "desc" },
+    { label: t('customer.sortLastSaleDesc'), sort_by: "last_sale", sort_order: "desc" },
+    { label: t('customer.sortLastSaleAsc'), sort_by: "last_sale", sort_order: "asc" },
   ];
 
   const currentSort = sortOptions.find(o => o.sort_by === sortBy && o.sort_order === sortOrder) || sortOptions[3];
@@ -1025,7 +1032,7 @@ export function SotuvMijozlar({ stats, reloadStats, customerType }) {
           <table className="w-full">
             <thead>
               <tr className="bg-slate-50 border-b border-slate-100">
-                {[t('common.rowNumber'), t('common.name'), t('common.phone'), tb('customer.branch'), t('customer.debtBalance'), t('customer.creditLimit'), `${t('customer.bonusBalance')} / ${t('customer.cashback')}`, t('common.actions')].map(h => (
+                {[t('common.rowNumber'), t('common.name'), t('common.phone'), tb('customer.branch'), t('customer.salesCol'), t('customer.debtBalance'), t('customer.creditLimit'), `${t('customer.bonusBalance')} / ${t('customer.cashback')}`, t('common.actions')].map(h => (
                   <th key={h} className="px-6 py-3.5 text-left text-[10px] md:text-xs font-semibold text-slate-500 uppercase tracking-wider">{h}</th>
                 ))}
               </tr>
@@ -1059,6 +1066,23 @@ export function SotuvMijozlar({ stats, reloadStats, customerType }) {
                     </td>
                     <td className="px-6 py-4 text-xs md:text-sm text-slate-500">{c.phone || '—'}</td>
                     <td className="px-6 py-4 text-xs md:text-sm text-slate-500">{branchName(c.branch_id) || '—'}</td>
+                    {/* Sotuvlar: soni, valyutalar bo'yicha alohida summa, qarzli sotuvlar, oxirgi xarid */}
+                    <td className="px-6 py-4 text-xs md:text-sm">
+                      <div className="flex flex-col gap-0.5 whitespace-nowrap">
+                        <span className="font-semibold text-slate-700">{t('customer.salesCount', { n: c.sales_count || 0 })}</span>
+                        {Object.entries(c.sales_by_currency || {})
+                          .sort(([a], [b]) => (a === 'UZS') - (b === 'UZS') || a.localeCompare(b))
+                          .map(([cur, amt]) => (
+                            <span key={cur} className="text-slate-500">{fmt(amt)} {cur === 'UZS' ? t('common.sum') : cur}</span>
+                          ))}
+                        {c.debt_sales_count > 0 && (
+                          <span className="text-[11px] font-semibold text-red-600">{t('customer.debtSalesCount', { n: c.debt_sales_count })}</span>
+                        )}
+                        {c.last_sale_at && (
+                          <span className="text-[11px] text-slate-400">{t('customer.lastSale', { date: new Date(c.last_sale_at).toLocaleDateString('uz-UZ') })}</span>
+                        )}
+                      </div>
+                    </td>
                     <td className="px-6 py-4">
                       {(() => {
                         const entries = getDebtEntries(c);
@@ -1113,7 +1137,7 @@ export function SotuvMijozlar({ stats, reloadStats, customerType }) {
               })}
               {customers.length === 0 && (
                 <tr>
-                  <td colSpan={6} className="px-6 py-16 text-center">
+                  <td colSpan={9} className="px-6 py-16 text-center">
                     <div className="flex flex-col items-center gap-2 text-slate-400">
                       <svg className="w-10 h-10" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z" />

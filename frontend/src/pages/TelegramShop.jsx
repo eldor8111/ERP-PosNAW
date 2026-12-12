@@ -6,6 +6,16 @@ import { loadXLSX } from '../utils/excelLazy'
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8010/api'
 const fmt = (v) => Number(v || 0).toLocaleString('uz-UZ')
+// Bitta valyuta: so'm yoki "12.5 USD"
+const fmtCur = (amt, code) => (!code || code === 'UZS')
+  ? `${fmt(amt)} so'm`
+  : `${Number(amt || 0).toLocaleString('uz-UZ', { maximumFractionDigits: 2 })} ${code}`
+// Valyutalar alohida: "120 USD + 30 000 so'm" (so'm oxirida)
+const fmtMulti = (amounts) => {
+  const e = Object.entries(amounts || {}).filter(([, v]) => Math.abs(Number(v)) > 0.005)
+    .sort(([a], [b]) => (a === 'UZS') - (b === 'UZS') || a.localeCompare(b))
+  return e.length ? e.map(([c, v]) => fmtCur(v, c)).join(' + ') : null
+}
 const fmtDate = (d) => d ? new Date(d).toLocaleString('uz-UZ', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : ''
 
 const ORDER_STATUS = {
@@ -386,9 +396,15 @@ export default function TelegramShop() {
     // Telegram webview (ayniqsa iOS) blob yuklab olishni qo'llamaydi -
     // faylni base64 qilib backendga yuboramiz, u bot chatiga jo'natadi.
     const XLSX = await loadXLSX()
+    // har bir valyuta alohida ustun: "Summa (UZS)", "Summa (USD)" ...
+    const codes = [...new Set(purchases.flatMap(p => Object.keys(p.amounts || {})))]
+      .sort((a, b) => (a === 'UZS') - (b === 'UZS') || a.localeCompare(b))
     const rows = purchases.map(p => ({
       'Sana': fmtDate(p.created_at),
-      'Summa': Number(p.total_amount),
+      ...(codes.length
+        ? Object.fromEntries(codes.map(c => [`Summa (${c})`, Number(p.amounts?.[c] || 0)]))
+        : { 'Summa': Number(p.total_amount) }),
+      ...Object.fromEntries(codes.map(c => [`Qarz (${c})`, Number(p.debts?.[c] || 0)])),
       "To'lov turi": p.payment_type || '',
       'Status': p.status || '',
       'Qarz muddati': p.debt_due_date ? new Date(p.debt_due_date).toLocaleDateString('uz-UZ') : '',
@@ -1039,7 +1055,7 @@ export default function TelegramShop() {
                   {Object.keys(debts.by_currency || {}).length > 0 ? (
                     Object.entries(debts.by_currency).map(([code, amt]) => (
                       <p key={code} className="text-xl font-extrabold text-red-600">
-                        {code === 'UZS' ? `${fmt(amt)} so'm` : `${Number(amt).toLocaleString('uz-UZ', { maximumFractionDigits: 2 })} ${code}`}
+                        {fmtCur(amt, code)}
                       </p>
                     ))
                   ) : (
@@ -1073,7 +1089,7 @@ export default function TelegramShop() {
                                 {d.created_at ? new Date(d.created_at).toLocaleDateString('uz-UZ') : ''} · №{d.number}
                               </span>
                               <span className="text-sm font-bold text-slate-800 shrink-0">
-                                {d.currency === 'UZS' ? `${fmt(d.amount)} so'm` : `${Number(d.amount).toLocaleString('uz-UZ', { maximumFractionDigits: 2 })} ${d.currency}`}
+                                {fmtMulti(d.amounts) || fmtCur(d.amount, d.currency)}
                               </span>
                             </div>
                             {d.due_date && (
@@ -1266,7 +1282,8 @@ export default function TelegramShop() {
                 {purchases.map(p => (
                   <div key={p.id} className="flex items-center justify-between border border-slate-100 rounded-xl px-3 py-2.5">
                     <div>
-                      <p className="text-sm font-semibold text-slate-800">{fmt(p.total_amount)} so'm</p>
+                      <p className="text-sm font-semibold text-slate-800">{fmtMulti(p.amounts) || `${fmt(p.total_amount)} so'm`}</p>
+                      {fmtMulti(p.debts) && <p className="text-[11px] text-red-500 mt-0.5">Qarz: {fmtMulti(p.debts)}</p>}
                       <p className="text-[11px] text-slate-400 mt-0.5">{fmtDate(p.created_at)}</p>
                       {p.debt_due_date && (
                         <p className="text-[11px] text-red-500 mt-0.5">Muddat: {new Date(p.debt_due_date).toLocaleDateString('uz-UZ')}</p>

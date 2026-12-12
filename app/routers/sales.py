@@ -666,6 +666,8 @@ def list_sales(
         sid: st.value if hasattr(st, "value") else st
         for sid, st in db.query(SaleDelivery.sale_id, SaleDelivery.status).filter(SaleDelivery.sale_id.in_(_ids)).all()
     } if _ids else {}
+    from app.services.sale_currency import breakdowns as _cur_breakdowns
+    cur_parts = _cur_breakdowns(db, rows) if rows else {}
 
     items = [
         SaleListOut(
@@ -691,6 +693,7 @@ def list_sales(
             currency_code=s.currency.code if getattr(s, 'currency', None) else "UZS",
             debt_amounts=getattr(s, 'debt_amounts', None),
             delivery_status=delivery_status.get(s.id),
+            currency_breakdown=cur_parts.get(s.id),
         )
         for s in rows
     ]
