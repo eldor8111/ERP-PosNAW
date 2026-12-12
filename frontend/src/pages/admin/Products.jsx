@@ -6,6 +6,7 @@ import BarcodePrintModal from '../../components/BarcodeTemplates';
 import BranchSelect from '../../components/BranchSelect';
 import { useLang } from '../../context/LangContext';
 import { useAuth } from '../../context/AuthContext';
+import { useBranch } from '../../context/BranchContext';
 import toast from 'react-hot-toast';
 import { Listbox, ListboxButton, ListboxOptions, ListboxOption } from '@headlessui/react';
 import { ChevronsUpDown, CheckIcon, Search, Layers, ToggleLeft, Warehouse, ListOrdered, SearchIcon, Flame, CircleCheck, PencilRuler, TrendingUp, TrendingDown, Banknote, Wallet, BarChart3, Box, EllipsisVertical, ChevronsRight, ChevronsLeft, ChevronLeft, ChevronRight, ChevronDown, Binary, Trash2, Folder, FolderOpen, CornerDownRight, Plus } from 'lucide-react';
@@ -185,7 +186,9 @@ export default function Products() {
   const [filterStatus, setFilterStatus] = useState('');
   const [filterWarehouse, setFilterWarehouse] = useState('');
   // T2.3: filial filtri (ombor ro'yxatini ham shu filial omborlari bilan toraytiradi)
-  const [filterBranch, setFilterBranch] = useState('');
+  // Sahifa filtri tepadagi joriy filialdan boshlanadi va u almashtirilganda unga ergashadi
+  const { currentBranchId, version: branchVersion } = useBranch();
+  const [filterBranch, setFilterBranch] = useState(() => (currentBranchId ? String(currentBranchId) : ''));
   const [branchList, setBranchList] = useState([]);
   const [warehouses, setWarehouses] = useState([]);
   const [measure, setMeasure] = useState("Barcha birlik");
@@ -546,11 +549,22 @@ export default function Products() {
   }, []);
 
   useEffect(() => {
+    const next = currentBranchId ? String(currentBranchId) : '';
+    setFilterBranch(next);
+    // tanlangan ombor yangi filialga tegishli bo'lmasa tozalanadi
+    setFilterWarehouse(cur => {
+      const wh = warehouses.find(w => String(w.id) === String(cur));
+      return next && wh && String(wh.branch_id) !== next ? '' : cur;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentBranchId, branchVersion]);
+
+  useEffect(() => {
     if (activeTab === 'products') loadProducts();
     if (activeTab === 'categories') { loadCategories(); loadBinLocations(); }
     if (activeTab === 'marketplace') loadMarketplaceProducts();
     // esliet-disable-next-line react-hooks/exhaustive-deps
-  }, [activeTab, page, filterCat, filterStatus, filterWarehouse, filterBranch, filterMeasure, filterStock, sortBy, sortOrder, limit, loadMarketplaceProducts, pharmacyOn, filterSubstance, filterManufacturer, filterRx, filterControl]);
+  }, [activeTab, page, filterCat, filterStatus, filterWarehouse, filterBranch, filterMeasure, filterStock, sortBy, sortOrder, limit, loadMarketplaceProducts, pharmacyOn, filterSubstance, filterManufacturer, filterRx, filterControl, branchVersion]);
 
   useEffect(() => {
     // birinchi ochilishda ro'yxatni yuqoridagi effekt yuklaydi (aks holda sahifa ikki marta yuklanardi)
@@ -2021,7 +2035,7 @@ export default function Products() {
                 </button>
 
                 {/* Shtrix-kodlar limiti ko'rsatkichi */}
-                {barcodeLimit && barcodeLimit.limit && (
+                {barcodeLimit?.limit > 0 && (
                   <div
                     title={`Shtrix-kodlar limiti: ${barcodeLimit.used} / ${barcodeLimit.limit}`}
                     className={`inline-flex items-center gap-1.5 px-2.5 xl:px-3 py-1 xl:py-2 rounded-md xl:rounded-lg border text-[11px] xl:text-[13px] font-semibold transition-colors ${barcodeLimit.is_exceeded
