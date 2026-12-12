@@ -311,17 +311,10 @@ def test_admin_index_redirects_restaurant_to_orders():
     assert 'useCompanyFeatures' in block and "features.restaurant" in block and '"restaurant/orders"' in block
 
 
-def test_super_admin_page_can_change_business_type():
+def test_super_admin_has_no_restaurant_parts():
+    """2026-12-12: restoran alohida loyihada: asosiy Super Admin'da Restoranlar tabi, korxona turini
+    almashtirish va tarif turi tanlovi yo'q; tariflar faqat do'kon."""
     s = _read('frontend/src/pages/admin/SuperAdmin.jsx')
-    assert 'business_type' in s and 'restaurant_format' in s
-
-
-def test_i18n_keys_in_all_languages():
-    reg = _read('frontend/src/pages/admin/SuperAdmin.jsx')
-    keys = set(re.findall(r"t\('((?:auth\.biz|auth\.restFormat|superAdmin\.biz)[\w.]*)'\)", reg))
-    assert len(keys) >= 3, keys
-    keys |= {f'auth.restFormat.{f}' for f in ('full_service', 'cafe', 'fast_food', 'canteen')}   # t(`auth.restFormat.${f}`)
-    for lang in ('uz', 'ru', 'en'):
-        d = _read(f'frontend/src/i18n/{lang}.js')
-        for k in keys:
-            assert d.count(f"'{k}':") == 1, (lang, k)
+    assert "id: 'restaurants'" not in s and "RestaurantsTab" not in s
+    assert "changeBusinessType" not in s and "superAdmin.bizType" not in s
+    assert "const ONLY_BIZ = 'retail';" in s and "restTar.typeLabel" not in s

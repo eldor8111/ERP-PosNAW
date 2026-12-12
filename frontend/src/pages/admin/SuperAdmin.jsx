@@ -277,26 +277,6 @@ function CompanyDetailPanel({ companyId, companyName, onClose, initialTab = 'bra
     }
   };
 
-  // R0.5: biznes turini almashtirish (restoranga o'tganda filiallar uchun zal, sexlar va oshxona ombori yaratiladi)
-  const changeBusinessType = async (business_type, restaurant_format) => {
-    if (!detail) return;
-    if (business_type !== (detail.business_type || 'retail')
-        && !window.confirm(t('superAdmin.bizConfirm'))) return;
-    try {
-      setLoading(true);
-      const body = { business_type };
-      if (business_type === 'restaurant') body.restaurant_format = restaurant_format || detail.restaurant_format || 'full_service';
-      await api.put(`/super-admin/companies/${companyId}`, body);
-      const r = await api.get(`/super-admin/companies/${companyId}`);
-      setDetail(r.data);
-      toast.success(t('superAdmin.bizSaved'));
-    } catch (err) {
-      toast.error(err.response?.data?.detail || t('superAdmin.errorOccurred'));
-    } finally {
-      setLoading(false);
-    }
-  };
-
   const handleClose = () => {
     setVisible(false);
     setTimeout(onClose, 280);
@@ -499,31 +479,6 @@ function CompanyDetailPanel({ companyId, companyName, onClose, initialTab = 'bra
             {/* ── SOZLAMALAR ── */}
             {tab === 'settings' && (
               <div className="space-y-4">
-                <div className="bg-slate-50 border border-slate-200 rounded-2xl p-5">
-                  <h4 className="font-bold text-slate-800 text-sm">{t('superAdmin.bizType')}</h4>
-                  <p className="text-xs text-slate-500 mt-1">{t('superAdmin.bizTypeHint')}</p>
-                  <div className="mt-3 flex flex-wrap gap-2">
-                    <select
-                      value={detail.business_type || 'retail'}
-                      onChange={e => changeBusinessType(e.target.value)}
-                      className="px-3 py-2 border border-slate-200 rounded-xl bg-white text-sm font-semibold text-slate-800"
-                    >
-                      <option value="retail">{t('auth.bizRetail')}</option>
-                      <option value="restaurant">{t('auth.bizRestaurant')}</option>
-                    </select>
-                    {detail.business_type === 'restaurant' && (
-                      <select
-                        value={detail.restaurant_format || 'full_service'}
-                        onChange={e => changeBusinessType('restaurant', e.target.value)}
-                        className="px-3 py-2 border border-slate-200 rounded-xl bg-white text-sm font-semibold text-slate-800"
-                      >
-                        {['full_service', 'cafe', 'fast_food', 'canteen'].map(f => (
-                          <option key={f} value={f}>{t(`auth.restFormat.${f}`)}</option>
-                        ))}
-                      </select>
-                    )}
-                  </div>
-                </div>
                 <div className="bg-slate-50 border border-slate-200 rounded-2xl p-5 flex items-center justify-between">
                   <div>
                     <h4 className="font-bold text-slate-800 text-sm">Marketplace Agentlari</h4>
@@ -1340,7 +1295,6 @@ export default function SuperAdmin({ defaultTab = 'companies' }) {
     { id: 'companies', label: t('superAdmin.companies'), icon: 'M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4' },
     { id: 'billing', label: t('superAdmin.billing'), icon: 'M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z' },
     { id: 'tariffs', label: t('superAdmin.tariffs'), icon: 'M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2' },
-    { id: 'restaurants', label: t('restTar.tab'), icon: 'M3 3h18v4H3z M5 7v14 M19 7v14 M9 11h6 M9 15h6' },
     { id: 'agents', label: 'Agentlar', icon: 'M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z' },
     { id: 'ai', label: 'E-code AI', icon: 'M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z' },
     { id: 'announcements', label: t('superAdmin.announcements'), icon: 'M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9' },
@@ -2099,7 +2053,6 @@ export default function SuperAdmin({ defaultTab = 'companies' }) {
 
       {/* ── TARIFLAR TAB ── */}
       {tab === 'tariffs' && <TariffsTab />}
-      {tab === 'restaurants' && <RestaurantsTab />}
       {tab === 'agents' && <AgentsTab />}
 
       {/* ── SETTINGS TAB ── */}
@@ -2701,6 +2654,8 @@ function SettingsTab() {
   );
 }
 /* ─── TARIFLAR TAB ───────────────────────────────────── */
+// Bu loyihada faqat bitta biznes turi tariflari ko'rsatiladi va yaratiladi
+const ONLY_BIZ = 'retail';
 function TariffsTab() {
   const { t } = useLang();
   const tf = (key, fallback) => { const v = t(key); return v === key ? fallback : v; };
@@ -2712,9 +2667,9 @@ function TariffsTab() {
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
   const [editItem, setEditItem] = useState(null);
-  const [typeFilter, setTypeFilter] = useState('retail');   // R9.1: do'kon / restoran tariflari alohida
+  const typeFilter = ONLY_BIZ;
   const defaultForm = {
-    business_type: 'retail',
+    business_type: ONLY_BIZ,
     max_waiter_devices: '',
     max_kds_screens: '',
     restaurant_features: null,
@@ -2749,7 +2704,7 @@ function TariffsTab() {
 
   const openNew = () => {
     setEditItem(null);
-    setForm({ ...defaultForm, business_type: typeFilter === 'restaurant' ? 'restaurant' : 'retail' });
+    setForm({ ...defaultForm, business_type: ONLY_BIZ });
     setShowForm(true);
   };
 
@@ -2825,14 +2780,6 @@ function TariffsTab() {
             {t('superAdmin.tariffs')}
           </h3>
           <div className="flex items-center gap-2">
-            <div className="flex rounded-xl border border-slate-200 overflow-hidden text-xs font-bold">
-              {['retail', 'restaurant', 'all'].map(k => (
-                <button key={k} onClick={() => setTypeFilter(k)}
-                        className={`px-3 py-2 cursor-pointer ${typeFilter === k ? 'bg-slate-800 text-white' : 'bg-white text-slate-600 hover:bg-slate-50'}`}>
-                  {t(`restTar.type.${k}`)}
-                </button>
-              ))}
-            </div>
             <button onClick={openNew} className="text-xs px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold transition-all flex items-center gap-1.5 cursor-pointer">
               <Ic d="M12 4v16m8-8H4" cls="w-3.5 h-3.5" /> {t('superAdmin.newTariff')}
             </button>
@@ -2842,7 +2789,7 @@ function TariffsTab() {
           <div className="flex justify-center py-16"><div className="w-8 h-8 border-4 border-blue-500 border-t-transparent rounded-full animate-spin" /></div>
         ) : (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 p-6">
-            {tariffs.filter(x => typeFilter === 'all' || (x.business_type || 'retail') === typeFilter).map(tariff => {
+            {tariffs.filter(x => (x.business_type || 'retail') === typeFilter).map(tariff => {
               const nameLower = (tariff.name || '').toLowerCase();
               let tierBadge = 'Distribyutor Start';
               let badgeCls = 'bg-sky-600 text-white shadow-xs';
@@ -3077,15 +3024,8 @@ function TariffsTab() {
               <button onClick={() => setShowForm(false)} className="text-slate-400 hover:text-slate-600 cursor-pointer"><Ic d="M6 18L18 6M6 6l12 12" /></button>
             </div>
             <div className="space-y-4">
-              {/* R9.1: tarif turi (do'kon / restoran) va restoran limitlari */}
+              {/* R9.1: restoran limitlari (faqat restoran tariflarida) */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-xs font-bold text-slate-600 mb-1">{t('restTar.typeLabel')}</label>
-                  <select value={form.business_type} onChange={e => setForm(p => ({ ...p, business_type: e.target.value }))} className={inp}>
-                    <option value="retail">{t('restTar.type.retail')}</option>
-                    <option value="restaurant">{t('restTar.type.restaurant')}</option>
-                  </select>
-                </div>
                 {form.business_type === 'restaurant' && (
                   <>
                     <div>
@@ -3250,80 +3190,8 @@ function TariffsTab() {
   );
 }
 
-/* ─── R9.1: RESTORANLAR TAB ─────────────────────────── */
+/* ─── R9.1: restoran tarifi imkoniyatlari ─────────────── */
 const REST_FEATURES = ['kds', 'reservations', 'delivery', 'aggregators', 'qr_menu', 'kiosk'];
-
-function RestaurantsTab() {
-  const { t } = useLang();
-  const [rows, setRows] = useState(null);
-  const [q, setQ] = useState('');
-  useEffect(() => {
-    api.get('/super-admin/restaurants').then(r => setRows(r.data))
-      .catch(err => toast.error(err.response?.data?.detail || t('superAdmin.errorOccurred')));
-  }, [t]);
-  const money = v => Math.round(Number(v) || 0).toLocaleString('uz-UZ');
-  const dt = iso => (iso ? new Date(iso).toLocaleString('uz-UZ', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' }) : '-');
-  const shown = (rows || []).filter(r => !q.trim() || `${r.name} ${r.org_code || ''}`.toLowerCase().includes(q.trim().toLowerCase()));
-  return (
-    <div className="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden">
-      <div className="px-5 py-4 border-b border-slate-100 flex flex-wrap items-center gap-3">
-        <h3 className="font-bold text-slate-800">{t('restTar.tab')}</h3>
-        <span className="text-xs text-slate-500">{rows ? rows.length : ''}</span>
-        <input value={q} onChange={e => setQ(e.target.value)} placeholder={t('restTar.search')}
-               className="ml-auto border border-slate-200 rounded-xl px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-300" />
-      </div>
-      {rows && rows.length === 0 && <div className="px-5 py-10 text-center text-sm text-slate-400">{t('restTar.none')}</div>}
-      {shown.length > 0 && (
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead className="bg-slate-50 text-xs text-slate-500">
-              <tr>
-                <th className="text-left px-4 py-2">{t('restTar.colName')}</th>
-                <th className="text-left px-3 py-2">{t('restTar.colFormat')}</th>
-                <th className="text-right px-3 py-2">{t('restTar.colBranches')}</th>
-                <th className="text-left px-3 py-2">{t('restTar.colTariff')}</th>
-                <th className="text-left px-3 py-2">{t('restTar.colSubscription')}</th>
-                <th className="text-left px-3 py-2">{t('restTar.colLastActivity')}</th>
-                <th className="text-right px-3 py-2">{t('restTar.colToday')}</th>
-                <th className="text-right px-3 py-2">{t('restTar.colOpen')}</th>
-                <th className="text-right px-3 py-2">{t('restTar.colDevices')}</th>
-                <th className="text-left px-4 py-2">{t('restTar.colFeatures')}</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {shown.map(r => (
-                <tr key={r.id} className={r.is_active ? '' : 'opacity-60'}>
-                  <td className="px-4 py-2">
-                    <div className="font-semibold text-slate-800">{r.name}</div>
-                    <div className="text-[11px] text-slate-400">{r.org_code}</div>
-                  </td>
-                  <td className="px-3 py-2 text-slate-600">{r.format ? t(`restTar.format.${r.format}`) : '-'}</td>
-                  <td className="px-3 py-2 text-right tabular-nums">{r.branches}</td>
-                  <td className="px-3 py-2">
-                    <div className="text-slate-800">{r.tariff_name || '-'}</div>
-                    {r.tariff_type && r.tariff_type !== 'restaurant' && <div className="text-[11px] text-amber-700">{t('restTar.retailTariff')}</div>}
-                  </td>
-                  <td className="px-3 py-2">
-                    {r.subscription_active
-                      ? <span className="text-slate-700">{r.is_trial ? `${t('restTar.trial')}, ` : ''}{t('restTar.daysLeft', { n: r.days_left })}</span>
-                      : <span className="text-rose-700">{t('restTar.expired')}</span>}
-                  </td>
-                  <td className="px-3 py-2 text-slate-600 whitespace-nowrap">{dt(r.last_activity)}</td>
-                  <td className="px-3 py-2 text-right tabular-nums whitespace-nowrap">{r.today_checks} / {money(r.today_revenue)}</td>
-                  <td className="px-3 py-2 text-right tabular-nums">{r.open_checks}</td>
-                  <td className="px-3 py-2 text-right tabular-nums">{r.waiter_devices}{r.waiter_devices_limit != null ? ` / ${r.waiter_devices_limit}` : ''}</td>
-                  <td className="px-4 py-2 text-xs text-slate-600">
-                    {r.features.length === REST_FEATURES.length ? t('restTar.allFeatures') : (r.features.map(f => t(`restTar.f.${f}`)).join(', ') || t('restTar.noFeatures'))}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </div>
-  );
-}
 
 /* ─── ANNOUNCEMENTS TAB ────────────────────────────── */
 function AnnouncementsTab({ companies }) {

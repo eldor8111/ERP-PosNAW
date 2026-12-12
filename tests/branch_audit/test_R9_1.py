@@ -164,14 +164,14 @@ def test_migration_seed_is_conservative():
 
 def test_frontend_wired_and_i18n():
     sa = _read('frontend/src/pages/admin/SuperAdmin.jsx')
-    for token in ("/super-admin/restaurants", "business_type", "restaurant_features", "max_waiter_devices"):
+    for token in ("business_type", "restaurant_features", "max_waiter_devices"):
         assert token in sa, token
     layout = _read('frontend/src/components/AdminLayout.jsx')
     assert "restFeature: 'kds'" in layout and "restFeature: 'reservations'" in layout
     tar = _read('frontend/src/pages/admin/Tariflar.jsx')
     assert "business_type" in tar
     keys = set(re.findall(r"'(restTar\.[\w.]+)'", sa + tar + layout))
-    assert len(keys) > 15
+    assert len(keys) >= 5   # 2026-12-12: Restoranlar tabi asosiy Super Admin dan olib tashlandi
     for lang in ('uz', 'ru', 'en'):
         d = _read(f'frontend/src/i18n/{lang}.js')
         for k in keys:
