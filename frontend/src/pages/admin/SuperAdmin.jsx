@@ -2448,8 +2448,8 @@ function BillingTab() {
                   <select value={subForm.tariff_id} onChange={e => setSubForm(p => ({ ...p, tariff_id: e.target.value }))}
                     className="w-full border border-slate-200 rounded-xl px-3 py-2.5 text-sm font-semibold outline-none focus:ring-2 focus:ring-blue-300 bg-white">
                     <option value="">— {t('superAdmin.selectTariff')} —</option>
-                    {tariffs.filter(t => t.price_per_month > 0).map(t => (
-                      <option key={t.id} value={t.id}>{t.name} — {fmtMoney(t.price_per_month)} {t('superAdmin.sumPerMonth')}</option>
+                    {tariffs.filter(tr => tr.price_per_month > 0).map(tr => (
+                      <option key={tr.id} value={tr.id}>{tr.name} — {fmtMoney(tr.price_per_month)} {t('superAdmin.sumPerMonth')}</option>
                     ))}
                   </select>
                 </div>
