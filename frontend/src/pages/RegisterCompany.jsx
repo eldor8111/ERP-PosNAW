@@ -368,7 +368,7 @@ export default function RegisterCompany() {
             
             <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-blue-50 border border-blue-200/80 text-blue-700 text-xs font-bold w-fit shadow-xs">
               <Sparkles className="w-3.5 h-3.5 text-blue-600 animate-pulse" />
-              <span>14 kunlik bepul sinov davri</span>
+              <span>7 kunlik bepul sinov davri</span>
             </div>
 
             <div>

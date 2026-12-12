@@ -321,7 +321,7 @@ export default function ChaqqonPro() {
               {[
                 ['5 daqiqa', "Sozlash vaqti"], 
                 ['24/7', 'Texnik yordam'], 
-                ['14 kun', 'Bepul sinov']
+                ['7 kun', 'Bepul sinov']
               ].map(([val, lbl]) => (
                 <div key={lbl} className="text-center">
                   <div className="text-3xl font-black text-orange-400 tracking-tight">{val}</div>

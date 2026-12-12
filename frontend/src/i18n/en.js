@@ -1081,7 +1081,7 @@ export default {
   'erp.plan.notice.btn': 'Request price',
   'erp.plan.popular': 'Most popular',
 
-  'erp.cta.title': 'Try the system for free for 14 days',
+  'erp.cta.title': 'Try the system for free for 7 days',
   'erp.cta.desc': 'No need to link a card. Enter your business details and start immediately.',
   'erp.cta.btn1': 'Register for free',
   'erp.cta.btn2': 'Contact via Telegram',

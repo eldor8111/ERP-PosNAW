@@ -802,7 +802,7 @@ export default function Login() {
             <div className="flex items-center gap-6 text-xs font-bold text-slate-600 pt-2">
               <div className="flex items-center gap-2">
                 <CheckCircle2 className="w-4 h-4 text-blue-600" />
-                <span>14 kunlik bepul sinov</span>
+                <span>7 kunlik bepul sinov</span>
               </div>
               <div className="flex items-center gap-2">
                 <CheckCircle2 className="w-4 h-4 text-blue-600" />

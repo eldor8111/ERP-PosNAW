@@ -1198,7 +1198,7 @@ export default {
   'erp.plan.notice.btn': 'Narxni so\'rash',
   'erp.plan.popular': 'Eng mashhur',
 
-  'erp.cta.title': 'Tizimni bepul 14 kun sinab ko\'ring',
+  'erp.cta.title': 'Tizimni bepul 7 kun sinab ko\'ring',
   'erp.cta.desc': 'Kartangizni bog\'lashingiz shart emas. Biznes ma\'lumotlaringizni kiriting va darhol boshlang.',
   'erp.cta.btn1': 'Bepul ro\'yxatdan o\'tish',
   'erp.cta.btn2': 'Telegram orqali bog\'lanish',
