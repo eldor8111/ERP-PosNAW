@@ -287,13 +287,11 @@ def test_non_super_admin_cannot_switch(db, mk, client):
 
 # ───────────────────────── 7. Frontend ─────────────────────────
 
-def test_register_form_sends_business_type():
+def test_register_form_is_retail_only():
+    """2026-12-12: asosiy saytda faqat do'kon ro'yxatdan o'tadi (restoran alohida loyihada) — tanlov yo'q."""
     s = _read('frontend/src/pages/RegisterCompany.jsx')
-    assert "payload.business_type = form.business_type" in s
-    assert "payload.restaurant_format = form.restaurant_format" in s
-    assert "searchParams.get('type')" in s
-    for fmt in ("full_service", "cafe", "fast_food", "canteen"):
-        assert f"'{fmt}'" in s
+    assert "payload.business_type = 'retail'" in s
+    assert "auth.bizRestaurant" not in s and "restaurant_format" not in s
 
 
 def test_sidebar_hides_retail_only_items_for_restaurant():
@@ -319,9 +317,9 @@ def test_super_admin_page_can_change_business_type():
 
 
 def test_i18n_keys_in_all_languages():
-    reg = _read('frontend/src/pages/RegisterCompany.jsx') + _read('frontend/src/pages/admin/SuperAdmin.jsx')
+    reg = _read('frontend/src/pages/admin/SuperAdmin.jsx')
     keys = set(re.findall(r"t\('((?:auth\.biz|auth\.restFormat|superAdmin\.biz)[\w.]*)'\)", reg))
-    assert len(keys) >= 8, keys
+    assert len(keys) >= 3, keys
     keys |= {f'auth.restFormat.{f}' for f in ('full_service', 'cafe', 'fast_food', 'canteen')}   # t(`auth.restFormat.${f}`)
     for lang in ('uz', 'ru', 'en'):
         d = _read(f'frontend/src/i18n/{lang}.js')
