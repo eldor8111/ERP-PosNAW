@@ -993,6 +993,30 @@
   window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await sleep(80);
   ok(!byId('variant-pick-overlay'), 'Esc: oyna yopildi');
 
+  console.log("27) Mijoz qidiruvi: bosh harf bo'yicha, ro'yxat Savat ustida ko'rinadi");
+  const cm = (name, q, phone) => POS.custMatchRank({ name, phone }, q);
+  ok(cm('Qodir Aliyev', 'q') === 0 && cm('Aliyev Qodir', 'q') === 1 && cm('Baqoyev', 'q') === -1 && cm('Shoqosim', 'qo') === -1,
+    "1-2 harf: faqat ism yoki so'z boshidan (ichidagi harf hisobga olinmaydi)");
+  ok(cm('Baqoyev', 'qoy') === 2 && cm("O\u02BBktam", "o'k") === 0 && cm('Ali', '+998 90', '+998901234567') === 2 && cm('Ali', '90', null) === -1,
+    "3+ harf ism ichidan, o' belgilari bir xil, telefon raqami bo'yicha");
+  // Haqiqiy index.html dagi kassa joylashuvi + main.css: ochilgan ro'yxat ustini Savat yopmasin
+  const idx = await (await fetch('../../src/renderer/index.html')).text();
+  const body = idx.slice(idx.indexOf('<div class="pos-body soft-layout">'), idx.indexOf('<!-- /soft-left -->'));
+  const fr = document.createElement('iframe');
+  fr.style.cssText = 'position:fixed;left:0;top:0;width:1400px;height:900px;border:0;background:#fff';
+  fr.srcdoc = `<base href="${location.href}"><link rel="stylesheet" href="../../src/renderer/css/main.css"><div id="page-pos" class="page active" style="height:900px;display:flex;flex-direction:column">${body}</div></div>`;
+  document.body.appendChild(fr);
+  await new Promise(r => { fr.onload = r; setTimeout(r, 1500); }); await sleep(100);
+  const fd = fr.contentDocument, dropEl = fd.getElementById('pos-cust-drop');
+  dropEl.innerHTML = '<div class="cd-item">A</div>'.repeat(6);
+  dropEl.style.display = 'block';
+  const dr = dropEl.getBoundingClientRect();
+  // skrinshotdagi holat: Savat jadvali sarlavhasi (NOMI, MIQDOR) ro'yxat ustiga chiqib qolgan edi
+  const th = fd.querySelector('.scc-table thead th').getBoundingClientRect();
+  const atDrop = fd.elementFromPoint(dr.left + 20, th.top + th.height / 2);
+  ok(dr.top < th.top && dr.bottom > th.bottom && dropEl.contains(atDrop), "mijozlar ro'yxati ustida boshqa element yo'q (Savat ostida qolmaydi)");
+  fr.remove();
+
   console.log(`\n${pass} ta o'tdi, ${fail} ta xato`);
   console.log(`__DONE__ ${pass} ${fail}`);
 })().catch(e => { console.log('SINOV XATOSI: ' + (e && (e.stack || e.message) || e)); console.log('__DONE__ 0 1'); });

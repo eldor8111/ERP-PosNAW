@@ -1913,6 +1913,8 @@ th {
 .soft-top-controls {
   display: flex !important; flex-wrap: wrap !important; align-items: center;
   gap: 6px 8px; min-height: 36px; width: 100%; max-width: 100%; container-type: inline-size;
+  /* container-type qatorni alohida qatlamga ajratadi: mijoz va ombor ro'yxatlari Savat ostida qolmasin */
+  position: relative; z-index: 30;
 }
 .stc-group { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: nowrap; }
 .stc-grow { flex: 1 1 0; min-width: 220px; }

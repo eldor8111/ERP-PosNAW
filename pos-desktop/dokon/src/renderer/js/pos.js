@@ -2832,12 +2832,33 @@ const POS = (() => {
   let custBlurTimer = null;
 
   let custSearchTimer = null;
+  // Serverdan (butun korxona) topilganlar: faqat shu qidiruv uchun ko'rsatiladi, kassa ro'yxatiga qo'shilmaydi
+  let custRemote = [];
+
+  const _custNorm = s => String(s || '').toLowerCase().replace(/[\u02BB\u02BC\u2018\u2019`\u00B4]/g, "'").trim();
+
+  // Mijoz qidiruvi: ism boshidan yoki biror so'z boshidan (1-2 harf faqat shunday), 3+ harfda ism ichidan ham.
+  // Telefon raqami va bonus kartasi bo'yicha ham. Natija: 0 ism boshi, 1 so'z boshi, 2 ism ichida/telefon; -1 mos emas.
+  function custMatchRank(c, q) {
+    q = _custNorm(q);
+    if (!q) return 0;
+    const name = _custNorm(c && c.name);
+    if (name.startsWith(q)) return 0;
+    if (name.split(/[\s.,()\-]+/).some(w => w && w.startsWith(q))) return 1;
+    if (q.length >= 3 && name.includes(q)) return 2;
+    const qDigits = q.replace(/\D/g, '');
+    if (qDigits.length >= 2 && qDigits.length === q.replace(/[\s+()\-]/g, '').length
+        && c && c.phone && String(c.phone).replace(/\D/g, '').includes(qDigits)) return 2;
+    if (c && c.loyalty_card && String(c.loyalty_card).toLowerCase() === q) return 0;
+    return -1;
+  }
 
   function custOnInput(val) {
     const drop = document.getElementById('pos-cust-drop');
     const clearBtn = document.getElementById('pos-cust-clear');
     if (clearBtn) clearBtn.style.display = val ? 'inline' : 'none';
     const q = val.trim().toLowerCase();
+    custRemote = [];
     _renderCustDrop(q);
     drop.style.display = 'block';
 
@@ -2850,19 +2871,11 @@ const POS = (() => {
           else if (resp && resp.results) resp = resp.results;
           else if (!Array.isArray(resp)) resp = [];
           
+          const cur = (document.getElementById('pos-cust-input')?.value || '').trim().toLowerCase();
+          if (cur !== q) return; // kassir yozishda davom etgan: eski javob kerak emas
           if (Array.isArray(resp) && resp.length > 0) {
-            let changed = false;
-            resp.forEach(apiC => {
-              const exists = customers.find(c => String(c.id) === String(apiC.id));
-              if (!exists) {
-                customers.push(apiC);
-                changed = true;
-              }
-            });
-            if (changed) {
-              _renderCustDrop(q);
-              if (typeof DB !== 'undefined') DB.idbPutMany('customers', customers).catch(()=>{});
-            }
+            custRemote = resp.filter(apiC => !customers.some(c => String(c.id) === String(apiC.id)));
+            if (custRemote.length) _renderCustDrop(q);
           }
         } catch {}
       }, 400);
@@ -2916,13 +2929,11 @@ const POS = (() => {
     if (!drop) return;
 
     const list = q
-      ? customers.filter(c => {
-          if (c.name && c.name.toLowerCase().includes(q)) return true;
-          const qDigits = q.replace(/\D/g, '');
-          if (qDigits && c.phone && c.phone.replace(/\D/g, '').includes(qDigits)) return true;
-          if (c.loyalty_card && c.loyalty_card.includes(q)) return true;
-          return false;
-        })
+      ? customers.concat(custRemote)
+          .map(c => [c, custMatchRank(c, q)])
+          .filter(([, r]) => r >= 0)
+          .sort((a, b) => a[1] - b[1])
+          .map(([c]) => c)
       : customers;
 
     const rows = list.slice(0, 30).map(c => {
@@ -2947,8 +2958,15 @@ const POS = (() => {
 
   function custSelect(id) {
     // Use == (loose) to handle string/number ID mismatch from server
-    const c = customers.find(x => x.id == id);
-    if (!c) return;
+    let c = customers.find(x => x.id == id);
+    if (!c) {
+      // boshqa filial mijozi (qidiruvdan): tanlanganda kassa ro'yxatiga qo'shiladi
+      c = custRemote.find(x => x.id == id);
+      if (!c) return;
+      customers.push(c);
+      if (typeof DB !== 'undefined') DB.idbPut('customers', c).catch(() => {});
+    }
+    custRemote = [];
     selectedCustomer = c;
     DB.set('activeCustId', String(c.id)); // Tanlangan mijozni doimiy saqlaymiz
 
@@ -5894,7 +5912,7 @@ ${fiscalSection}
     printReceipt, buildReceiptHtml,
     qaOnInput, qaOnKey, qaClear, qaSelect, qaSelectObj,
     openSearchModal, closeSearchModal, qaWeightChanged, qaSumChanged, qaAddKey, qaAddToCart, qaSetUnit,
-    custOnInput, custOnFocus, custHideDrop, custKeyDown, custSelect, custClear, selectCustomer,
+    custOnInput, custOnFocus, custHideDrop, custKeyDown, custSelect, custClear, selectCustomer, custMatchRank,
     openAddCustomerModal,
     setPriceMode, applyPriceModeVisibility,
     parkCart, restoreCart,
