@@ -97,3 +97,30 @@ def test_catalog_flag_bypasses_own_products_for_receive(client, db, mk):
     assert _pos_names(cl.get("/api/products/pos-list", params={"warehouse_id": w2.id})) == []
     assert _pos_names(cl.get("/api/products/pos-list", params={"warehouse_id": w2.id, "catalog": 1})) == ["Aaa"]
     assert cl.get(f"/api/products/barcode/{a.barcode}", params={"warehouse_id": w2.id, "catalog": 1}).status_code == 200
+
+
+def test_products_list_own_flag_for_desktop_kassa(client, db, mk):
+    """Kompyuter kassasining "Tovarlar" bo'limi GET /products?own=1 ishlatadi; sayt sahifalari own siz — butun katalog."""
+    c, b1, w1, admin = mk.tenant()
+    b2 = mk.branch(c, name="Qoshimcha", own_products_only=True)
+    w2 = mk.warehouse(c, b2)
+    a = _product(db, c, "Aaa")
+    b = _product(db, c, "Bbb")
+    db.add(StockLevel(product_id=a.id, warehouse_id=w1.id, quantity=D(5)))
+    db.add(StockLevel(product_id=b.id, warehouse_id=w2.id, quantity=D(2)))
+    db.flush()
+    cl = client.login(admin)
+
+    def names(**kw):
+        r = cl.get("/api/products", **kw)
+        assert r.status_code == 200, r.text
+        return sorted(i["name"] for i in r.json())
+
+    h2 = {"X-Branch-Id": str(b2.id)}
+    assert names(params={"own": 1}, headers=h2) == ["Bbb"]
+    assert names(params={"own": 1, "search": "Aaa"}, headers=h2) == []
+    assert names(params={"own": 1, "warehouse_id": w2.id}) == ["Bbb"]
+    # own siz (sayt: kirim, revizya, ishlab chiqarish) — butun katalog
+    assert names(headers=h2) == ["Aaa", "Bbb"]
+    # sozlama o'chiq filial — own bilan ham butun katalog
+    assert names(params={"own": 1}, headers={"X-Branch-Id": str(b1.id)}) == ["Aaa", "Bbb"]

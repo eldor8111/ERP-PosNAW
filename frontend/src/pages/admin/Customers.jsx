@@ -305,6 +305,8 @@ export function SotuvMijozlar({ stats, reloadStats, customerType }) {
   const [branches, setBranches] = useState([]);
   const headerBranch = useHeaderBranch();
   const [branchFilter, setBranchFilter] = useState(headerBranch);
+  // Kartalar ro'yxat bilan bir xil filial bo'yicha
+  useEffect(() => { reloadStats?.(branchFilter); }, [branchFilter]);  // eslint-disable-line react-hooks/exhaustive-deps
   const branchName = (id) => (id ? branches.find(b => b.id === id)?.name || '' : '');
 
   const IMPORT_LIMIT = 50;
@@ -457,7 +459,7 @@ export function SotuvMijozlar({ stats, reloadStats, customerType }) {
       }
 
       setImportResult({ created: totC, updated: totU, skipped: totS, errors: errs, warnings: warns });
-      if (totC > 0 || totU > 0) { load(); reloadStats?.(); }
+      if (totC > 0 || totU > 0) { load(); reloadStats?.(branchFilter); }
     } catch (err) {
       setImportError(err.response?.data?.detail || t('error.serverError'));
     } finally { setImportLoading(false); }
@@ -620,7 +622,7 @@ export function SotuvMijozlar({ stats, reloadStats, customerType }) {
         if (fileErrors.length) toast.error(fileErrors.join(', '));
       }
       else await api.put(`/customers/${selected.id}`, payload);
-      closeModal(); load(); reloadStats?.();
+      closeModal(); load(); reloadStats?.(branchFilter);
     } catch (err) {
       const detail = err.response?.data?.detail;
       if (Array.isArray(detail)) {
@@ -657,7 +659,7 @@ export function SotuvMijozlar({ stats, reloadStats, customerType }) {
         });
       }
 
-      closeModal(); load(); reloadStats?.();
+      closeModal(); load(); reloadStats?.(branchFilter);
     } catch (err) {
       const detail = err.response?.data?.detail;
       if (Array.isArray(detail)) {
@@ -678,7 +680,7 @@ export function SotuvMijozlar({ stats, reloadStats, customerType }) {
         delta: Number(pointsDelta),
         reason: pointsReason.trim(),
       });
-      closeModal(); load(); reloadStats?.();
+      closeModal(); load(); reloadStats?.(branchFilter);
     } catch (err) {
       const detail = err.response?.data?.detail;
       setError(Array.isArray(detail) ? detail.map(d => d.msg || String(d)).join(', ') : (detail || t('auth.errGeneral')));
@@ -713,7 +715,7 @@ export function SotuvMijozlar({ stats, reloadStats, customerType }) {
           : [{ amount: '', currency: 'UZS' }],
       }));
       setAdjustDebtOpen(false);
-      load(); reloadStats?.();
+      load(); reloadStats?.(branchFilter);
     } catch (err) {
       const detail = err.response?.data?.detail;
       setError(Array.isArray(detail) ? detail.map(d => d.msg || String(d)).join(', ') : (detail || t('auth.errGeneral')));
@@ -737,7 +739,7 @@ export function SotuvMijozlar({ stats, reloadStats, customerType }) {
       }));
       setAdjustDebtOpen(false);
       toast.success(t('customer.debtAdjusted') || "Qarz muvaffaqiyatli 0 qilindi");
-      load(); reloadStats?.();
+      load(); reloadStats?.(branchFilter);
     } catch (err) {
       const detail = err.response?.data?.detail;
       setError(Array.isArray(detail) ? detail.map(d => d.msg || String(d)).join(', ') : (detail || t('auth.errGeneral')));
@@ -750,7 +752,7 @@ export function SotuvMijozlar({ stats, reloadStats, customerType }) {
     try {
       await api.delete(`/customers/${id}`);
       toast.success(t('customer.deleted') || "Mijoz o'chirildi");
-      load(); reloadStats?.();
+      load(); reloadStats?.(branchFilter);
     } catch (err) {
       const detail = err.response?.data?.detail;
       const isDebtBlocked = typeof detail === 'string' && detail.toLowerCase().includes('qarz');
@@ -759,7 +761,7 @@ export function SotuvMijozlar({ stats, reloadStats, customerType }) {
           try {
             await api.delete(`/customers/${id}?force=true`);
             toast.success("Mijoz o'chirildi (qarz 0 qilindi, operatsiyalarda ismi saqlandi)");
-            load(); reloadStats?.();
+            load(); reloadStats?.(branchFilter);
           } catch (forceErr) {
             toast.error(forceErr.response?.data?.detail || "O'chirishda xatolik");
           }
@@ -2774,11 +2776,15 @@ export default function Customers({ initialTab = 'mijozlar' }) {
   const [currencies, setCurrencies] = useState([]);
   const [stats, setStats] = useState({ total_customers: 0, total_debt: 0, total_debtors: 0 });
 
-  const loadStats = useCallback(() => {
-    api.get('/customers/summary-stats')
+  // Kartalar (jami mijozlar, qarz, debitorlar) ro'yxatdagi filial filtri bilan bir xil doirada.
+  // Argumentsiz chaqiruv — tepada tanlangan filial; '' — barcha filiallar.
+  const headerBranch = useHeaderBranch();
+  const loadStats = useCallback((bid) => {
+    const b = bid === undefined ? headerBranch : bid;
+    api.get('/customers/summary-stats', { params: b ? { branch_id: b } : {} })
       .then(r => setStats(r.data))
       .catch((err) => { console.error("Stats loading error:", err); });
-  }, []);
+  }, [headerBranch]);
 
   useEffect(() => {
     loadStats();

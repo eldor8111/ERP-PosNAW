@@ -80,15 +80,24 @@ const API = (() => {
   // Kassa filiali (X-Branch-Id) = ombor filiali: so'rovda ombor bo'lsa o'shaniki (oflayn navbatdagi sotuv),
   // aks holda tanlangan ombor. Sotuvlar tarixi, hisobot, smena va qoldiq boshqa filial bilan aralashmaydi.
   // Omborlar ro'yxati, kirish va filial so'rovlari sarlavhasiz (barcha ruxsat etilgan omborlar ko'rinsin).
-  function branchHeader(path, body) {
-    if (/^\/(auth|warehouses|branches)(\/|$|\?)/.test(path)) return {};
+  function kassaBranchId(body) {
     try {
-      if (typeof DB === 'undefined') return {};
+      if (typeof DB === 'undefined') return null;
       const wid = (body && body.warehouse_id) || DB.get('warehouseId');
       const wh = (DB.get('warehouses', []) || []).find(w => String(w.id) === String(wid));
-      return wh && wh.branch_id ? { 'X-Branch-Id': String(wh.branch_id) } : {};
-    } catch (_) { return {}; }
+      return wh && wh.branch_id ? wh.branch_id : null;
+    } catch (_) { return null; }
   }
+
+  function branchHeader(path, body) {
+    if (/^\/(auth|warehouses|branches)(\/|$|\?)/.test(path)) return {};
+    const bid = kassaBranchId(body);
+    return bid ? { 'X-Branch-Id': String(bid) } : {};
+  }
+
+  // Hisobot endpointlari (finance/*) X-Branch-Id ni emas, branch_id parametrini oladi: kassa hisobotida
+  // tushum, foyda va qarzdorlar faqat shu kassa filiali bo'yicha (boshqa filial tushumi qo'shilmaydi)
+  const withBranch = (p) => { const bid = kassaBranchId(); return bid ? { branch_id: bid, ...(p || {}) } : (p || {}); };
 
   async function reqOnce(method, path, body, params, headers) {
     const url = new URL(baseUrl() + path);
@@ -185,7 +194,8 @@ const API = (() => {
         return req('GET', '/products/pos-list', null, { search: search || undefined, warehouse_id: wid, limit: lim, skip });
       },
       barcode: (bc, wid)     => req('GET', `/products/barcode/${bc}`, null, { warehouse_id: wid }),
-      list:    (p)           => req('GET', '/products', null, p),
+      // own=1: filialda "Faqat shu filial tovarlari" yoqilgan bo'lsa boshqa filial tovarlari kelmaydi
+      list:    (p)           => req('GET', '/products', null, { own: 1, ...(p || {}) }),
       create:  (b)           => req('POST', '/products', b),
       update:  (id, b)       => req('PUT',  `/products/${id}`, b),
       // Dorixona: qadoq birliklari, "2 quti 5 dona" qoldiq, retsept, modda va muddat maydonlari bilan
@@ -219,7 +229,8 @@ const API = (() => {
       close:   (b) => req('POST', '/shifts/close', b),
     },
     customers: {
-      list:     (p)    => req('GET',  '/customers', null, p),
+      // Qidiruvsiz ro'yxat (Mijozlar bo'limi, kesh) — shu kassa filiali mijozlari; ism/telefon qidiruvi butun korxona
+      list:     (p)    => req('GET',  '/customers', null, (p && p.search) ? p : withBranch(p)),
       create:   (b)    => req('POST', '/customers', b),
       stats:    (id)   => req('GET',  `/customers/${id}/stats`),
       cashback: (id)   => req('GET',  `/customers/${id}/cashback`),
@@ -227,9 +238,9 @@ const API = (() => {
       history:  (id)   => req('GET',  `/customers/${id}/history`),
     },
     finance: {
-      cashBalance:    (p) => req('GET', '/finance/cash-balance', null, p),
-      profitLoss:     (p) => req('GET', '/finance/profit-loss', null, p),
-      customerDebts:  ()  => req('GET', '/finance/customer-debts'),
+      cashBalance:    (p) => req('GET', '/finance/cash-balance', null, withBranch(p)),
+      profitLoss:     (p) => req('GET', '/finance/profit-loss', null, withBranch(p)),
+      customerDebts:  ()  => req('GET', '/finance/customer-debts', null, withBranch()),
     },
     currencies: {
       active: () => req('GET', '/currencies/active'),

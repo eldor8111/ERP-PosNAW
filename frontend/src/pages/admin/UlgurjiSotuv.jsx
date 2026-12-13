@@ -15,7 +15,7 @@ import PartialReturnModal from './PartialReturnModal';
 import { getDebtEntries, hasAnyDebt } from '../../utils/debt';
 import { fiscalizeAndPrint } from '../../api/hippoLocal';
 import { useLang } from '../../context/LangContext';
-import { useBranch } from '../../context/BranchContext';
+import { useBranch, useHeaderBranch } from '../../context/BranchContext';
 import SaleDeliveryBlock from '../../components/sale/SaleDeliveryBlock';
 import CustomerPicker from '../../components/CustomerPicker';
 import useCompanyFeatures from '../../hooks/useCompanyFeatures';
@@ -617,7 +617,8 @@ export default function UlgurjiSotuv() {
   const [custId, setCustId] = useState(() => sessionStorage.getItem('ulgurji_customer') || localStorage.getItem('ulgurji_defaultCustomer') || '');
   const [isWholesaleMode, setIsWholesaleMode] = useState(localStorage.getItem('ulgurji_isWholesale') === 'true');
   const [warehouseId, setWarehouseId] = useState('');
-  const { defaultWarehouseId: branchDefaultWarehouseId } = useBranch();   // T1.5: ProductAddModal uchun filial default ombori
+  const { defaultWarehouseId: branchDefaultWarehouseId } = useBranch();
+  const headerBranch = useHeaderBranch();   // T1.5: ProductAddModal uchun filial default ombori
 
   // Promotions
   const [promotions, setPromotions] = useState([]);
@@ -897,7 +898,8 @@ export default function UlgurjiSotuv() {
   };
 
   useEffect(() => {
-    api.get('/customers/?limit=200').then(r => setCustomers(Array.isArray(r.data) ? r.data : (r.data?.items || []))).catch(() => { });
+    // Ro'yxat: tepada tanlangan filial mijozlari; ism/telefon qidiruvi butun korxona bo'yicha (CustomerSelect)
+    api.get('/customers/', { params: { limit: 200, branch_id: headerBranch || undefined } }).then(r => setCustomers(Array.isArray(r.data) ? r.data : (r.data?.items || []))).catch(() => { });
     api.get('/warehouses/').then(r => setWarehouses(Array.isArray(r.data) ? r.data : [])).catch(() => { });
     api.get('/finance/wallets', { _silent: true, _suppressToast: true }).then(r => setSaleWallets(Array.isArray(r.data) ? r.data.filter(w => !w.is_personal) : [])).catch(() => { });
     api.get('/currencies/').then(r => setCurrencies(Array.isArray(r.data) ? r.data : [])).catch(() => { });

@@ -169,7 +169,7 @@ const Reports = (() => {
 
       // Fallback to local IndexedDB customers if the finance endpoint returns empty or fails
       let debts = debtResult;
-      if (!debts || !debts.total_debt) {
+      if (!debts) {   // faqat so'rov xato bo'lsa (oflayn); bo'sh javob = filialda qarzdor yo'q
         const localCusts = await DB.idbGetAll('customers').catch(() => []) || [];
         const debtors = localCusts.filter(c => (c.debt_balance || 0) > 0);
         debts = {

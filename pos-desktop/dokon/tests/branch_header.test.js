@@ -35,6 +35,23 @@ async function run() {
     assert.strictEqual(h(/\/warehouses/), undefined, `${app}: omborlar ro'yxati sarlavhasiz`);
     assert.strictEqual(h(/\/auth\/me/), undefined, `${app}: kirish sarlavhasiz`);
     assert.strictEqual(seen[3].h['X-Branch-Id'], '54', `${app}: oflayn sotuv o'z ombori filiali bilan`);
+    // hisobot (finance/*) branch_id parametrini oladi; Tovarlar bo'limi own=1 bilan
+    seen.length = 0;
+    await API.finance.cashBalance({ date_from: '2026-12-13' });
+    await API.finance.profitLoss({ date_from: '2026-12-13' });
+    await API.finance.customerDebts();
+    await API.products.list({ search: 'x' });
+    await API.customers.list({ page: 1, limit: 2000 });
+    await API.customers.list({ search: 'ab', limit: 15 });
+    const q = (re) => new URL(seen.find(s => re.test(s.url)).url).searchParams;
+    assert.strictEqual(q(/cash-balance/).get('branch_id'), '67', `${app}: tushum shu filial`);
+    assert.strictEqual(q(/cash-balance/).get('date_from'), '2026-12-13', `${app}: sana saqlanadi`);
+    assert.strictEqual(q(/profit-loss/).get('branch_id'), '67', `${app}: foyda shu filial`);
+    assert.strictEqual(q(/customer-debts/).get('branch_id'), '67', `${app}: qarzdorlar shu filial`);
+    assert.strictEqual(q(/\/products\?/).get('own'), '1', `${app}: Tovarlar own=1`);
+    const cust = seen.filter(s => /\/customers\?/.test(s.url)).map(s => new URL(s.url).searchParams);
+    assert.strictEqual(cust[0].get('branch_id'), '67', `${app}: mijozlar ro'yxati shu filial`);
+    assert.strictEqual(cust[1].get('branch_id'), null, `${app}: mijoz qidiruvi butun korxona`);
     console.log(`ok - ${app}: X-Branch-Id ombor filialidan`);
   }
 }

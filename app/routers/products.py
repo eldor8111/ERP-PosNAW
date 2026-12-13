@@ -451,6 +451,7 @@ def list_products(
         skip: int = Query(0, ge=0),
         page: Optional[int] = Query(None, ge=1, description="Sahifa raqami (berilsa skip = (page-1)*limit)"),
         limit: int = Query(50, ge=1, le=20000),
+        own: bool = Query(False, description="Kassa: filial 'Faqat shu filial tovarlari' sozlamasini qo'llash"),
         db: Session = Depends(get_db),
         current_user: User = Depends(get_current_user),
         ctx: BranchContext = Depends(get_branch_context),
@@ -483,6 +484,14 @@ def list_products(
         # Only products that have stock in this warehouse (EXISTS: variantli mahsulot qatorlari ko'paymasin)
         from sqlalchemy import exists
         q = q.filter(exists().where(StockLevel.product_id == Product.id, StockLevel.warehouse_id == warehouse_id))
+    if own:
+        # Kassa (POS) so'rovi: "Faqat shu filial tovarlari" yoqilgan filialda boshqa filial tovarlari ko'rinmaydi.
+        # Sayt sahifalari (kirim, revizya va h.k.) `own` yubormaydi: ular uchun butun katalog qoladi.
+        from app.services.branch_products import own_products_condition, target_branch_ids
+        _own = own_products_condition(db, current_user.company_id, target_branch_ids(
+            db, current_user.company_id, warehouse_id=warehouse_id, ctx=ctx))
+        if _own is not None:
+            q = q.filter(_own)
 
     products = q.order_by(Product.name).offset(skip).limit(limit).all()
 
