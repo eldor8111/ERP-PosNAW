@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import api from '../api/axios';
+import { useHeaderBranch } from '../context/BranchContext';
 import { useLang } from '../context/LangContext';
 import { matchesSearch } from '../utils/translit';
 import { getDebtEntries, hasAnyDebt } from '../utils/debt';
@@ -53,6 +54,8 @@ const STYLES = {
 export default function CustomerPicker({
   value, onChange, onResolve, customers = [], isOnline, placeholder, variant = 'compact',
 }) {
+  // Qidiruvsiz ro'yxat — tepada tanlangan filial mijozlari; ism/telefon/karta qidiruvi butun korxona bo'yicha
+  const headerBranch = useHeaderBranch();
   const { t } = useLang();
   const tf = (key, fallback) => { const v = t(key); return v === key ? fallback : v; };
   const st = STYLES[variant] || STYLES.compact;
@@ -108,6 +111,7 @@ export default function CustomerPicker({
     const timer = setTimeout(() => {
       const params = { limit: PAGE_LIMIT };
       if (term) params.search = term;
+      else if (headerBranch) params.branch_id = headerBranch;
       api.get('/customers', { params, signal: ctrl.signal, _silent: true, _suppressToast: true })
         .then(r => {
           const list = toList(r.data);

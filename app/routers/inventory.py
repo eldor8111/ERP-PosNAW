@@ -1380,6 +1380,7 @@ def get_chiqims(
         limit: int = Query(50, ge=1, le=200),
         db: Session = Depends(get_db),
         current_user: User = Depends(require_roles(*WAREHOUSE_ROLES)),
+        ctx: BranchContext = Depends(get_branch_context),
 ):
     # T1.8: bekor qilingan (storno qilingan) chiqim harakatlari ro'yxatda ko'rinmaydi:
     # hujjatning oxirgi `chiqim_revert` harakatidan OLDINGI chiqim qatorlari tushmaydi
@@ -1399,6 +1400,8 @@ def get_chiqims(
         .filter(StockMovement.reference_type == "chiqim")
         .filter(StockMovement.id >= func.coalesce(revert_sq.c.rev_id, 0))
     )
+    # Tanlangan filial (X-Branch-Id) omborlari: boshqa filial chiqimlari ro'yxatga aralashmaydi
+    q = apply_warehouse_scope(q, ctx, StockMovement.warehouse_id)
     if warehouse_id:
         q = q.filter(StockMovement.warehouse_id == warehouse_id)
     if user_id:

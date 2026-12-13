@@ -5,7 +5,7 @@ Finance API — 3-bosqich: Moliya moduli, P&L, Debitor/Kreditor boshqaruvi
 # pyright: reportMissingModuleSource=false
 from datetime import date, datetime, timedelta
 from typing import Literal, Optional
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response  # type: ignore
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response  # type: ignore
 from sqlalchemy.orm import Session, joinedload  # type: ignore
 from sqlalchemy import and_, func, or_  # type: ignore
 from pydantic import BaseModel, Field, field_validator  # type: ignore
@@ -191,11 +191,13 @@ def _tx_audit(tx) -> dict:
 
 @router.get("/wallets")
 def list_wallets(
+    request: Request,
     branch_id: Optional[int] = Query(None),
     include_inactive: bool = Query(False),
     usable: bool = Query(False),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
+    ctx: BranchContext = Depends(get_branch_context),
 ):
     """T1.10: `/kassa` ro'yxati bilan bir xil to'plam (`wallet_service.list_wallets`) — standart faol kassalar,
     `id` bo'yicha tartiblangan, shaxsiy ("qo'l") kassalar faqat egasiga; `branch_id` / `usable` (shu filial +
@@ -206,6 +208,10 @@ def list_wallets(
     # T0.5: FINANCE_ROLES da bo'lmaganlar (kassir va h.k.) balanssiz oladi; user_wallets
     # biriktirmasi bo'lsa faqat shu kassalar, bo'lmasa o'z filiali (va umumiy) faol kassalari.
     see_balance = user.role == UserRole.super_admin or user.role in FINANCE_ROLES
+    # Tepada filial tanlangan (X-Branch-Id) va branch_id berilmagan: shu filial + umumiy (filialsiz) kassalar.
+    # Sotuv, qarz to'lovi, xarid to'lovi oynalarida boshqa filial kassasi chiqmaydi (pul o'sha kassaga tushmasin).
+    if branch_id is None and ctx.branch_id is not None and request.headers.get("X-Branch-Id"):
+        branch_id, usable = ctx.branch_id, True
     wallets = wallet_service.list_wallets(
         db, user, branch_id=branch_id, active_only=not include_inactive, usable=usable,
     )

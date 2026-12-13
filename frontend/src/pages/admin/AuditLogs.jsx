@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import api from '../../api/axios';
 import { useAuth } from '../../context/AuthContext';
+import { useHeaderBranch } from '../../context/BranchContext';
 import { useLang } from '../../context/LangContext';
 import toast from 'react-hot-toast';
 
@@ -80,8 +81,10 @@ export default function AuditLogs() {
   }, [t, lang]);
 
   const isSuper = user?.role === 'super_admin';
-  const [filters, setFilters] = useState(EMPTY_FILTERS);
-  const [applied, setApplied] = useState(EMPTY_FILTERS);
+  // Filial filtri tepadagi filialdan boshlanadi (tozalash — barcha filiallar)
+  const headerBranch = useHeaderBranch();
+  const [filters, setFilters] = useState(() => ({ ...EMPTY_FILTERS, branch_id: headerBranch }));
+  const [applied, setApplied] = useState(() => ({ ...EMPTY_FILTERS, branch_id: headerBranch }));
   const [page, setPage] = useState(0);
   const [items, setItems] = useState([]);
   const [total, setTotal] = useState(0);

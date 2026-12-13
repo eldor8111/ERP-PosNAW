@@ -96,7 +96,8 @@ export default function Finance() {
     const [cats, bal, wals, brs, allBrs, curs] = await Promise.all([
       api.get('/finance/expense-categories'),
       api.get(`/finance/cash-balance${branchFilter ? `?branch_id=${branchFilter}` : ''}`),
-      api.get('/finance/wallets').catch(() => ({ data: [] })),
+      // Sarlavhasiz: xarajat formasi kassalarni formadagi filial bo'yicha o'zi filtrlaydi (formWallets)
+      api.get('/finance/wallets', { _noBranch: true }).catch(() => ({ data: [] })),
       api.get('/branches').catch(() => ({ data: [] })),
       // T2.5: filtr uchun yopilgan filiallar ham (xarajat formasida faqat faollari)
       api.get('/branches', { params: { include_inactive: true } }).catch(() => ({ data: [] })),

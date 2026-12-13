@@ -81,8 +81,17 @@ const App = (() => {
     if (!['admin', 'director'].includes(u.role) || !navigator.onLine) return;
     try {
       const list = await API.users.list();
+      // Kassa filiali (tanlangan ombor filiali): rahbarlar hamma kassada, boshqa xodimlar faqat o'z filiali kassasida
+      const wid = DB.get('warehouseId');
+      const wh = (DB.get('warehouses', []) || []).find(w => String(w.id) === String(wid));
+      const kassaBranch = wh && wh.branch_id ? Number(wh.branch_id) : null;
+      const inKassaBranch = (x) => {
+        if (!kassaBranch || _rank(x) === 0) return true;
+        const ids = (Array.isArray(x.branch_ids) && x.branch_ids.length ? x.branch_ids : (x.branch_id ? [x.branch_id] : [])).map(Number);
+        return !ids.length || ids.includes(kassaBranch);
+      };
       const users = (Array.isArray(list) ? list : [])
-        .filter(x => x && x.phone && x.status === 'active' && _STAFF_ROLES[x.role])
+        .filter(x => x && x.phone && x.status === 'active' && _STAFF_ROLES[x.role] && inKassaBranch(x))
         .map(x => ({ phone: x.phone, name: x.name || x.phone, role: x.role }))
         .sort((a, b) => _rank(a) - _rank(b) || a.name.localeCompare(b.name));   // rahbarlar oldin, keyin ism bo'yicha
       if (users.length) localStorage.setItem(STAFF_KEY, JSON.stringify({ company_id: u.company_id || null, saved_at: Date.now(), users }));

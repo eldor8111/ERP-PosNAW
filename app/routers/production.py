@@ -4,6 +4,7 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session, joinedload
 
+from app.core.branch_context import BranchContext, apply_warehouse_scope, get_branch_context
 from app.core.audit import log_action_for
 from app.core.dependencies import get_current_user, require_roles
 from app.core.features import require_feature
@@ -462,6 +463,7 @@ def production_report(
     date_to: Optional[date] = None,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(*ALLOWED)),
+    ctx: BranchContext = Depends(get_branch_context),
 ):
     """Davr bo'yicha yakunlangan ishlab chiqarish: mahsulotlar kesimida
     miqdor/tannarx, qo'shimcha xarajatlar va xom ashyo sarfi."""
@@ -478,12 +480,14 @@ def production_report(
         date_from = date_to - timedelta(days=29)
     start, end = _date_range(date_from, date_to)
 
-    orders = db.query(ProductionOrder).filter(
+    oq = db.query(ProductionOrder).filter(
         ProductionOrder.company_id == cid,
         ProductionOrder.status == ProductionOrderStatus.completed,
         ProductionOrder.completed_at >= start,
         ProductionOrder.completed_at < end,
-    ).all()
+    )
+    # Tanlangan filial (X-Branch-Id): faqat shu filial omboridagi ishlab chiqarish
+    orders = apply_warehouse_scope(oq, ctx, ProductionOrder.warehouse_id).all()
     ids = [o.id for o in orders]
 
     by_product: dict = {}

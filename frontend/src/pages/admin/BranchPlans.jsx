@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import api from '../../api/axios';
 import toast from 'react-hot-toast';
 import { useAuth } from '../../context/AuthContext';
+import { useHeaderBranch } from '../../context/BranchContext';
 import { useLang } from '../../context/LangContext';
 import { useBranches } from '../../hooks/useBranches';
 import { tOr } from '../../utils/shiftBalances';
@@ -35,7 +36,8 @@ function Percent({ value }) {
 
 function TargetModal({ branches, month, onClose, onSaved }) {
   const { t } = useLang();
-  const [branchId, setBranchId] = useState(branches[0]?.id ? String(branches[0].id) : '');
+  const headerBranch = useHeaderBranch();
+  const [branchId, setBranchId] = useState(headerBranch || (branches[0]?.id ? String(branches[0].id) : ''));
   const [userId, setUserId] = useState('');
   const [sellers, setSellers] = useState([]);
   const [amount, setAmount] = useState('');

@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import api from '../api/axios';
 import { useAuth } from '../context/AuthContext';
+import { useHeaderBranch } from '../context/BranchContext';
 import toast from 'react-hot-toast';
 import { openZReport } from '../api/hippoLocal';
 import { useLang } from '../context/LangContext';
@@ -13,7 +14,8 @@ export default function ShiftOpenModal({ onOpened, onCancel }) {
   const [saving, setSaving] = useState(false);
   // Filiali biriktirilmagan xodim (masalan, admin) uchun filial tanlash (T1.11)
   const [branches, setBranches] = useState([]);
-  const [branchId, setBranchId] = useState('');
+  const headerBranch = useHeaderBranch();
+  const [branchId, setBranchId] = useState(headerBranch);   // tepadagi filial oldindan tanlanadi
   const needBranch = !user?.branch_id && branches.length > 1;
 
   useEffect(() => {

@@ -7,6 +7,7 @@ import RoleSelect from '../../components/users/RoleSelect';
 import BranchSelect, { branchLabel } from '../../components/users/BranchSelect';
 import { formatBalances } from '../../utils/money';
 import { useBranches } from '../../hooks/useBranches';
+import { useHeaderBranch } from '../../context/BranchContext';
 
 // super_admin ni dropdown dan yashiramiz — faqat DB orqali beriladi
 // courier/agent — faqat E-code Mobile ilovasi orqali ishlaydi (veb-panelga kira olmaydi)
@@ -80,6 +81,10 @@ export default function Users() {
   const { t } = useLang();
   const [users, setUsers] = useState([]);
   const { branches } = useBranches({ includeInactive: true });   // T3.8: yagona filial hooki
+  // Filial filtri tepadagi filialdan boshlanadi: boshqa filial xodimlari aralashmaydi ('' — barcha filiallar)
+  const headerBranch = useHeaderBranch();
+  const [branchFilter, setBranchFilter] = useState(headerBranch);
+  const shownUsers = branchFilter ? users.filter(u => userBranchIds(u).map(String).includes(String(branchFilter))) : users;
   const [wallets, setWallets] = useState([]);
   const [dynamicRoles, setDynamicRoles] = useState([]);
   const [userWallets, setUserWallets] = useState([]); // {wallet_id, is_default}
@@ -290,16 +295,30 @@ export default function Users() {
         </button>
       </div>
 
+      {branches.length > 1 && (
+        <div>
+          <select
+            value={branchFilter}
+            onChange={e => setBranchFilter(e.target.value)}
+            aria-label={t('branch.title') || 'Filial'}
+            className="px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white text-slate-800 outline-none focus:ring-2 focus:ring-blue-500 shadow-sm min-w-[200px]"
+          >
+            <option value="">{t('common.allBranches')}</option>
+            {branches.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
+          </select>
+        </div>
+      )}
+
       {/* Stats */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <StatCard label={t('user.totalEmployees') || "Jami xodimlar"} value={users.length} color="indigo" />
-        <StatCard label={t('user.cashiers') || "Kassirlar"} value={users.filter(u => u.role === 'cashier').length} color="emerald" />
-        <StatCard label={t('user.managers') || "Menejerlar"} value={users.filter(u => u.role === 'manager').length} color="violet" />
-        <StatCard label={t('user.admins') || "Adminlar"} value={users.filter(u => u.role === 'admin' || u.role === 'director').length} color="slate" />
+        <StatCard label={t('user.totalEmployees') || "Jami xodimlar"} value={shownUsers.length} color="indigo" />
+        <StatCard label={t('user.cashiers') || "Kassirlar"} value={shownUsers.filter(u => u.role === 'cashier').length} color="emerald" />
+        <StatCard label={t('user.managers') || "Menejerlar"} value={shownUsers.filter(u => u.role === 'manager').length} color="violet" />
+        <StatCard label={t('user.admins') || "Adminlar"} value={shownUsers.filter(u => u.role === 'admin' || u.role === 'director').length} color="slate" />
       </div>
 
       {/* Table */}
-      <div className="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-x-auto" style={{ minHeight: users.length < 5 ? '350px' : 'auto' }}>
+      <div className="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-x-auto" style={{ minHeight: shownUsers.length < 5 ? '350px' : 'auto' }}>
         <table className="min-w-full">
           <thead>
             <tr className="bg-slate-50 border-b border-slate-100">
@@ -309,7 +328,7 @@ export default function Users() {
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-50">
-            {users.map(u => (
+            {shownUsers.map(u => (
               <tr key={u.id} className="hover:bg-slate-50 transition-colors">
                 <td className="px-6 py-4">
                   <div className="flex items-center gap-3">
@@ -384,7 +403,7 @@ export default function Users() {
                 </td>
               </tr>
             ))}
-            {users.length === 0 && (
+            {shownUsers.length === 0 && (
               <tr><td colSpan={7} className="px-6 py-16 text-center text-slate-400 text-sm">{t('user.noUsers')}</td></tr>
             )}
           </tbody>

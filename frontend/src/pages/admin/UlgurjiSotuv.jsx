@@ -899,7 +899,7 @@ export default function UlgurjiSotuv() {
 
   useEffect(() => {
     // Ro'yxat: tepada tanlangan filial mijozlari; ism/telefon qidiruvi butun korxona bo'yicha (CustomerSelect)
-    api.get('/customers/', { params: { limit: 200, branch_id: headerBranch || undefined } }).then(r => setCustomers(Array.isArray(r.data) ? r.data : (r.data?.items || []))).catch(() => { });
+    api.get(`/customers/?limit=200${headerBranch ? `&branch_id=${headerBranch}` : ''}`).then(r => setCustomers(Array.isArray(r.data) ? r.data : (r.data?.items || []))).catch(() => { });
     api.get('/warehouses/').then(r => setWarehouses(Array.isArray(r.data) ? r.data : [])).catch(() => { });
     api.get('/finance/wallets', { _silent: true, _suppressToast: true }).then(r => setSaleWallets(Array.isArray(r.data) ? r.data.filter(w => !w.is_personal) : [])).catch(() => { });
     api.get('/currencies/').then(r => setCurrencies(Array.isArray(r.data) ? r.data : [])).catch(() => { });

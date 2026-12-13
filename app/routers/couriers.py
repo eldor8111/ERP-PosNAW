@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.core.dependencies import require_roles
+from app.core.branch_context import BranchContext, get_branch_context
 from app.models.user import User, UserRole
 from app.models.courier import Courier
 from app.models.order import Order, OrderStatus
@@ -78,8 +79,13 @@ def list_couriers(
     include_inactive: bool = False,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(*MANAGE_ROLES)),
+    ctx: BranchContext = Depends(get_branch_context),
 ):
     q = db.query(Courier).filter(Courier.company_id == current_user.company_id)
+    # Tanlangan filial (X-Branch-Id): shu filial kuryerlari + filialga bog'lanmagan (umumiy) kuryerlar
+    scope = ctx.scope_ids()
+    if scope is not None:
+        q = q.filter((Courier.branch_id.in_(list(scope) or [0])) | (Courier.branch_id.is_(None)))
     if not include_inactive:
         q = q.filter(Courier.is_active == True)  # noqa: E712
     couriers = q.order_by(Courier.name).all()
