@@ -77,12 +77,25 @@ const API = (() => {
     return `HTTP ${status}`;
   }
 
+  // Kassa filiali (X-Branch-Id) = ombor filiali: so'rovda ombor bo'lsa o'shaniki (oflayn navbatdagi sotuv),
+  // aks holda tanlangan ombor. Sotuvlar tarixi, hisobot, smena va qoldiq boshqa filial bilan aralashmaydi.
+  // Omborlar ro'yxati, kirish va filial so'rovlari sarlavhasiz (barcha ruxsat etilgan omborlar ko'rinsin).
+  function branchHeader(path, body) {
+    if (/^\/(auth|warehouses|branches)(\/|$|\?)/.test(path)) return {};
+    try {
+      if (typeof DB === 'undefined') return {};
+      const wid = (body && body.warehouse_id) || DB.get('warehouseId');
+      const wh = (DB.get('warehouses', []) || []).find(w => String(w.id) === String(wid));
+      return wh && wh.branch_id ? { 'X-Branch-Id': String(wh.branch_id) } : {};
+    } catch (_) { return {}; }
+  }
+
   async function reqOnce(method, path, body, params, headers) {
     const url = new URL(baseUrl() + path);
     if (params) Object.entries(params).forEach(([k, v]) => { if (v != null && v !== '') url.searchParams.set(k, v); });
     const opts = {
       method,
-      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token()}`, ...(headers || {}) },
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token()}`, ...branchHeader(path, body), ...(headers || {}) },
     };
     if (body) opts.body = JSON.stringify(body);
     const res = await fetchT(url.toString(), opts);
