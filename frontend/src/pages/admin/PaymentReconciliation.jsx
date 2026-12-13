@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import api from '../../api/axios';
 import { useLang } from '../../context/LangContext';
 import toast from 'react-hot-toast';
+import { useHeaderBranch } from '../../context/BranchContext';
 
 // T3.18: provayder ko'chirmasi (CSV: date, amount, reference) bilan ichki to'lovlarni solishtirish.
 // Hech narsa yozilmaydi — faqat ko'rsatiladi.
@@ -14,7 +15,8 @@ export default function PaymentReconciliation() {
   const tf = (key, fallback) => { const s = t(key); return s === key ? fallback : s; };
 
   const [provider, setProvider] = useState('click');
-  const [branchId, setBranchId] = useState('');
+  const headerBranch = useHeaderBranch();
+  const [branchId, setBranchId] = useState(headerBranch);
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [file, setFile] = useState(null);

@@ -4,6 +4,7 @@ import { useLang } from '../../../context/LangContext';
 import useCompanyFeatures from '../../../hooks/useCompanyFeatures';
 import { loadXLSX, loadSaveAs } from '../../../utils/excelLazy';
 import { toast } from '../../../utils/toast';
+import { useHeaderBranch } from '../../../context/BranchContext';
 
 // D4.1: dorixona yaroqlilik muddati hisoboti (seriya bo'yicha qoldiq) va hisobdan chiqarish dalolatnomasi.
 // Faqat o'qiydi: GET /pharmacy/reports/expiry, GET /pharmacy/reports/write-off-act (PDF).
@@ -19,7 +20,8 @@ export default function ExpiryReport() {
 
   const [branches, setBranches] = useState([]);
   const [warehouses, setWarehouses] = useState([]);
-  const [branchId, setBranchId] = useState('');
+  const headerBranch = useHeaderBranch();
+  const [branchId, setBranchId] = useState(headerBranch);
   const [warehouseId, setWarehouseId] = useState('');
   const [days, setDays] = useState('30');
   const [search, setSearch] = useState('');

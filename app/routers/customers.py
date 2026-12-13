@@ -868,7 +868,8 @@ def list_customers_paginated(
 
     total = q.count()
 
-    agg = _customer_sales_agg(db, current_user.company_id)
+    # filial tanlangan bo'lsa sotuv ko'rsatkichlari ham faqat shu filial sotuvlaridan
+    agg = _customer_sales_agg(db, current_user.company_id, branch_id)
     # Sorting: sotuvlar soni / summa (UZS ekvivalenti) / ochiq qarzli sotuvlar / oxirgi xarid
     if sort_by in SALES_SORT_KEYS:
         col = {"sales_count": func.coalesce(agg.c.cnt, 0), "sales_sum": func.coalesce(agg.c.sum_uzs, 0),
@@ -888,7 +889,7 @@ def list_customers_paginated(
         q = q.order_by(Customer.name)
 
     items = q.offset(skip).limit(limit).all()
-    _attach_sales_stats(db, current_user.company_id, items, agg)
+    _attach_sales_stats(db, current_user.company_id, items, agg, branch_id)
 
     return {
         "items": items,
@@ -899,13 +900,14 @@ def list_customers_paginated(
 SALES_SORT_KEYS = ("sales_count", "sales_sum", "debt_sales", "last_sale")
 
 
-def _customer_sales_agg(db: Session, company_id: int):
+def _customer_sales_agg(db: Session, company_id: int, branch_id: Optional[int] = None):
     """Mijoz bo'yicha sotuv agregati (subquery): soni, UZS ekvivalent summa, ochiq qarzli sotuvlar, oxirgi xarid.
     Haqiqiy sotuvlar: qaytarish hujjati (R...) emas, bekor/to'liq qaytarilmagan."""
     from sqlalchemy import case, not_
     from app.models.sale import Sale, SaleStatus
-    from app.utils.report_utils import is_return_doc, sale_rate
-    return db.query(
+    from app.utils.report_utils import is_return_doc, sale_branch_filter, sale_rate
+    br = sale_branch_filter(branch_id, db, company_id)
+    q = db.query(
         Sale.customer_id.label("cid"),
         func.count(Sale.id).label("cnt"),
         func.coalesce(func.sum(Sale.total_amount), 0).label("sum_uzs"),
@@ -914,20 +916,26 @@ def _customer_sales_agg(db: Session, company_id: int):
     ).filter(
         Sale.company_id == company_id, Sale.customer_id.isnot(None), not_(is_return_doc()),
         Sale.status.in_((SaleStatus.completed, SaleStatus.partial_refund)),
-    ).group_by(Sale.customer_id).subquery()
+    )
+    if br is not None:
+        q = q.filter(br)
+    return q.group_by(Sale.customer_id).subquery()
 
 
-def _attach_sales_stats(db: Session, company_id: int, customers: list, agg) -> None:
+def _attach_sales_stats(db: Session, company_id: int, customers: list, agg, branch_id: Optional[int] = None) -> None:
     """Sahifadagi mijozlarga sotuv ko'rsatkichlari (CustomerOut maydonlari) — uchta guruhlangan so'rov."""
     from sqlalchemy import not_
     from app.models.sale import Sale, SaleItem, SaleStatus
-    from app.utils.report_utils import is_return_doc
+    from app.utils.report_utils import is_return_doc, sale_branch_filter
     ids = [c.id for c in customers]
     if not ids:
         return
     stats = {r.cid: r for r in db.query(agg).filter(agg.c.cid.in_(ids)).all()}
     real = (Sale.company_id == company_id, Sale.customer_id.in_(ids), not_(is_return_doc()),
             Sale.status.in_((SaleStatus.completed, SaleStatus.partial_refund)))
+    br = sale_branch_filter(branch_id, db, company_id)
+    if br is not None:
+        real = real + (br,)
     net = SaleItem.subtotal * (SaleItem.quantity - func.coalesce(SaleItem.returned_quantity, 0)) \
         / func.nullif(SaleItem.quantity, 0)
     by_cur: dict = {}

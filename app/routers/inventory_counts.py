@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.audit import log_action_for
+from app.core.branch_context import BranchContext, apply_branch_scope, get_branch_context
 from app.core.dependencies import require_roles
 from app.core.action_perms import require_action
 from app.database import get_db
@@ -111,6 +112,7 @@ def list_counts(
     limit: int = Query(50, ge=1, le=200),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(*ALLOWED)),
+    ctx: BranchContext = Depends(get_branch_context),
 ):
     from sqlalchemy import func
 
@@ -133,6 +135,8 @@ def list_counts(
         q = q.filter(Warehouse.company_id == current_user.company_id)
     if status:
         q = q.filter(InventoryCount.status == status)
+    # tepada tanlangan filial (X-Branch-Id): faqat shu filial omborlari sanoqlari
+    q = apply_branch_scope(q, ctx, Warehouse.branch_id)
 
     rows = q.offset(skip).limit(limit).all()
 

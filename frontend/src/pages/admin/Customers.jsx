@@ -17,6 +17,7 @@ import CustomerProfileSection from '../../components/customer/CustomerProfileSec
 import CustomerPricesSection from '../../components/customer/CustomerPricesSection';
 import { emptyProfile, profileFromCustomer, profilePayload, uploadPendingFiles, canAssignBranch, tBranch } from '../../components/customer/customerProfile';
 import CustomerBarcodePrintModal from '../../components/CustomerBarcodeTemplates';
+import { useHeaderBranch } from '../../context/BranchContext';
 
 const getEmptyForm = () => ({ name: '', phone: '', debt_limit: '', loyalty_points: 0, card_number: '', cashback_percent: 0, price_type: 'sale', customer_type: 'retail', territory: '', branch_id: '', birth_date: '', debts: [{ amount: '', currency: 'UZS' }], ...emptyProfile() });
 const emptyForm = getEmptyForm();
@@ -302,7 +303,8 @@ export function SotuvMijozlar({ stats, reloadStats, customerType }) {
   const [currencies, setCurrencies] = useState([]);
 
   const [branches, setBranches] = useState([]);
-  const [branchFilter, setBranchFilter] = useState('');
+  const headerBranch = useHeaderBranch();
+  const [branchFilter, setBranchFilter] = useState(headerBranch);
   const branchName = (id) => (id ? branches.find(b => b.id === id)?.name || '' : '');
 
   const IMPORT_LIMIT = 50;

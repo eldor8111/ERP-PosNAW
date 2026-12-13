@@ -6,6 +6,7 @@ import { loadXLSX, loadSaveAs } from '../../utils/excelLazy';
 import { useLang } from '../../context/LangContext';
 import { useAuth } from '../../context/AuthContext';
 import { canFilterBranch, tBranch } from '../../components/customer/customerProfile';
+import { useHeaderBranch } from '../../context/BranchContext';
 
 const fmt = (v) => Number(v || 0).toLocaleString('uz-UZ');
 const PAGE_SIZE = 50; // backend GET /orders: guruhlar bo'yicha sahifalash
@@ -21,7 +22,8 @@ export default function Orders({ embedded = false }) {
   const [hasMore, setHasMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [branches, setBranches] = useState([]);
-  const [branchFilter, setBranchFilter] = useState('');
+  const headerBranch = useHeaderBranch();
+  const [branchFilter, setBranchFilter] = useState(headerBranch);
   const [loading, setLoading] = useState(false);
   const [filter, setFilter] = useState('pending');
   const [detailGroup, setDetailGroup] = useState(null);

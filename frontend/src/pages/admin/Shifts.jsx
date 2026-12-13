@@ -8,6 +8,7 @@ import toast from 'react-hot-toast';
 import ShiftCloseModal from '../../components/ShiftCloseModal';
 import { tOr } from '../../utils/shiftBalances';
 import { shiftKassaMessage } from '../../utils/shiftKassa';
+import { useHeaderBranch } from '../../context/BranchContext';
 
 // C4.3: sana/son formati interfeys tiliga qarab (hardkod 'uz-UZ' emas)
 const localeOf = (lang) => (lang === 'ru' ? 'ru-RU' : lang === 'en' ? 'en-GB' : 'uz-UZ');
@@ -33,7 +34,8 @@ function WorkHoursPanel({ branches, canFilterBranch }) {
   const today = new Date();
   const [from, setFrom] = useState(isoDay(new Date(today.getFullYear(), today.getMonth(), 1)));
   const [to, setTo] = useState(isoDay(today));
-  const [branch, setBranch] = useState('');
+  const headerBranch = useHeaderBranch();
+  const [branch, setBranch] = useState(headerBranch);
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(false);
 
@@ -133,7 +135,8 @@ export default function Shifts() {
   const [error, setError] = useState('');
   // T3.8: filiallar yagona hook'dan (nofaol filial ham nomi bilan ko'rinsin)
   const { branches } = useBranches({ includeInactive: true });
-  const [filterBranch, setFilterBranch] = useState('');
+  const headerBranch = useHeaderBranch();
+  const [filterBranch, setFilterBranch] = useState(headerBranch);
   const [loadingMore, setLoadingMore] = useState(false);
   const [zReport, setZReport] = useState(null);   // { loading, data, error }
   const [tab, setTab] = useState('list');            // T4.7: 'list' | 'hours'

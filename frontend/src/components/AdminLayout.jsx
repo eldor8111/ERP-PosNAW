@@ -19,6 +19,7 @@ import AnnouncementModal from './AnnouncementModal';
 import AnnouncementBanner from './AnnouncementBanner';
 import AiTrialBanner from './AiTrialBanner';
 import BranchSwitcher from './BranchSwitcher';
+import { useBranch } from '../context/BranchContext';
 import { getPendingPosCount, flushPosQueue } from '../utils/posQueue';
 import { isPageAllowed } from '../utils/permissions';
 
@@ -501,6 +502,7 @@ function LangSwitcher({ t, lang, setLang, LANGUAGES }) {
 
 export default function AdminLayout() {
   const { user, logout } = useAuth();
+  const { version: branchVersion } = useBranch();
   const features = useCompanyFeatures();
   useEffect(() => {
     if (user?.company_id) refreshCompanyFeatures();
@@ -1092,7 +1094,8 @@ export default function AdminLayout() {
               </Link>
             </div>
           )}
-          <Outlet />
+          {/* filial almashganda sahifa qayta yaratiladi: eski filial ma'lumoti va filtrlari qolmaydi */}
+          <Outlet key={branchVersion} />
         </main>
       </div>
     </div>

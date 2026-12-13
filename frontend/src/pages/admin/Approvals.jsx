@@ -6,6 +6,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useLang } from '../../context/LangContext';
 import { useBranches } from '../../hooks/useBranches';
 import { tOr } from '../../utils/shiftBalances';
+import { useHeaderBranch } from '../../context/BranchContext';
 
 // T4.6: tasdiqlash so'rovlari (menejer/direktor) va limit qoidalari (admin/director).
 // Shuningdek POS sahifalari uchun `useApprovalFlow` + `ApprovalModal` (kassir so'rov yuboradi va tasdiqni kutadi).
@@ -174,7 +175,8 @@ function RequestsTab({ user }) {
   const { branches } = useBranches();
   const isApprover = APPROVER_ROLES.includes(user?.role);
   const [status, setStatus] = useState(isApprover ? 'pending' : '');
-  const [branchId, setBranchId] = useState('');
+  const headerBranch = useHeaderBranch();
+  const [branchId, setBranchId] = useState(headerBranch);
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [decision, setDecision] = useState(null); // { row, approve, note }

@@ -1,6 +1,7 @@
 import { useLang } from '../../context/LangContext';
 import { useState, useEffect } from 'react';
 import api from '../../api/axios';
+import { useHeaderBranch } from '../../context/BranchContext';
 
 const fmt = (v) => Number(v || 0).toLocaleString('uz-UZ');
 
@@ -31,7 +32,8 @@ export default function MobileDashboard() {
   const [loading, setLoading] = useState(true);
   const [lastUpdated, setLastUpdated] = useState(null);
   const [branches, setBranches] = useState([]);
-  const [branchId, setBranchId] = useState('');
+  const headerBranch = useHeaderBranch();
+  const [branchId, setBranchId] = useState(headerBranch);
   const [days, setDays] = useState(30);
   const tf = (key, fallback, vars) => {
     const r = t(key, vars);

@@ -6,6 +6,7 @@ import { useBranch } from '../../context/BranchContext';
 import toast from 'react-hot-toast';
 import { WAREHOUSE_TYPES as WH_TYPE_DEFS } from '../../constants/warehouseTypes';
 import { useBranches } from '../../hooks/useBranches';
+import { useHeaderBranch } from '../../context/BranchContext';
 
 const fmt = (n) => Number(n ?? 0).toLocaleString('uz-UZ');
 // T1.3: ombor varianti "Ombor — Filial" ko'rinishida (bir xil nomli omborlar chalkashmasin)
@@ -80,7 +81,8 @@ function QoldiqlarTab() {
   // T2.3: filial/ombor filtri va sahifalash ("Yana yuklash")
   const { branches } = useBranches();   // T3.8: yagona filial hooki (keshlangan)
   const [warehouses, setWarehouses] = useState([]);
-  const [branchId, setBranchId]     = useState('');
+  const headerBranch = useHeaderBranch();
+  const [branchId, setBranchId]     = useState(headerBranch);
   const [warehouseId, setWarehouseId] = useState('');
   const [hasMore, setHasMore]       = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);

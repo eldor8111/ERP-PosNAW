@@ -4,6 +4,7 @@ import toast from 'react-hot-toast';
 import { Banknote, CreditCard, Gem, HandCoins, Landmark, Layers, Trash2, Users } from 'lucide-react';
 import { useLang } from '../../context/LangContext';
 import { useAuth } from '../../context/AuthContext';
+import { useHeaderBranch } from '../../context/BranchContext';
 import { tOr } from '../../utils/shiftBalances'; // T4.6
 
 const fmt = v => Number(v || 0).toLocaleString('uz-UZ');
@@ -1286,7 +1287,8 @@ function SessionsTab({ branches }) {
   const [rows, setRows] = useState([]);
   const [totals, setTotals] = useState({});
   const [total, setTotal] = useState(0);
-  const [branchId, setBranchId] = useState('');
+  const headerBranch = useHeaderBranch();
+  const [branchId, setBranchId] = useState(headerBranch);
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [loading, setLoading] = useState(false);
@@ -1666,7 +1668,8 @@ export default function Kassa() {
   const [newForm, setNewForm] = useState({ name: '', type: 'cash', opening_balance: '', branch_id: '' });
   const [saving, setSaving] = useState(false);
   const [branches, setBranches] = useState([]);       // T1.10: kassa filiali tanlovi (GET /branches)
-  const [branchFilter, setBranchFilter] = useState(''); // '' = barcha filiallar
+  const headerBranch = useHeaderBranch();
+  const [branchFilter, setBranchFilter] = useState(headerBranch); // '' = barcha filiallar
 
   const load = async () => {
     await api.get('/kassa').then(r => setKassalar(r.data)).catch(() => { });

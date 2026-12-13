@@ -4,6 +4,7 @@ import { useLang } from '../../context/LangContext';
 import { Card, StatCard } from '../../components/ui/Card';
 import { Badge } from '../../components/ui/Badge';
 import { DataTable } from '../../components/ui/DataTable';
+import { useHeaderBranch } from '../../context/BranchContext';
 
 const fmt = (n) => Number(n ?? 0).toLocaleString('uz-UZ');
 const fmtDate = (s) => s ? new Date(s).toLocaleString('uz-UZ') : '—';
@@ -189,7 +190,8 @@ function OrdersTab({ warehouses }) {
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
   const [branches, setBranches] = useState([]);
-  const [filterBranch, setFilterBranch] = useState('');
+  const headerBranch = useHeaderBranch();
+  const [filterBranch, setFilterBranch] = useState(headerBranch);
   const [filterWarehouse, setFilterWarehouse] = useState('');
 
   useEffect(() => {

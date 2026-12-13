@@ -4,6 +4,7 @@ import api from '../../api/axios';
 import { useLang } from '../../context/LangContext';
 import { matchesSearch } from '../../utils/translit';
 import BranchSelect from '../../components/BranchSelect';
+import { useHeaderBranch } from '../../context/BranchContext';
 
 const fmt = (v, t) => Number(v || 0).toLocaleString('uz-UZ') + " " + (t ? (t('common.sum') || "so'm") : "so'm");
 const today = () => (new Date(Date.now() - new Date().getTimezoneOffset() * 60000)).toISOString().slice(0, 10);
@@ -71,7 +72,8 @@ export default function Finance() {
   const [dateFrom, setDateFrom] = useState(firstOfMonth());
   const [dateTo, setDateTo] = useState(today());
   // Filial filtri: '' - barcha filiallar, '-1' - filialsiz guruh, aks holda filial id (T2.2)
-  const [branchFilter, setBranchFilter] = useState('');
+  const headerBranch = useHeaderBranch();
+  const [branchFilter, setBranchFilter] = useState(headerBranch);
   const branchQs = branchFilter ? `&branch_id=${branchFilter}` : '';
 
   // Qarz to'lash modal

@@ -3,6 +3,7 @@ import api from '../../../api/axios';
 import { useLang } from '../../../context/LangContext';
 import useCompanyFeatures from '../../../hooks/useCompanyFeatures';
 import { toast } from '../../../utils/toast';
+import { useHeaderBranch } from '../../../context/BranchContext';
 
 // D3.3: dorixona partiyalari va holatlari (faol, karantin, brak, qaytarib olingan).
 // GET /pharmacy/batches (filtrlar), POST /pharmacy/batches/{id}/status (sabab majburiy).
@@ -24,7 +25,8 @@ export default function BatchesPanel() {
 
   const [branches, setBranches] = useState([]);
   const [warehouses, setWarehouses] = useState([]);
-  const [branchId, setBranchId] = useState('');
+  const headerBranch = useHeaderBranch();
+  const [branchId, setBranchId] = useState(headerBranch);
   const [warehouseId, setWarehouseId] = useState('');
   const [status, setStatus] = useState('');
   const [lot, setLot] = useState('');

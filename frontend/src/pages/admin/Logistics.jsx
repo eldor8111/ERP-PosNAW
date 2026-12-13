@@ -6,6 +6,7 @@ import { useLang } from '../../context/LangContext';
 import { Badge } from '../../components/ui/Badge';
 import { DataTable } from '../../components/ui/DataTable';
 import { yandexMapsUrl, yandexRouteUrl } from '../../utils/maps';
+import { useHeaderBranch } from '../../context/BranchContext';
 
 const fmt = (n) => Number(n ?? 0).toLocaleString('uz-UZ', { maximumFractionDigits: 0 });
 const today = () => new Date().toLocaleDateString('sv-SE'); // YYYY-MM-DD, mahalliy vaqt
@@ -103,7 +104,8 @@ function CreateRouteModal({ couriers, vehicles, branches, onClose, onCreated }) 
   const tf = tfWith(t);
   const [available, setAvailable] = useState(null);
   const [known, setKnown] = useState({}); // filtr almashganda ham tanlangan to'xtovlar ko'rinib turishi uchun
-  const [branchFilter, setBranchFilter] = useState('');
+  const headerBranch = useHeaderBranch();
+  const [branchFilter, setBranchFilter] = useState(headerBranch);
   const [selected, setSelected] = useState([]); // tartiblangan group_key'lar
   const [form, setForm] = useState({ route_date: today(), courier_id: '', vehicle_id: '', origin_branch_id: '', note: '' });
   const [saving, setSaving] = useState(false);

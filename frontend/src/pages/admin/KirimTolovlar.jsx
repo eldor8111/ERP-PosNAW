@@ -4,6 +4,7 @@ import { loadXLSX, loadSaveAs } from '../../utils/excelLazy';
 import { useLang } from '../../context/LangContext';
 import toast from 'react-hot-toast';
 import BranchSelect from '../../components/BranchSelect';
+import { useHeaderBranch } from '../../context/BranchContext';
 
 const fmt = (v) => Number(v || 0).toLocaleString('uz-UZ') + " so'm";
 const fmtCurr = (v, curr) => {
@@ -41,7 +42,8 @@ export default function KirimTolovlar() {
   const [dateFrom, setDateFrom] = useState(today());
   const [dateTo, setDateTo] = useState(today());
   // T2.5: filial filtri ('' — barcha, '-1' — filialsiz)
-  const [branchId, setBranchId] = useState('');
+  const headerBranch = useHeaderBranch();
+  const [branchId, setBranchId] = useState(headerBranch);
   const [branches, setBranches] = useState([]);
 
   // Edit modal state

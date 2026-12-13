@@ -9,6 +9,7 @@ import useCompanyFeatures from '../../hooks/useCompanyFeatures';
 import { Link } from 'react-router-dom';
 import BranchSelect from '../../components/BranchSelect';
 import { fmtQty } from '../../utils/qty';
+import { useHeaderBranch } from '../../context/BranchContext';
 
 function AlertCard({ icon: Icon, color, title, count, desc }) {
   const colors = {
@@ -53,7 +54,8 @@ export default function Alerts() {
   const [whFilter, setWhFilter] = useState('');
   // T2.3: filial bo'yicha filtr (kam qoldiq va yaroqlilik muddati)
   const [branches, setBranches] = useState([]);
-  const [branchFilter, setBranchFilter] = useState('');
+  const headerBranch = useHeaderBranch();
+  const [branchFilter, setBranchFilter] = useState(headerBranch);
 
   useEffect(() => {
     api.get('/inventory/warehouses', { params: branchFilter ? { branch_id: branchFilter } : {}, _silent: true })

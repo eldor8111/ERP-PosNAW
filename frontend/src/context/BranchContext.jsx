@@ -89,3 +89,10 @@ export function BranchProvider({ children }) {
 // Provider'siz (masalan, alohida sahifalar) xavfsiz standart qiymat qaytaradi
 // eslint-disable-next-line react-refresh/only-export-components
 export const useBranch = () => useContext(BranchContext) || EMPTY
+
+// Sahifa filial filtrining boshlang'ich qiymati: tepada tanlangan filial ('' = barcha filiallar).
+// Filial almashganda AdminLayout sahifani qayta yaratadi, shu sabab filtr yangi filialdan boshlanadi.
+export const useHeaderBranch = () => {
+  const { currentBranchId } = useBranch()
+  return currentBranchId ? String(currentBranchId) : ''
+}

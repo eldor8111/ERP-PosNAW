@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import api from '../../api/axios';
 import { useLang } from '../../context/LangContext';
+import { useHeaderBranch } from '../../context/BranchContext';
 
 // T4.2: fiskal qamrov hisoboti — filial va fiskal modul bo'yicha fiskallangan / fiskallanmagan cheklar.
 // Hech narsa yozilmaydi, faqat o'qiladi (GET /fiscal/coverage, GET /fiscal/unfiscalized).
@@ -13,7 +14,8 @@ export default function FiscalCoverage() {
   const tf = (key, fallback) => { const s = t(key); return s === key ? fallback : s; };
 
   const [branches, setBranches] = useState([]);
-  const [branchId, setBranchId] = useState('');
+  const headerBranch = useHeaderBranch();
+  const [branchId, setBranchId] = useState(headerBranch);
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [rows, setRows] = useState([]);

@@ -12,6 +12,7 @@ import { Listbox, ListboxButton, ListboxOptions, ListboxOption } from '@headless
 import { useBranches } from '../../hooks/useBranches';
 import useCompanyFeatures from '../../hooks/useCompanyFeatures';
 import BarcodePrintModal from '../../components/BarcodeTemplates';
+import { useHeaderBranch } from '../../context/BranchContext';
 const newUid = () => Math.random().toString(36).slice(2, 9);
 const fmt = (v) => Number(v || 0).toLocaleString('uz-UZ');
 const fmtDay = (d) => d ? new Date(d).toLocaleDateString('uz-UZ') : '—';
@@ -1470,7 +1471,8 @@ function KirimlarTab() {
   const [loading, setLoading] = useState(false);
   const [skip, setSkip] = useState(0);
   const [stFilter, setStFil] = useState('');
-  const [branchFilter, setBranchFilter] = useState('');
+  const headerBranch = useHeaderBranch();
+  const [branchFilter, setBranchFilter] = useState(headerBranch);
   const { branches: allBranches } = useBranches();   // T3.8: yagona filial hooki
   const branches = allBranches.filter(b => b.is_active);
   const [detail, setDetail] = useState(null);
