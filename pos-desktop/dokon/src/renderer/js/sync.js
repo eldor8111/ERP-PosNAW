@@ -231,8 +231,10 @@ const Sync = (() => {
 
       // 2) pos-list dan tez yuklaymiz
       let netFail = false;
+      let posListOk = false;   // server javob berdi (bo'sh ro'yxat ham haqiqiy javob: filialda tovar yo'q)
       try {
         products = await _downloadAllProducts(activeWid);
+        posListOk = true;
         console.log('[SYNC] pos-list:', products.length, 'ta tovar');
         
         // Eskirgan ma'lumotlardagi fiskal va qo'shimcha kod maydonlarini birlashtiramiz
@@ -307,15 +309,16 @@ const Sync = (() => {
             console.warn('[SYNC] Orqa fonda xato:', e.message);
           }
         }, 100);
-      } else if (products.length === 0) {
-        // pos-list ishlamasa
+      } else if (!posListOk && products.length === 0) {
+        // pos-list ishlamasa (xato) — bo'sh javobda emas: "Faqat shu filial tovarlari" filialida katalog qaytmasin
         try {
           const raw = await API.products.list({ page: 1, limit: 500 });
           products = extractArray(raw) || [];
         } catch (e) { console.error('Fallback /products error:', e.message); }
       }
 
-      if (products && products.length > 0) {
+      // pos-list javobi bo'sh bo'lsa ham kesh almashtiriladi (eski filial/katalog tovarlari qolmasin)
+      if (products && (posListOk || products.length > 0)) {
         products = products.map(normalizeProduct);
         products = await _mergePharmacy(products, activeWid);
         await DB.idbReplaceAll('products', products);
