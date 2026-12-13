@@ -563,6 +563,30 @@ def list_products_for_pos(
     return result
 
 
+def _own_branch_products_filter(db, q, company_id, branch_id, warehouse_id, ctx):
+    """Filial sozlamasi `own_products_only`: ko'rilayotgan filial(lar)ning hammasida yoqilgan bo'lsa, ro'yxatda
+    faqat shu filial omborlarida qoldiq yozuvi bor (kirim qilingan) tovarlar qoladi. Aniq ombor tanlansa tegmaydi."""
+    from app.models.branch import Branch
+    from app.models.warehouse import Warehouse
+    if warehouse_id:
+        return q
+    if branch_id and branch_id > 0:
+        ids = {branch_id}
+    else:
+        scope = ctx.scope_ids()
+        ids = set(scope) if scope else None
+    if not ids:
+        return q
+    flagged = db.query(func.count(Branch.id)).filter(
+        Branch.id.in_(ids), Branch.company_id == company_id, Branch.own_products_only.is_(True),
+    ).scalar() or 0
+    if flagged != len(ids):
+        return q
+    wh_ids = db.query(Warehouse.id).filter(Warehouse.company_id == company_id, Warehouse.branch_id.in_(ids))
+    return q.filter(exists().where(StockLevel.product_id == Product.id,
+                                   StockLevel.warehouse_id.in_(wh_ids.scalar_subquery())))
+
+
 @router.get("/paginated")
 def list_products_paginated(
     search: Optional[str] = Query(None, description="Nomi yoki SKU bo'yicha qidiruv"),
@@ -638,6 +662,7 @@ def list_products_paginated(
             and branch_id not in ctx.allowed_branch_ids:
         branch_id = None  # ruxsatsiz filial parametri e'tiborsiz (xodim o'z doirasida qoladi)
     wh_scope = stock_report.resolve_wh_scope(db, current_user, current_user.company_id, branch_id, warehouse_id, ctx)
+    q = _own_branch_products_filter(db, q, current_user.company_id, branch_id, warehouse_id, ctx)
 
     # T1.1: ko'rinadigan omborlar (None → cheklov yo'q). Aniq ombor tanlanganda qatorlardagi
     # `warehouse_stocks` hamon filial kontekstidan, aks holda tanlangan doiradan olinadi.

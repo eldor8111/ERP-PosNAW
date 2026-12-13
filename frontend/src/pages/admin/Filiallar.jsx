@@ -29,6 +29,7 @@ function BranchModal({ branch, onSave, onClose }) {
     address: branch?.address || '',
     phone: branch?.phone || '',
     is_active: branch?.is_active ?? true,
+    own_products_only: !!branch?.own_products_only,
   });
   // T4.2: rekvizitlar (bo'sh qoldirilsa chekda korxona shablonidan olinadi)
   const [req, setReq] = useState({
@@ -155,6 +156,14 @@ function BranchModal({ branch, onSave, onClose }) {
               )}
             </div>
           </div>
+          <label className="flex items-start gap-2 rounded-xl border border-slate-200 p-3 cursor-pointer">
+            <input type="checkbox" className="mt-0.5" checked={form.own_products_only}
+              onChange={e => setForm(f => ({ ...f, own_products_only: e.target.checked }))} />
+            <span>
+              <span className="block text-sm font-semibold text-slate-700">{tf('branchSettings.ownProducts', 'Faqat shu filial tovarlari')}</span>
+              <span className="block text-xs text-slate-400">{tf('branchSettings.ownProductsHint', "Filial tanlanganda Mahsulotlar ro'yxatida faqat shu filial omborlariga kirim qilingan tovarlar ko'rinadi")}</span>
+            </span>
+          </label>
           {isEdit && (
             <div className="flex items-center gap-3">
               <button type="button" onClick={() => setForm(f => ({ ...f, is_active: !f.is_active }))}

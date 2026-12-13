@@ -5078,6 +5078,8 @@ export default {
   'branchSettings.phone': 'Phone',
   'branchSettings.address': 'Address',
   'branchSettings.hours': 'Working hours',
+  'branchSettings.ownProducts': 'Only this branch\'s products',
+  'branchSettings.ownProductsHint': 'When this branch is selected, the product list shows only products received into its warehouses',
   'branchSettings.closed': 'Closed',
   'branchSettings.day.mon': 'Monday',
   'branchSettings.day.tue': 'Tuesday',

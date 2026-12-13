@@ -30,7 +30,8 @@ ADMIN_ROLES = (UserRole.admin, UserRole.director, UserRole.super_admin)
 
 # PATCH orqali o'zgartirish mumkin bo'lgan maydonlar (company_id kirmaydi)
 _UPDATABLE_FIELDS = ("name", "address", "phone", "is_active",
-                     "code", "legal_name", "stir", "tax_regime", "working_hours")  # T4.2
+                     "code", "legal_name", "stir", "tax_regime", "working_hours",  # T4.2
+                     "own_products_only")
 
 # POST /branches da Branch(...) ga uzatilmaydigan provisioning maydonlari (T1.4)
 _PROVISION_FIELDS = {"create_warehouse", "create_wallet", "warehouse_name", "wallet_name"}
@@ -355,6 +356,8 @@ def update_branch(
     # is_active ustuni NOT NULL emas, lekin null yuborilsa holat o'zgarmaydi
     if fields.get("is_active") is None:
         fields.pop("is_active", None)
+    if fields.get("own_products_only") is None:
+        fields.pop("own_products_only", None)
 
     # T1.12: faol filialni nofaol qilish = arxivlash (ochiq smena/qoldiq/balans/... bo'lsa 409)
     if fields.get("is_active") is False and branch.is_active:

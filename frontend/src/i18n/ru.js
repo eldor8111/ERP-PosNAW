@@ -5083,6 +5083,8 @@ export default {
   'branchSettings.phone': 'Телефон',
   'branchSettings.address': 'Адрес',
   'branchSettings.hours': 'Время работы',
+  'branchSettings.ownProducts': 'Только товары этого филиала',
+  'branchSettings.ownProductsHint': 'При выборе филиала в списке товаров показываются только товары, оприходованные на склады этого филиала',
   'branchSettings.closed': 'Закрыто',
   'branchSettings.day.mon': 'Понедельник',
   'branchSettings.day.tue': 'Вторник',

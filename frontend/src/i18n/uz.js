@@ -5072,6 +5072,8 @@ export default {
   'branchSettings.phone': 'Telefon',
   'branchSettings.address': 'Manzil',
   'branchSettings.hours': 'Ish vaqti',
+  'branchSettings.ownProducts': 'Faqat shu filial tovarlari',
+  'branchSettings.ownProductsHint': 'Filial tanlanganda Mahsulotlar ro\'yxatida faqat shu filial omborlariga kirim qilingan tovarlar ko\'rinadi',
   'branchSettings.closed': 'Yopiq',
   'branchSettings.day.mon': 'Dushanba',
   'branchSettings.day.tue': 'Seshanba',

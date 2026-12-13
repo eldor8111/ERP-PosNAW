@@ -93,6 +93,7 @@ class BranchCreate(BaseModel):
     stir: Optional[str] = None
     tax_regime: Optional[str] = None
     working_hours: Optional[dict] = None
+    own_products_only: bool = False
     # T1.4: filial bilan birga default ombor va kassa yaratish (eski klientlar uchun default yoqilgan)
     create_warehouse: bool = True
     create_wallet: bool = True
@@ -118,6 +119,7 @@ class BranchUpdate(BaseModel):
     stir: Optional[str] = None
     tax_regime: Optional[str] = None
     working_hours: Optional[dict] = None
+    own_products_only: Optional[bool] = None
     # T0.8: company_id olib tashlandi — filialni boshqa korxonaga ko'chirib bo'lmaydi
     # (eski klient yuborsa Pydantic uni e'tiborsiz qoldiradi)
 
@@ -150,6 +152,7 @@ class BranchOut(BaseModel):
     tax_regime: Optional[str] = None
     working_hours: Optional[dict] = None
     has_receipt_templates: bool = False
+    own_products_only: bool = False
     # T1.4
     is_main: bool = False
     default_warehouse_id: Optional[int] = None

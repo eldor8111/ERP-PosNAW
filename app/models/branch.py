@@ -42,6 +42,8 @@ class Branch(Base):
     tax_regime = Column(String(20), nullable=True)           # 'vat' | 'turnover'; NULL = belgilanmagan
     working_hours = Column(JSON, nullable=True)              # {'mon': {'open': '09:00', 'close': '18:00', 'closed': False}, ...}
     receipt_templates = Column(JSON, nullable=True)          # {'r58': {}, 'r80': {}, 'nak': {}}; NULL = korxona shabloni
+    # Filial tanlanganda mahsulotlar ro'yxatida faqat shu filial omborlariga kirim qilingan tovarlar ko'rinadi
+    own_products_only = Column(Boolean, nullable=False, server_default=text("false"), default=False)
 
     company = relationship("Company", back_populates="branches")
     warehouses = relationship("Warehouse", back_populates="branch")
