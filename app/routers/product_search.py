@@ -317,6 +317,7 @@ def list_products_for_pos(
     skip: int = Query(0, ge=0),
     warehouse_id: Optional[int] = Query(None),
     branch_id: Optional[int] = Query(None, description="Filial narxlari uchun filial (T4.3)"),
+    catalog: bool = Query(False, description="Butun korxona katalogi (kirim, revizya): 'Faqat shu filial tovarlari' qo'llanmaydi"),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
     ctx: BranchContext = Depends(get_branch_context),
@@ -396,6 +397,10 @@ def list_products_for_pos(
         Product.company_id == current_user.company_id,
         Product.status == ProductStatus.active,
     )
+
+    # Filial sozlamasi "Faqat shu filial tovarlari": kassada ham faqat shu filialga kirim qilinganlar
+    if not catalog:
+        q = _own_branch_products_filter(db, q, current_user.company_id, None, warehouse_id, ctx)
 
     if search:
         # O'lcham (variant) shtrix-kodi yoki artikuli bo'yicha ham topiladi
@@ -564,27 +569,11 @@ def list_products_for_pos(
 
 
 def _own_branch_products_filter(db, q, company_id, branch_id, warehouse_id, ctx):
-    """Filial sozlamasi `own_products_only`: ko'rilayotgan filial(lar)ning hammasida yoqilgan bo'lsa, ro'yxatda
-    faqat shu filial omborlarida qoldiq yozuvi bor (kirim qilingan) tovarlar qoladi. Aniq ombor tanlansa tegmaydi."""
-    from app.models.branch import Branch
-    from app.models.warehouse import Warehouse
-    if warehouse_id:
-        return q
-    if branch_id and branch_id > 0:
-        ids = {branch_id}
-    else:
-        scope = ctx.scope_ids()
-        ids = set(scope) if scope else None
-    if not ids:
-        return q
-    flagged = db.query(func.count(Branch.id)).filter(
-        Branch.id.in_(ids), Branch.company_id == company_id, Branch.own_products_only.is_(True),
-    ).scalar() or 0
-    if flagged != len(ids):
-        return q
-    wh_ids = db.query(Warehouse.id).filter(Warehouse.company_id == company_id, Warehouse.branch_id.in_(ids))
-    return q.filter(exists().where(StockLevel.product_id == Product.id,
-                                   StockLevel.warehouse_id.in_(wh_ids.scalar_subquery())))
+    """Filial sozlamasi `own_products_only` (app/services/branch_products.py)."""
+    from app.services.branch_products import own_products_condition, target_branch_ids
+    cond = own_products_condition(db, company_id, target_branch_ids(
+        db, company_id, warehouse_id=warehouse_id, branch_id=branch_id, ctx=ctx))
+    return q if cond is None else q.filter(cond)
 
 
 @router.get("/paginated")

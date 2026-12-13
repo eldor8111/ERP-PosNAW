@@ -54,3 +54,46 @@ def test_own_products_only_branch_setting(client, db, mk):
     assert cl.patch(f"/api/branches/{b2.id}", json={"own_products_only": None}).json()["own_products_only"] is True
     assert cl.patch(f"/api/branches/{b2.id}", json={"own_products_only": False}).json()["own_products_only"] is False
     assert _names(cl.get("/api/products/paginated", params={"branch_id": b2.id})) == ["Aaa", "Bbb"]
+
+
+def _pos_names(r):
+    assert r.status_code == 200, r.text
+    body = r.json()
+    rows = body["items"] if isinstance(body, dict) else body
+    return sorted(i["name"] for i in rows)
+
+
+def test_own_products_only_in_kassa_list_and_barcode(client, db, mk):
+    """Sotuv oynasi (sayt), kompyuter kassasi va telefon pos-list hamda shtrix-kod qidiruvidan foydalanadi."""
+    c, b1, w1, admin = mk.tenant()
+    b2 = mk.branch(c, name="Qoshimcha", own_products_only=True)
+    w2 = mk.warehouse(c, b2)
+    a = _product(db, c, "Aaa")
+    b = _product(db, c, "Bbb")
+    db.add(StockLevel(product_id=a.id, warehouse_id=w1.id, quantity=D(5)))
+    db.add(StockLevel(product_id=b.id, warehouse_id=w2.id, quantity=D(2)))
+    db.flush()
+    cl = client.login(admin)
+
+    # ombor bo'yicha (kompyuter kassasi, telefon) va header bo'yicha (sayt Sotuv oynasi)
+    assert _pos_names(cl.get("/api/products/pos-list", params={"warehouse_id": w2.id})) == ["Bbb"]
+    assert _pos_names(cl.get("/api/products/pos-list", headers={"X-Branch-Id": str(b2.id)})) == ["Bbb"]
+    assert _pos_names(cl.get("/api/products/pos-list", params={"warehouse_id": w2.id, "search": "Aaa"})) == []
+    # sozlama o'chiq filial — butun katalog
+    assert _pos_names(cl.get("/api/products/pos-list", params={"warehouse_id": w1.id})) == ["Aaa", "Bbb"]
+    # shtrix-kod: boshqa filial tovari shu filial kassasida topilmaydi
+    assert cl.get(f"/api/products/barcode/{a.barcode}", params={"warehouse_id": w2.id}).status_code == 404
+    assert cl.get(f"/api/products/barcode/{b.barcode}", params={"warehouse_id": w2.id}).status_code == 200
+    assert cl.get(f"/api/products/barcode/{a.barcode}", params={"warehouse_id": w1.id}).status_code == 200
+
+
+def test_catalog_flag_bypasses_own_products_for_receive(client, db, mk):
+    """Kirim/revizya oynalari catalog=1 bilan butun katalogni ko'radi: yangi filialga birinchi kirim ham bo'ladi."""
+    c, b1, w1, admin = mk.tenant()
+    b2 = mk.branch(c, name="Yangi", own_products_only=True)
+    w2 = mk.warehouse(c, b2)
+    a = _product(db, c, "Aaa")
+    cl = client.login(admin)
+    assert _pos_names(cl.get("/api/products/pos-list", params={"warehouse_id": w2.id})) == []
+    assert _pos_names(cl.get("/api/products/pos-list", params={"warehouse_id": w2.id, "catalog": 1})) == ["Aaa"]
+    assert cl.get(f"/api/products/barcode/{a.barcode}", params={"warehouse_id": w2.id, "catalog": 1}).status_code == 200

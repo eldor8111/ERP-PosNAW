@@ -36,7 +36,7 @@ export function ProdSearch({ value, onChange, placeholder = 'Mahsulot qidiring..
       setLoading(true);
       try {
         const searchQ = normalizeApos(q);
-        const { data } = await api.get('/products/pos-list', { params: { search: searchQ, limit: 50 } });
+        const { data } = await api.get('/products/pos-list', { params: { search: searchQ, limit: 50, catalog: 1 } });
         setResults((Array.isArray(data) ? data : []).filter(i => i.id !== excludeId && (i.product_type || 'stock') === 'stock'));
       } catch (e) {
         try {

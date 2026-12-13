@@ -464,6 +464,102 @@ function ReassignModal({ branches, warehouses, onDone, onClose }) {
 // T4.7: reja bajarilishi rangi — qizil <70%, sariq 70-100%, yashil >=100%
 const planBar = (p) => (p >= 100 ? 'bg-emerald-500' : p >= 70 ? 'bg-amber-400' : 'bg-red-500');
 
+// Filialga xodim biriktirish: menejer/buxgalter bir nechta filialda ishlaydi (filial qo'shiladi),
+// qolgan rollar bitta filialga biriktiriladi (filiali almashtiriladi).
+const MULTI_BRANCH_ROLES = ['manager', 'accountant'];
+const userBranchIds = (u) => (Array.isArray(u.branch_ids) && u.branch_ids.length ? u.branch_ids : (u.branch_id ? [u.branch_id] : []));
+
+function AssignUsersModal({ branch, branches, onDone, onClose }) {
+  const { t } = useLang();
+  const tf = (key, fallback) => { const v = t(key); return v === key ? fallback : v; };
+  const [users, setUsers] = useState(null);
+  const [busy, setBusy] = useState(null);
+  const [q, setQ] = useState('');
+  const [changed, setChanged] = useState(false);
+
+  const loadUsers = useCallback(() => {
+    api.get('/users/', { _suppressToast: true })
+      .then(r => setUsers((r.data || []).filter(u => u.role !== 'super_admin')))
+      .catch(() => setUsers([]));
+  }, []);
+  useEffect(() => { loadUsers(); }, [loadUsers]);
+
+  const nameOf = (id) => branches.find(b => b.id === id)?.name || `#${id}`;
+
+  const assign = async (u) => {
+    const cur = userBranchIds(u);
+    const payload = MULTI_BRANCH_ROLES.includes(u.role)
+      ? { branch_id: cur[0] ?? branch.id, branch_ids: [...new Set([...cur, branch.id])] }
+      : { branch_id: branch.id, branch_ids: [] };
+    setBusy(u.id);
+    try {
+      await api.put(`/users/${u.id}`, payload, { _suppressToast: true });
+      toast.success(tf('branch.userAssigned', '{name} filialga biriktirildi').replace('{name}', u.name || u.phone));
+      setChanged(true);
+      loadUsers();
+    } catch (e) {
+      toast.error(e?.response?.data?.detail || t('common.error'));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const close = () => { if (changed) onDone(); else onClose(); };
+  const term = q.trim().toLowerCase();
+  const list = (users || []).filter(u => !term || `${u.name || ''} ${u.phone || ''}`.toLowerCase().includes(term));
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40">
+      <div className="bg-white rounded-2xl shadow-xl w-full max-w-lg max-h-[85vh] flex flex-col">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100">
+          <div>
+            <h3 className="text-base font-bold text-slate-800">{tf('branch.assignUsers', 'Xodim biriktirish')}</h3>
+            <p className="text-xs text-slate-500">{branch.name}</p>
+          </div>
+          <button onClick={close} className="text-slate-400 hover:text-slate-600">
+            <Ic d="M6 18L18 6M6 6l12 12" cls="w-5 h-5" />
+          </button>
+        </div>
+        <div className="px-5 pt-3">
+          <input value={q} onChange={e => setQ(e.target.value)} placeholder={tf('branch.searchUser', 'Ism yoki telefon')}
+            className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400" />
+        </div>
+        <div className="flex-1 overflow-y-auto px-5 py-3 space-y-1.5">
+          {users === null ? (
+            <p className="text-sm text-slate-400 py-6 text-center">...</p>
+          ) : list.length === 0 ? (
+            <p className="text-sm text-slate-400 py-6 text-center">{tf('branch.noUsersFound', 'Xodim topilmadi')}</p>
+          ) : list.map(u => {
+            const ids = userBranchIds(u);
+            const here = ids.includes(branch.id);
+            return (
+              <div key={u.id} className="flex items-center gap-3 p-2.5 rounded-xl border border-slate-100">
+                <div className="flex-1 min-w-0">
+                  <div className="text-sm font-semibold text-slate-800 truncate">{u.name || u.phone}</div>
+                  <div className="text-xs text-slate-500 truncate">
+                    {u.role}{' · '}{ids.length ? ids.map(nameOf).join(', ') : tf('branch.noBranch', 'Filialsiz')}
+                  </div>
+                </div>
+                {here ? (
+                  <span className="text-xs font-semibold text-emerald-700">{tf('branch.inThisBranch', 'Shu filialda')}</span>
+                ) : (
+                  <button onClick={() => assign(u)} disabled={busy === u.id}
+                    className="px-3 py-1.5 rounded-lg text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50">
+                    {busy === u.id ? '...' : tf('branch.assign', 'Biriktirish')}
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+        <div className="px-5 py-3 border-t border-slate-100 text-xs text-slate-400">
+          {tf('branch.assignHint', "Menejer va buxgalterga filial qo'shiladi, boshqa xodimlar shu filialga o'tkaziladi")}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function Filiallar({ embedded = false }) {
   const { t } = useLang();
   const tf = (key, fallback) => { const v = t(key); return v === key ? fallback : v; };
@@ -482,6 +578,7 @@ export default function Filiallar({ embedded = false }) {
   const [statusFilter, setStatusFilter] = useState('active');   // 'active' | 'all' | 'inactive'
   const [branchUsers, setBranchUsers] = useState({});    // T3.1: { [branchId]: { loading, items } }
   const [plans, setPlans] = useState({});                // T4.7: { [branchId]: joriy oy reja bajarilishi }
+  const [assignFor, setAssignFor] = useState(null);      // xodim biriktirish oynasi: filial
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -760,7 +857,14 @@ export default function Filiallar({ embedded = false }) {
                   <div className="border-t border-slate-100 px-4 pb-4 pt-3">
                     {/* T3.1: filial xodimlari */}
                     <div className="mb-3">
-                      <p className="text-xs font-bold text-slate-500 uppercase tracking-wide mb-1.5">{tf('branch.usersList', 'Xodimlar')}</p>
+                      <div className="flex items-center justify-between mb-1.5">
+                        <p className="text-xs font-bold text-slate-500 uppercase tracking-wide">{tf('branch.usersList', 'Xodimlar')}</p>
+                        {branch.is_active && (
+                          <button onClick={() => setAssignFor(branch)} className="text-xs font-bold text-blue-600 hover:text-blue-700">
+                            + {tf('branch.assignUsers', 'Xodim biriktirish')}
+                          </button>
+                        )}
+                      </div>
                       {branchUsers[branch.id]?.loading ? (
                         <p className="text-xs text-slate-400">...</p>
                       ) : (branchUsers[branch.id]?.items || []).length === 0 ? (
@@ -868,6 +972,14 @@ export default function Filiallar({ embedded = false }) {
           branch={branchModal === 'create' ? null : branchModal}
           onSave={() => { setBranchModal(null); invalidateBranches(); load(); }}
           onClose={() => setBranchModal(null)}
+        />
+      )}
+      {assignFor && (
+        <AssignUsersModal
+          branch={assignFor}
+          branches={branches}
+          onDone={async () => { const id = assignFor.id; setAssignFor(null); invalidateBranches(); await load(); loadBranchUsers(id); }}
+          onClose={() => setAssignFor(null)}
         />
       )}
       {reassignOpen && (

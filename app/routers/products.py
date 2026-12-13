@@ -646,6 +646,7 @@ def get_new_barcode(
 def get_by_barcode(
         barcode: str,
         warehouse_id: Optional[int] = Query(None, description="Ombor bo'yicha filter (ixtiyoriy)"),
+        catalog: bool = Query(False, description="Butun korxona katalogi (kirim, revizya)"),
         db: Session = Depends(get_db),
         current_user: User = Depends(get_current_user),
         ctx: BranchContext = Depends(get_branch_context),
@@ -655,6 +656,12 @@ def get_by_barcode(
         Product.status == ProductStatus.active,
         Product.company_id == current_user.company_id,
     ]
+    # Filial sozlamasi "Faqat shu filial tovarlari": boshqa filial tovari skanerda topilmaydi
+    from app.services.branch_products import own_products_condition, target_branch_ids
+    _own = own_products_condition(db, current_user.company_id, target_branch_ids(
+        db, current_user.company_id, warehouse_id=warehouse_id, ctx=ctx))
+    if _own is not None and not catalog:
+        base_filter.append(_own)
     # Asosiy barcode bo'yicha qidirish
     product = db.query(Product).filter(*base_filter, Product.barcode == barcode).first()
     # T3.12: tarozi PLU kodi (<=5 raqam) — indeksli qidiruv (korxona ichida unikal plu_code)
