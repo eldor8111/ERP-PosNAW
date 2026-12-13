@@ -3095,6 +3095,10 @@ const POS = (() => {
         <input id="ncm-phone" type="text" placeholder="${esc(_t('cust_add.phone_ph', '+998 90 123 45 67'))}" style="${inp}"
           onfocus="this.style.borderColor='#6366f1'" onblur="this.style.borderColor='#e5e7eb'"/>
 
+        <label style="${lbl}">${_t('cust_add.address_lbl', 'Manzil')}</label>
+        <input id="ncm-address" type="text" maxlength="500" placeholder="${esc(_t('cust_add.address_ph', "Shahar, ko'cha, uy"))}" style="${inp}"
+          onfocus="this.style.borderColor='#6366f1'" onblur="this.style.borderColor='#e5e7eb'"/>
+
         <label style="${lbl}">${_t('cust_add.debt_lbl_cur', "Boshlang'ich qarz / Joriy qarz ({cur})", { cur: _cur() })}</label>
         <input id="ncm-debt" type="number" min="0" placeholder="${esc(_t('cust_add.debt_ph', 'Masalan: 50000'))}" style="${inp}"
           onfocus="this.style.borderColor='#6366f1'" onblur="this.style.borderColor='#e5e7eb'"/>
@@ -3131,6 +3135,7 @@ const POS = (() => {
   async function _saveNewCustomer() {
     const name     = document.getElementById('ncm-name')?.value.trim();
     const phone    = document.getElementById('ncm-phone')?.value.trim();
+    const address  = document.getElementById('ncm-address')?.value.trim()     || '';
     const debt     = parseFloat(document.getElementById('ncm-debt')?.value)   || 0;
     const card     = document.getElementById('ncm-card')?.value.trim()        || '';
     const cashback = parseFloat(document.getElementById('ncm-cashback')?.value) || 0;
@@ -3145,6 +3150,7 @@ const POS = (() => {
       const body = {
         name,
         phone:           phone   || undefined,
+        address:         address || undefined,
         debt_balance:    debt    || undefined,
         card_number:     card    || undefined,
         loyalty_card:    card    || undefined,
@@ -3170,6 +3176,7 @@ const POS = (() => {
         id:            created.id,
         name:          created.name          || name,
         phone:         created.phone         || phone,
+        address:       created.address       || address,
         debt_balance:  created.debt_balance  ?? debt,
         bonus_balance: created.bonus_balance ?? 0,
         cashback_balance: created.cashback_balance ?? 0,

@@ -90,12 +90,14 @@ const Customers = (() => {
   function showAdd() {
     Modal.show('👤 Yangi mijoz', `
       <div class="form-row"><label>Ismi *</label><input id="new-cust-name" type="text" placeholder="F.I.Sh." style="width:100%"/></div>
-      <div class="form-row"><label>Telefon</label><input id="new-cust-phone" type="text" placeholder="+998901234567" style="width:100%"/></div>`,
+      <div class="form-row"><label>Telefon</label><input id="new-cust-phone" type="text" placeholder="+998901234567" style="width:100%"/></div>
+      <div class="form-row"><label>${_t('cust_add.address_lbl', 'Manzil')}</label><input id="new-cust-address" type="text" maxlength="500" placeholder="${esc(_t('cust_add.address_ph', "Shahar, ko'cha, uy"))}" style="width:100%"/></div>`,
       [{ label: 'Saqlash', cls: 'btn-primary', fn: async () => {
         const name = document.getElementById('new-cust-name').value.trim();
         const phone = document.getElementById('new-cust-phone').value.trim();
+        const address = document.getElementById('new-cust-address').value.trim();
         if (!name) { Toast.error('Ismi kiriting'); return; }
-        try { await API.customers.create({ name, phone }); Toast.success('Mijoz qo\'shildi'); Modal.close(); load(); } catch (e) { Toast.error(e.message); }
+        try { await API.customers.create({ name, phone, address: address || undefined }); Toast.success('Mijoz qo\'shildi'); Modal.close(); load(); } catch (e) { Toast.error(e.message); }
       }},
       { label: 'Bekor', cls: 'btn-secondary', fn: Modal.close }]
     );
