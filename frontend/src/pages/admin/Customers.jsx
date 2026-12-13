@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef, useLayoutEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { matchesSearch } from '../../utils/translit';
 import { loadXLSX, loadSaveAs } from '../../utils/excelLazy';
 import api from '../../api/axios';
@@ -2762,7 +2762,15 @@ function TolovTab({ customers, stats, reloadStats }) {
 ══════════════════════════════════════════════════ */
 export default function Customers({ initialTab = 'mijozlar' }) {
   const { t } = useLang();
-  const [tab, setTab] = useState(initialTab);
+  // ?tab=buyurtmalar — yangi buyurtma xabaridagi "Ko'rish" tugmasi shu yorliqni ochadi
+  const [searchParams] = useSearchParams();
+  const urlTab = searchParams.get('tab');
+  const [tab, setTab] = useState(urlTab || initialTab);
+  const [prevUrlTab, setPrevUrlTab] = useState(urlTab);
+  if (urlTab !== prevUrlTab) {   // sahifa ochiq turganda havola bosilsa ham yorliq almashadi
+    setPrevUrlTab(urlTab);
+    if (urlTab) setTab(urlTab);
+  }
   const [distKey, setDistKey] = useState(0);
   const features = useCompanyFeatures();
   const TABS = [

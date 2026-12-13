@@ -134,6 +134,53 @@ def _group_key_expr():
     return func.coalesce(Order.order_group_id, literal("single-").concat(cast(Order.id, String)))
 
 
+@router.get("/new-feed")
+def new_orders_feed(
+    since_id: int = Query(0, ge=0, description="Oxirgi ko'rilgan buyurtma id si (0 — faqat boshlang'ich qiymat)"),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(*LEGACY_ORDER_ROLES)),
+    ctx: BranchContext = Depends(get_branch_context),
+):
+    """Yangi buyurtma bildirishnomasi (sayt va telefon har ~20 soniyada so'raydi): kutilayotgan buyurtma
+    guruhlari soni, oxirgi buyurtma id si va `since_id` dan keyin tushgan kutilayotgan buyurtmalar (guruh bo'yicha,
+    eng ko'pi 10 ta). `since_id=0` — faqat `last_id` (sahifa ochilganda eski buyurtmalar uchun ovoz chiqmasin).
+    Filial doirasi `list_orders` bilan bir xil (X-Branch-Id / biriktirilgan filial)."""
+    base = apply_branch_scope(
+        db.query(Order).filter(Order.company_id == current_user.company_id), ctx, Order.branch_id)
+    gkey = _group_key_expr()
+    pending = base.filter(Order.status == OrderStatus.pending) \
+        .with_entities(func.count(func.distinct(gkey))).scalar() or 0
+    last_id = base.with_entities(func.max(Order.id)).scalar() or 0
+    new: list = []
+    if since_id and last_id > since_id:
+        rows = (base.filter(Order.id > since_id, Order.status == OrderStatus.pending)
+                .order_by(Order.id.asc()).limit(200).all())
+        cust_ids = {o.customer_id for o in rows}
+        names = {c.id: c.name for c in db.query(Customer.id, Customer.name).filter(Customer.id.in_(cust_ids)).all()} \
+            if cust_ids else {}
+        br_ids = {o.branch_id for o in rows}
+        brs = {b.id: b.name for b in db.query(Branch.id, Branch.name).filter(Branch.id.in_(br_ids)).all()} \
+            if br_ids else {}
+        groups: dict = {}
+        for o in rows:
+            k = _group_key(o)
+            g = groups.get(k)
+            if g is None:
+                g = groups[k] = {
+                    "id": o.id, "group_id": k, "customer_name": names.get(o.customer_id),
+                    "contact_phone": o.contact_phone, "branch_name": brs.get(o.branch_id),
+                    "delivery_type": o.delivery_type or "pickup", "delivery_address": o.delivery_address,
+                    "items_count": 0, "total": 0.0, "delivery_fee": float(o.delivery_fee or 0),
+                    "created_at": o.created_at.isoformat() if o.created_at else None,
+                }
+            g["items_count"] += 1
+            g["total"] += float(o.total_amount or 0)
+        for g in groups.values():
+            g["total"] = round(g["total"] + g["delivery_fee"], 2)
+        new = list(groups.values())[-10:]
+    return {"pending": int(pending), "last_id": int(last_id), "new": new}
+
+
 @router.get("", response_model=List[dict])
 def list_orders(
     response: Response,

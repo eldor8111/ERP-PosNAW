@@ -18,6 +18,7 @@ import {
 import AnnouncementModal from './AnnouncementModal';
 import AnnouncementBanner from './AnnouncementBanner';
 import AiTrialBanner from './AiTrialBanner';
+import NewOrderAlerts from './NewOrderAlerts';
 import BranchSwitcher from './BranchSwitcher';
 import { useBranch } from '../context/BranchContext';
 import { getPendingPosCount, flushPosQueue } from '../utils/posQueue';
@@ -46,7 +47,7 @@ function isNavLinkVisible(user, link, features) {
 // E-code AI faqat korxona rahbari uchun (backend: ai_assistant_tools.AI_USER_ROLES)
 const AI_CHAT_ROLES = ['admin', 'director'];
 
-function buildNavGroups(t, alertsCount = 0, approvalsCount = 0) {
+function buildNavGroups(t, alertsCount = 0, approvalsCount = 0, ordersPending = 0) {
   return [
     {
       // E-code AI: menyuda birinchi, faqat AI yordamchi paketi faol bo'lsa (features.ai_assistant)
@@ -91,6 +92,8 @@ function buildNavGroups(t, alertsCount = 0, approvalsCount = 0) {
       icon: <Users className="w-[20px] h-[20px]" />,
       roles: ROLE_GROUPS.SALES,
       isDirect: true,
+      // Kutilayotgan buyurtmalar (bot / Telegram do'kon) soni — NewOrderAlerts har 20 soniyada yangilaydi
+      badge: ordersPending > 0 ? String(ordersPending) : null,
       links: [
         {
           name: t('nav.customers') || 'Mijozlar CRM',
@@ -551,6 +554,7 @@ export default function AdminLayout() {
   const [lowStockCount, setLowStockCount] = useState(0);
   const [expiredCount, setExpiredCount] = useState(0);
   const [approvalsCount, setApprovalsCount] = useState(0);
+  const [ordersPending, setOrdersPending] = useState(0);
   const [announcements, setAnnouncements] = useState([]);
 
   useEffect(() => {
@@ -651,8 +655,8 @@ export default function AdminLayout() {
   }, [logout, navigate, t]);
 
   const navGroups = useMemo(
-    () => buildNavGroups(t, lowStockCount + expiredCount, approvalsCount),
-    [t, lowStockCount, expiredCount, approvalsCount]
+    () => buildNavGroups(t, lowStockCount + expiredCount, approvalsCount, ordersPending),
+    [t, lowStockCount, expiredCount, approvalsCount, ordersPending]
   );
 
   const currentPage = useMemo(() => {
@@ -781,6 +785,14 @@ export default function AdminLayout() {
                       <span className="text-[13px] xl:text-[14px] truncate flex-1 leading-tight">
                         {group.label}
                       </span>
+                    )}
+                    {group.badge && !collapsed && (
+                      <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full whitespace-nowrap ${isGroupActive ? 'bg-white text-blue-700' : 'bg-red-500 text-white'}`}>
+                        {group.badge}
+                      </span>
+                    )}
+                    {group.badge && collapsed && (
+                      <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-red-500" />
                     )}
                   </Link>
                 </div>
@@ -1096,6 +1108,7 @@ export default function AdminLayout() {
           )}
           {/* filial almashganda sahifa qayta yaratiladi: eski filial ma'lumoti va filtrlari qolmaydi */}
           <Outlet key={branchVersion} />
+          <NewOrderAlerts key={`orders-${branchVersion}`} onPending={setOrdersPending} />
         </main>
       </div>
     </div>

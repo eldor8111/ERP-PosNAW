@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import api from '../../api/axios';
 import toast from 'react-hot-toast';
 import { CheckCircle, Clock, Truck, AlertCircle, X, Package, Download } from 'lucide-react';
@@ -49,6 +49,15 @@ export default function Orders({ embedded = false }) {
 
   useEffect(() => {
     api.get('/couriers').then(r => setCouriers(r.data || [])).catch(() => {});
+  }, []);
+
+  // Yangi buyurtma tushganda (NewOrderAlerts) ro'yxat o'zi yangilanadi
+  const reloadRef = useRef(null);
+  reloadRef.current = () => loadOrders();
+  useEffect(() => {
+    const h = () => reloadRef.current?.();
+    window.addEventListener('ecode:orders-new', h);
+    return () => window.removeEventListener('ecode:orders-new', h);
   }, []);
 
   // Filial filtri faqat admin/director uchun
