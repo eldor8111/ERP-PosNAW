@@ -223,6 +223,9 @@ const Reports = (() => {
     const tbody = document.getElementById('report-debts-tbody');
     if (!tbody) return;
     const cur = _cur();
+    // Server qatorda `debt_balance` yuboradi (oflayn zaxira — `debt`); kattasi tepada
+    const amt = d => Number(d.debt ?? d.debt_balance ?? 0) || 0;
+    rows = rows.map(d => ({ ...d, debt: amt(d) })).sort((a, b) => b.debt - a.debt);
     tbody.innerHTML = rows.length
       ? rows.map(d => `<tr>
           <td><strong>${esc(d.name)}</strong><br><span style="font-size:11px;color:var(--text3)">${esc(d.phone || '')}</span></td>

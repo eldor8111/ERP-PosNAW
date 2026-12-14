@@ -841,3 +841,15 @@ def test_kirim_tolovlar_sends_single_payments_request():
     src = open(os.path.join(ROOT, "frontend", "src", "pages", "admin", "KirimTolovlar.jsx"), encoding="utf-8").read()
     assert "payments: valid.map(" in src
     assert "for (const row of valid) {\n          await api.post(`/customers/" not in src.replace("\r\n", "\n")
+
+
+def test_finance_customer_debts_single_branch_includes_unassigned(db, client, mk):
+    """Bitta filialli korxona: kassa (filial kesimi) filialsiz eski qarzni ham ko'radi, qatorda debt_balance."""
+    c, b, wh, u = mk.tenant(role=UserRole.manager)
+    _customer(db, c, b, {"UZS": 300000}, name="Filialdagi")
+    _customer(db, c, None, {"UZS": 200000}, name="Filialsiz")
+    r = client.login(u).get(f"/api/finance/customer-debts?branch_id={b.id}")
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["total_debt"] == 500000 and d["count"] == 2
+    assert sorted(i["debt_balance"] for i in d["items"]) == [200000, 300000]
