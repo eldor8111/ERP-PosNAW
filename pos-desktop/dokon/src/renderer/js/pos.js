@@ -3479,6 +3479,12 @@ const POS = (() => {
             if (srvNum) _receiptNum = String(srvNum);
             if (created && (created.created_at || created.date)) baseReceipt.date = created.created_at || created.date;
             _serverId = (created && created.id != null) ? created.id : null;
+            // Oldingi qarz: kassadagi mijoz ma'lumoti eskirgan bo'lishi mumkin (boshqa kassa / saytdagi qarz) — server qiymati
+            const _srvPrev = _srvPrevDebt(created);
+            if (_srvPrev != null) {
+              baseReceipt.customer_prev_debt = _srvPrev;
+              if (custSnap) custSnap.debt_balance = _srvPrev;
+            }
           } catch (serverErr) {
             if (!(serverErr.network || serverErr.retryable)) throw serverErr;
             // Internet "bor" ko'rinadi, lekin server javob bermadi — sotuvni yo'qotmaymiz
@@ -3904,6 +3910,14 @@ ${fiscalSection}
 <div class="footer">${esc(tmpl.footer || _t('rcp.default_footer', 'Xaridingiz uchun raxmat!'))}</div>
 </div>
 </body></html>`;
+  }
+
+  // Server javobidagi sotuvdan oldingi mijoz qarzi (before_debt_balances: {UZS: ...}); yo'q bo'lsa null
+  function _srvPrevDebt(s) {
+    const b = s && s.before_debt_balances;
+    if (!b || typeof b !== 'object') return null;
+    if (b.UZS != null) return Number(b.UZS) || 0;
+    return Object.values(b).reduce((a, v) => a + (Number(v) || 0), 0);
   }
 
   // ── BARCODE / LOYALTY CARD SCANNER ─────────────────────────────────────────
@@ -5538,8 +5552,8 @@ ${fiscalSection}
               if (!api.customer_name) api.customer_name = localReceipt.customer_name;
         if (!api.cashier && !api.cashier_name) api.cashier = localReceipt.cashier;
         if (!api.debt && !api.debt_amount) { api.debt = localReceipt.debt; api.debt_amount = localReceipt.debt_amount; }
-        // Oldingi qarz — API qaytarmasa localdan olamiz
-        if (api.customer_prev_debt == null) api.customer_prev_debt = localReceipt.customer_prev_debt;
+        // Oldingi qarz — serverdagi (sotuv oldidan) qiymat, bo'lmasa localdan olamiz
+        if (api.customer_prev_debt == null) api.customer_prev_debt = _srvPrevDebt(api) ?? localReceipt.customer_prev_debt;
         receipt = api;
       } catch {}
 

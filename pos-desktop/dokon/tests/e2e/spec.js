@@ -992,6 +992,20 @@
   ok(!!byId('variant-pick-overlay') && cart().length === 0, "bir xil kodli o'lchamlar: tanlash oynasi");
   window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await sleep(80);
   ok(!byId('variant-pick-overlay'), 'Esc: oyna yopildi');
+  // Chekdagi "Oldingi qarz": kassadagi mijoz qarzi eskirgan (0) bo'lsa ham serverdagi sotuv oldi qarzi chiqadi
+  await reset(OFF, [bread()]);
+  Stub.createImpl = () => ({ id: 301, receipt_number: 'S-301', before_debt_balances: { UZS: 1432470 } });
+  await scan('111222333');
+  byId('mix-cash').value = '';
+  await sellNow();
+  [...document.querySelectorAll('button')].find(x => /Ha, qarzga sotish/.test(x.textContent))?.click(); await sleep(150);
+  let rcHtml = '';
+  const _prevEl = window.electron;
+  window.electron = { print: { receipt: async (h) => { rcHtml = h; return { success: true }; } } };
+  [...document.querySelectorAll('#modal-actions button')].find(x => /Chop/.test(x.textContent))?.click(); await sleep(100);
+  window.electron = _prevEl;
+  ok(Stub.calls.create.length === 1 && /Oldingi qarz/.test(rcHtml) && /1[\s,.\u00a0]?432[\s,.\u00a0]?470/.test(rcHtml),
+    "chekda oldingi qarz serverdan: 1 432 470 (kassadagi eskirgan qiymat emas)");
   // F3 qidiruv oynasidan tanlanganda ham son oynasi emas, o'lcham tanlash oynasi ochiladi
   await reset(OFF, [lin()]);
   POS.openSearchModal(); await sleep(20);

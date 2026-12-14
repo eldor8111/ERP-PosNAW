@@ -236,7 +236,10 @@ def _check_limits(conn, company_id: int):
     per_company = _env_int("BG_REMOVAL_MAX_PENDING", 200)
     total = _env_int("BG_REMOVAL_MAX_PENDING_TOTAL", 2000)
     count = select(func.count()).select_from(j)
-    if conn.scalar(count.where(j.c.company_id == company_id, j.c.created_at >= _now() - timedelta(hours=24))) >= daily:
+    # Kunlik limitsiz kompaniyalar: BG_REMOVAL_UNLIMITED_COMPANIES=36,41 (navbat cheklovlari qoladi)
+    unlimited = {x.strip() for x in os.getenv("BG_REMOVAL_UNLIMITED_COMPANIES", "").split(",") if x.strip()}
+    if str(company_id) not in unlimited and conn.scalar(
+            count.where(j.c.company_id == company_id, j.c.created_at >= _now() - timedelta(hours=24))) >= daily:
         raise QueueError(f"Kunlik limit tugadi ({daily} ta rasm). Ertaga davom ettirish mumkin")
     if conn.scalar(count.where(j.c.company_id == company_id, j.c.status.in_(ACTIVE))) >= per_company:
         raise QueueError(f"Navbatda {per_company} ta rasm turibdi — ular tugashini kuting")
