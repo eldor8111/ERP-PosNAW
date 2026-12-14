@@ -514,7 +514,8 @@ def test_reconcile_invariant_dry_run_and_fix(db, client, world):
 # ── Filial kesimidagi hisobotlar ─────────────────────────────────────────────
 
 def _two_branch_debts(db, w):
-    """Chilonzor: A mijoz 3 mln (sotuv), Yunusobod: B mijoz 1 mln (sotuv), filialsiz: C mijoz 200 ming (opening)."""
+    """Chilonzor: A mijoz 3 mln (sotuv), Yunusobod: B mijoz 1 mln (sotuv), filialsiz C mijoz 200 ming (opening) —
+    filialsiz qarz korxonaning asosiy filialiga (bu yerda is_main yo'q -> eng kichik id: Chilonzor) yoziladi."""
     a = _customer(db, w.c, w.chil, name="Akmal")
     b = _customer(db, w.c, w.yun, name="Botir")
     c_ = _customer(db, w.c, None, {"UZS": 200000}, name="Sardor")
@@ -531,18 +532,18 @@ def test_report_customer_debts_branch_filter_and_by_branch_sum(db, client, world
     r = client.login(w.admin).get(f"/api/reports/customer-debts?branch_id={w.chil.id}")
     assert r.status_code == 200, r.text
     data = r.json()
-    assert [i["customer_name"] for i in data["items"]] == ["Akmal"]
+    assert [i["customer_name"] for i in data["items"]] == ["Akmal", "Sardor"]
     assert data["items"][0]["branch_id"] == w.chil.id and data["items"][0]["branch_name"] == "Chilonzor"
-    assert data["total_debt_uzs"] == 3000000
+    assert data["total_debt_uzs"] == 3200000
     full = client.login(w.admin).get("/api/reports/customer-debts").json()
     assert full["total_debt_uzs"] == 4200000 and full["count"] == 3
     by_sum = sum(x["debt_uzs"] for x in full["by_branch"]) + full["unassigned"]["debt_uzs"]
     assert by_sum == pytest.approx(full["total_debt_uzs"])
-    assert full["unassigned"]["debt_uzs"] == 200000 and full["unassigned"]["debtor_count"] == 1
+    assert full["unassigned"]["debt_uzs"] == 0 and full["unassigned"]["debtor_count"] == 0
     by = {x["branch_name"]: x for x in full["by_branch"]}
-    assert by["Chilonzor"]["debt_uzs"] == 3000000 and by["Yunusobod"]["debtor_count"] == 1
+    assert by["Chilonzor"]["debt_uzs"] == 3200000 and by["Yunusobod"]["debtor_count"] == 1
     un = client.login(w.admin).get("/api/reports/customer-debts?branch_id=-1").json()
-    assert [i["customer_name"] for i in un["items"]] == ["Sardor"]
+    assert un["items"] == []
 
 
 def test_report_branch_isolation_between_companies(db, mk, client, world):
@@ -568,7 +569,7 @@ def test_cross_branch_payment_reduces_sale_branch_and_collections(db, client, wo
     assert r.status_code == 200, r.text
     data = cl.debt_by_branch(db, w.c.id)
     by = {x["branch_name"]: x for x in data["by_branch"]}
-    assert by["Chilonzor"]["debt_uzs"] == 2000000          # Chilonzor kamaydi (FIFO sotuv filiali bo'yicha)
+    assert by["Chilonzor"]["debt_uzs"] == 2200000          # Chilonzor kamaydi (FIFO sotuv filiali bo'yicha; +Sardor 200 ming)
     assert by["Yunusobod"]["debt_uzs"] == 1000000          # Yunusobodning o'z qarzi o'zgarmadi
     row = db.query(Log).filter(Log.kind == "payment").one()
     assert row.branch_id == w.chil.id and row.cash_branch_id == w.yun.id
@@ -588,7 +589,7 @@ def test_cross_branch_payment_reduces_sale_branch_and_collections(db, client, wo
     tx_id = r.json()["transaction_ids"][0]
     assert client.login(w.admin).delete(f"/api/finance/transactions/{tx_id}").status_code == 204
     by2 = {x["branch_name"]: x for x in cl.debt_by_branch(db, w.c.id)["by_branch"]}
-    assert by2["Chilonzor"]["debt_uzs"] == 3000000
+    assert by2["Chilonzor"]["debt_uzs"] == 3200000
     assert client.login(w.admin).get("/api/reports/debt-collections").json()["total_uzs"] == 0
 
 
@@ -614,8 +615,8 @@ def test_finance_customer_debts_branch_and_overdue_formula(db, client, world):
     r = client.login(w.admin).get(f"/api/finance/customer-debts?branch_id={w.chil.id}")
     assert r.status_code == 200, r.text
     d = r.json()
-    assert [i["name"] for i in d["items"]] == ["Akmal"] and d["items"][0]["overdue"] is True
-    assert d["total_debt"] == 3000000 and d["scope"] == "branch"
+    assert [i["name"] for i in d["items"]] == ["Akmal", "Sardor"] and d["items"][0]["overdue"] is True
+    assert d["total_debt"] == 3200000 and d["scope"] == "branch"
     full = client.login(w.admin).get("/api/finance/customer-debts").json()
     assert full["scope"] == "company" and "by_branch" in full and "unassigned" in full
     assert sum(x["debt_uzs"] for x in full["by_branch"]) + full["unassigned"]["debt_uzs"] == pytest.approx(full["total_debt"])
@@ -702,7 +703,7 @@ def test_summary_stats_and_distributors_branch(db, client, world):
     full = client.login(w.admin).get("/api/customers/summary-stats").json()
     assert full["total_debt"] == 4200000 and full["total_debtors"] == 3
     br = client.login(w.admin).get(f"/api/customers/summary-stats?branch_id={w.chil.id}").json()
-    assert br["total_debt"] == 3000000 and br["total_debtors"] == 1 and br["total_customers"] == 1
+    assert br["total_debt"] == 3200000 and br["total_debtors"] == 2
     a.customer_type = "distributor"
     a.debt_limit = D("6000000")
     db.flush()
@@ -853,3 +854,22 @@ def test_finance_customer_debts_single_branch_includes_unassigned(db, client, mk
     d = r.json()
     assert d["total_debt"] == 500000 and d["count"] == 2
     assert sorted(i["debt_balance"] for i in d["items"]) == [200000, 300000]
+
+
+def test_unassigned_debt_goes_to_main_branch_and_new_logs_get_it(db, client, world):
+    """Filialsiz qarz korxonaning ASOSIY filialiga (is_main) yoziladi va shu filial kassasida ko'rinadi;
+    filialsiz mijoz + filialsiz xodim yozgan yangi jurnal yozuvi ham asosiy filialga tushadi."""
+    w = world
+    w.yun.is_main = True
+    db.flush()
+    old = _customer(db, w.c, None, name="Eski")
+    old.debt_balances = {"UZS": 500000.0}                 # jurnalsiz eski qoldiq
+    old.debt_balance = D("500000")
+    db.flush()
+    data = cl.debt_by_branch(db, w.c.id)
+    by = {x["branch_name"]: x for x in data["by_branch"]}
+    assert by["Yunusobod"]["debt_uzs"] == 500000 and data["unassigned"]["debt_uzs"] == 0
+    r = client.login(w.admin).get(f"/api/finance/customer-debts?branch_id={w.yun.id}").json()
+    assert [i["name"] for i in r["items"]] == ["Eski"] and r["total_debt"] == 500000
+    new = _customer(db, w.c, None, {"UZS": 70000}, name="Yangi")
+    assert db.query(Log).filter(Log.customer_id == new.id).one().branch_id == w.yun.id

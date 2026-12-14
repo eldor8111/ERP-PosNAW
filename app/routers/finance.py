@@ -1331,13 +1331,6 @@ def delete_transaction(
 
 # ─── Debitor boshqaruvi (Mijozlar qarzi) ─────────────────────────────────────
 
-def _sole_branch_id(db: Session, cid: int):
-    """Korxonada faqat bitta faol filial bo'lsa — uning id si, aks holda None."""
-    from app.models.branch import Branch
-    ids = [r[0] for r in db.query(Branch.id).filter(Branch.company_id == cid, Branch.is_active.is_(True)).limit(2).all()]
-    return ids[0] if len(ids) == 1 else None
-
-
 @router.get("/customer-debts")
 def get_customer_debts(
     branch_id: Optional[int] = Query(None, description="Filial (-1 — filialsiz); bo'sh — butun korxona"),
@@ -1358,9 +1351,7 @@ def get_customer_debts(
     bid = None
     if cid is not None:
         bid, allowed = cust_ledger.check_branch_scope(db, user, effective_ctx(user, ctx), branch_id)
-        if bid and bid > 0 and _sole_branch_id(db, cid) == bid:
-            bid = None   # yagona filial: filialsiz (eski/import) qarz ham shu filialniki — butun korxona
-        elif bid or allowed is not None:
+        if bid or allowed is not None:
             scoped = cust_ledger.debt_by_branch(db, cid, bid, allowed)
 
     if scoped is not None:

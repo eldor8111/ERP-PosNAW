@@ -129,10 +129,17 @@ def _user_branch(db: Session, user) -> Optional[int]:
         return None
 
 
+def _main_branch_id(db: Session, company_id) -> Optional[int]:
+    from app.services.branch_provisioning import get_main_branch
+    br = get_main_branch(db, company_id)
+    return br.id if br else None
+
+
 def _resolve_branch(db: Session, customer, user, branch_id, sale) -> Optional[int]:
-    """Qarz tegishli filial: aniq berilgan -> sotuv filiali -> mijoz filiali -> amalni bajargan xodim filiali.
-    `0` hech qachon qaytarilmaydi."""
-    return branch_id or _sale_branch(db, sale) or customer.branch_id or _user_branch(db, user) or None
+    """Qarz tegishli filial: aniq berilgan -> sotuv filiali -> mijoz filiali -> amalni bajargan xodim filiali
+    -> korxonaning asosiy filiali (filialsiz qarz qolmasin). `0` hech qachon qaytarilmaydi."""
+    return (branch_id or _sale_branch(db, sale) or customer.branch_id or _user_branch(db, user)
+            or _main_branch_id(db, customer.company_id) or None)
 
 
 def _log(
@@ -665,13 +672,16 @@ def debt_by_branch(db: Session, company_id: int, branch_id: Optional[int] = None
 
     rates = _rates(db, company_id)
     debtors = load_debtors(db, Customer, company_id)
+    main = _main_branch_id(db, company_id)   # filialsiz (eski/import) qarz asosiy filialniki
+    if main is not None:
+        main = db.query(Branch.id).filter(Branch.id == main, Branch.is_active.is_(True)).scalar()
     journal: dict = defaultdict(lambda: defaultdict(lambda: defaultdict(lambda: ZERO)))
     for cid, br, cur, total in db.query(
         CustomerDebtLog.customer_id, CustomerDebtLog.branch_id, CustomerDebtLog.currency, func.sum(CustomerDebtLog.delta),
     ).filter(CustomerDebtLog.company_id == company_id).group_by(
         CustomerDebtLog.customer_id, CustomerDebtLog.branch_id, CustomerDebtLog.currency,
     ).all():
-        journal[cid][_code(cur)][br] += _d(total)
+        journal[cid][_code(cur)][br or main] += _d(total)
 
     rows_by_key: dict = {}
     for cust, pos in debtors:
@@ -680,7 +690,8 @@ def debt_by_branch(db: Session, company_id: int, branch_id: Optional[int] = None
             parts = {b: v for b, v in journal.get(cust.id, {}).get(code, {}).items() if abs(v) > TINY}
             residual = total - sum(parts.values(), ZERO)
             if abs(residual) > TINY:
-                parts[cust.branch_id] = parts.get(cust.branch_id, ZERO) + residual
+                b0 = cust.branch_id or main
+                parts[b0] = parts.get(b0, ZERO) + residual
             for b, v in _net_negatives(parts).items():
                 if v > TINY:
                     rec = rows_by_key.setdefault((cust.id, b), {"customer": cust, "branch_id": b, "debts": {}})
