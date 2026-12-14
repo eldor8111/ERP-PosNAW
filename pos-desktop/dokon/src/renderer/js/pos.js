@@ -5066,8 +5066,16 @@ ${fiscalSection}
   function qaSelect(id) {
     const p = _prodById(id);
     if (!p) return;
+    // O'lchamli (variantli) tovar: son oynasi emas, o'lcham tanlash oynasi ochiladi
+    if (_variantsOf(p).length) {
+      if (!selectedCustomer) _tryAutoSelectCustomer();
+      if (!selectedCustomer && _custRequired()) { Toast.error(_t('pos.select_cust_first', 'Avval mijozni tanlang!')); return; }
+      closeSearchModal();
+      _openVariantPick(p, 1);
+      return;
+    }
     qaSelectedProduct = p;
-    
+
     document.getElementById('qa-dropdown').style.display = 'none';
     document.getElementById('qa-search-input').value = p.name;
     document.getElementById('qa-details').style.display = 'flex';
@@ -5195,6 +5203,8 @@ ${fiscalSection}
         }
       }
 
+      // O'lchamli tovar: kiritilgan son bilan o'lcham tanlanadi
+      if (_variantsOf(p).length) { closeSearchModal(); _openVariantPick(p, qty); return; }
       // Dorixona: quti va blister bor dori — kiritilgan miqdor bilan quti / blister / dona tanlanadi
       if (_needsUnitPick(p)) { closeSearchModal(); _openUnitPick(p, qty); return; }
 

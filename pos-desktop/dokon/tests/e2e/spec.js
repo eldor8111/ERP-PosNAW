@@ -992,6 +992,16 @@
   ok(!!byId('variant-pick-overlay') && cart().length === 0, "bir xil kodli o'lchamlar: tanlash oynasi");
   window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await sleep(80);
   ok(!byId('variant-pick-overlay'), 'Esc: oyna yopildi');
+  // F3 qidiruv oynasidan tanlanganda ham son oynasi emas, o'lcham tanlash oynasi ochiladi
+  await reset(OFF, [lin()]);
+  POS.openSearchModal(); await sleep(20);
+  POS.qaSelect(61); await sleep(30);
+  ok(!!byId('variant-pick-overlay') && document.querySelectorAll('#variant-pick-overlay .vp-opt').length === 3
+     && byId('search-modal').style.display === 'none' && cart().length === 0,
+    "qidiruvdan tanlash: o'lcham tanlash oynasi (son oynasi ochilmadi)");
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: '3', bubbles: true })); await sleep(150);
+  ok(!byId('variant-pick-overlay') && cart().length === 1 && cart()[0].variant_id === 603 && cart()[0].unit_price === 135000,
+    "\"3\" bosildi: 3,5 m o'z narxida savatga");
 
   console.log("27) Mijoz qidiruvi: bosh harf bo'yicha, ro'yxat Savat ustida ko'rinadi");
   const cm = (name, q, phone) => POS.custMatchRank({ name, phone }, q);
