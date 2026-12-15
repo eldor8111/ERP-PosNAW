@@ -107,3 +107,61 @@ def test_mxik_sync_does_not_rename_in_regular_company(client, db, mk, no_tasnif)
     assert r.status_code == 200 and r.json()["renamed"] == 0
     db.refresh(p)
     assert p.name == CIPRO
+
+
+# ── Qisqa ATX kodi, 200 belgida kesilgan nom, MXIK ma'lumotnomasidagi to'liq nom; xato sinxronni yiqitmaydi ──
+
+BARALGIN = ("Метамизоле натрий, комбинациялар бундан мустасно психолептикалар - N02BB52: БАРАЛГИН (Sanofi India), "
+            "Эритма инъекция учун 500 мг/мл 5мл ампулалар №5(1x5)")
+
+
+@pytest.fixture
+def mxik_ref(db, monkeypatch):
+    """MXIK ma'lumotnomasida to'liq nom bor; sinxronlash tarmoqqa chiqmasdan shu yozuvni qaytaradi."""
+    from app.models.mxik import MxikReference
+    ref = MxikReference(mxik_code="03004999001001001", mxik_name=BARALGIN, brand_name="БАРАЛГИН (Sanofi India)",
+                        attribute_name="Эритма инъекция учун 500 мг/мл 5мл ампулалар №5(1x5)")
+    db.add(ref)
+    db.flush()
+
+    async def fake_sync(db, mxik_code, terminal_id="", force_refresh=False):
+        return ref
+    monkeypatch.setattr('app.services.tasnif_service.sync_mxik', fake_sync)
+    return ref
+
+
+def test_sync_fixes_short_atc_and_cut_names(client, db, pharm, no_tasnif, mxik_ref):
+    from app.models.audit_log import AuditLog
+    c, _, _, u = pharm
+    short_atc = _prod(db, c, "A05AA: ХОЛЕНЗИМ (Belmedpreparaty RUE), Таблеткалар қобиқ билан №50", 1)
+    cut = _prod(db, c, BARALGIN[:66], 2)                   # ':' gacha kesilgan — ATX kodi ham yo'q
+    cut.mxik_code = mxik_ref.mxik_code
+    vit = _prod(db, c, "Vitamin B12: 500 mkg, 30 dona", 3)  # qo'lda yozilgan ("B12" ATX kodi emas)
+    db.commit()
+    r = client.login(u).post('/api/products/mxik-sync-bulk')
+    assert r.status_code == 200, r.text
+    for p in (short_atc, cut, vit):
+        db.refresh(p)
+    assert short_atc.name == "Холензим №50"
+    assert cut.name == "Баралгин 500 мг/мл №5"            # to'liq nomdan: doza va soni kesilgan nomda yo'q edi
+    assert vit.name == "Vitamin B12: 500 mkg, 30 dona"
+    log = db.query(AuditLog).filter(AuditLog.entity_type == "product", AuditLog.entity_id == cut.id,
+                                    AuditLog.action == "UPDATE").one()
+    assert (log.old_values or {}).get("name") == BARALGIN[:66]
+
+
+def test_rename_error_does_not_break_sync(client, db, pharm, no_tasnif, monkeypatch):
+    c, _, _, u = pharm
+    p = _prod(db, c, CIPRO, 1)
+    db.commit()
+
+    def broken(db, company_id, user_id=None):
+        p2 = db.get(type(p), p.id)
+        p2.name = "YARIM"
+        db.flush()
+        raise RuntimeError("nomlashda xato")
+    monkeypatch.setattr('app.routers.pharmacy_catalog.shorten_tasnif_names', broken)
+    r = client.login(u).post('/api/products/mxik-sync-bulk')
+    assert r.status_code == 200 and r.json()["renamed"] == 0
+    db.refresh(p)
+    assert p.name == CIPRO and p.mxik_synced_at is not None   # nom qaytarildi, sinxron natijasi saqlandi

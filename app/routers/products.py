@@ -1617,12 +1617,15 @@ async def mxik_sync_bulk(
             product.mxik_synced_at = now
             summary["error"] += 1
 
-    # Dorixona: tasnif nomlarini qisqartirish
+    # Dorixona: tasnif nomlarini qisqartirish. Alohida SAVEPOINT da — xato bo'lsa faqat nomlar qaytariladi,
+    # sinxronlash natijasi saqlanadi (bo'lak "Server xatosi" bilan yiqilmaydi)
+    summary["renamed"] = 0
     try:
         from app.routers.pharmacy_catalog import shorten_tasnif_names
         from app.services.pharmacy import pharmacy_context
-        is_pharma = pharmacy_context(db, current_user.company_id)[0]
-        summary["renamed"] = shorten_tasnif_names(db, current_user.company_id) if is_pharma else 0
+        if pharmacy_context(db, current_user.company_id)[0]:
+            with db.begin_nested():
+                summary["renamed"] = shorten_tasnif_names(db, current_user.company_id, current_user.id)
     except Exception as e:
         logger.warning(f"shorten_tasnif_names warning: {e}")
         summary["renamed"] = 0

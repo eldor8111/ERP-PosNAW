@@ -216,10 +216,24 @@ def short_drug_name(name, brand=None, attribute=None):
     return out[:200]
 
 
+# ':' oldidagi ATX kodi qisqa darajada ham bo'ladi: A05AA, N06BX, D01A, C08CA01 ("B12" kabi 3 belgili — emas)
+_ATC_HEAD_RE = re.compile(r"([A-Z]\d{2}[A-Z]{1,2}(?:\d{2})?)\s*$")
+
+
 def is_tasnif_full_name(name) -> bool:
     """Tasnifning rasmiy dori nomi ko'rinishi: '<modda> - <ATX kod>: <BREND> (...), ...' (qo'lda yozilgan nom emas)."""
     head = str(name or "").split(":", 1)
-    return len(head) == 2 and bool(_ATC_RE.search(head[0].upper().translate(_CYR_TO_LAT)))
+    return len(head) == 2 and bool(_ATC_HEAD_RE.search(head[0].upper().translate(_CYR_TO_LAT).strip()))
+
+
+def _norm(text) -> str:
+    return " ".join(str(text or "").split()).casefold()
+
+
+def _cut_from(name: str, full: str) -> bool:
+    """Nom tasnif nomining kesilgan boshi (200 belgiga sig'magani uchun qirqilgan): 'Левофлоксацин: ЛЕВОФЛОКС...'."""
+    n = _norm(name).rstrip(" .…")
+    return len(n) >= 12 and _norm(full).startswith(n)
 
 
 def _manufacturer_of(name) -> Optional[str]:
@@ -231,26 +245,44 @@ def _manufacturer_of(name) -> Optional[str]:
     return m.group(1).strip() if m else None
 
 
-def shorten_tasnif_names(db: Session, company_id: int) -> int:
-    """Avval qo'shilgan dorilar: tasnifdan kelgan uzun rasmiy nom qisqa nomga (short_drug_name) almashtiriladi.
+def shorten_tasnif_names(db: Session, company_id: int, user_id: Optional[int] = None) -> int:
+    """MXIK sinxronlashda: tasnifdan kelgan uzun rasmiy dori nomi (yoki uning 200 belgida kesilgan boshi) qisqa nomga
+    (short_drug_name: brend + doza + №soni) almashtiriladi. Qisqa nom mahsulotning MXIK ma'lumotnomasidagi TO'LIQ
+    nomdan (500 belgi, brend va tavsif maydonlari bilan) olinadi — kesilgan nomda doza/soni yo'qolgan bo'lishi mumkin.
     Qo'lda yozilgan nomga tegilmaydi. Bir xil qisqa nom bir nechta dorida bo'lsa (yoki boshqa dorining nomi shunday
-    bo'lsa) — oxiriga ishlab chiqaruvchi qo'shiladi. O'zgartirilgan nomlar soni qaytadi (commit qilmaydi)."""
+    bo'lsa) — oxiriga ishlab chiqaruvchi qo'shiladi. Eski nom auditga yoziladi. Soni qaytadi (commit qilmaydi)."""
+    from app.core.audit import log_action
+    from app.models.mxik import MxikReference
     from app.models.product import Product
     rows = db.query(Product).filter(Product.company_id == company_id, Product.is_deleted == False).all()   # noqa: E712
+    ref_ids = {p.mxik_reference_id for p in rows if p.mxik_reference_id}
+    codes = {p.mxik_code for p in rows if p.mxik_code and not p.mxik_reference_id}
+    by_id = {r.id: r for r in db.query(MxikReference).filter(MxikReference.id.in_(list(ref_ids)))} if ref_ids else {}
+    by_code = ({r.mxik_code: r for r in db.query(MxikReference).filter(MxikReference.mxik_code.in_(list(codes)))}
+               if codes else {})
     plan = {}
     for p in rows:
-        if is_tasnif_full_name(p.name):
-            short = short_drug_name(p.name)
-            if short and short != p.name:
-                plan[p.id] = (p, short)
-    used = Counter(s.casefold() for _, s in plan.values())
+        ref = by_id.get(p.mxik_reference_id) if p.mxik_reference_id else by_code.get(p.mxik_code)
+        full = ref.mxik_name if ref is not None and is_tasnif_full_name(ref.mxik_name) else None
+        if full and (is_tasnif_full_name(p.name) or _cut_from(p.name, full)):
+            short, src = short_drug_name(full, ref.brand_name, ref.attribute_name), full
+        elif is_tasnif_full_name(p.name):
+            short, src = short_drug_name(p.name), p.name
+        else:
+            continue
+        if short and short != p.name:
+            plan[p.id] = (p, short, src)
+    used = Counter(s.casefold() for _, s, _ in plan.values())
     others = {(p.name or "").casefold() for p in rows if p.id not in plan}
-    for p, short in plan.values():
+    for p, short, src in plan.values():
         if used[short.casefold()] > 1 or short.casefold() in others:
-            maker = _manufacturer_of(p.name)
+            maker = _manufacturer_of(src)
             if maker:
                 short = f"{short} ({maker})"
+        old = p.name
         p.name = short[:200]
+        log_action(db, "UPDATE", "product", p.id, user_id, old_values={"name": old},
+                   new_values={"name": p.name, "source": "mxik_sync_short_name"}, company_id=company_id)
     return len(plan)
 
 
