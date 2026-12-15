@@ -5837,6 +5837,8 @@ export default {
   "refPrices.badPrice": "Enter a valid price: {name}",
   "refPrices.newStillOver": "New price is still above the ceiling",
   "refPrices.willFix": "Will be within the ceiling after saving",
+  "refPrices.byMxik": "By MXIK name",
+  "refPrices.byMxikTitle": "Matched by the full MXIK (tasnif) name",
   "pos.overMax": "Ceiling",
   "pos.overMaxTitle": "Above the state maximum retail price",
   "pharmacyImport.button": "Import medicines",

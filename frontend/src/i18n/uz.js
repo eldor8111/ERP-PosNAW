@@ -5824,6 +5824,8 @@ export default {
   "refPrices.badPrice": "Narxni to'g'ri kiriting: {name}",
   "refPrices.newStillOver": "Yangi narx ham chegaradan yuqori",
   "refPrices.willFix": "Saqlansa me'yorga tushadi",
+  "refPrices.byMxik": "MXIK nomi bo'yicha",
+  "refPrices.byMxikTitle": "Mahsulotning MXIK (tasnif) to'liq nomi bo'yicha topildi",
   "pos.overMax": "Chegara",
   "pos.overMaxTitle": "Davlat belgilagan eng yuqori chakana narxdan qimmat",
   "pharmacyImport.button": "Dori import",

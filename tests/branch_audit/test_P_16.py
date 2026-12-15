@@ -209,3 +209,24 @@ def test_matcher_dose_count_form_brand():
     assert hit("Метронидазол 250 мг №20") == 4
     assert hit("Метронидазол 250 мг №10") is None   # soni boshqa
     assert hit("C08CA01: АМЛОДИПИН (Технолог), Таблеткалар 10 мг блистерлар №90(10x9)") == 5
+
+
+def test_match_uses_full_mxik_name(client, db, pharm):
+    """Qisqartirilgan nom ("Омепразол 20 мг") noaniq — tasnifdan olingan to'liq MXIK nomi (savdo nomi, ishlab
+    chiqaruvchi, №soni) aniq qadoqni beradi; ma'lumotnoma bog'lanmagan bo'lsa MXIK kodi bo'yicha topiladi."""
+    from app.models.mxik import MxikReference
+    c, _, u = pharm
+    ref = MxikReference(mxik_code='03004001001001001',
+                        mxik_name='Омепразол - A02BC01: ОМЕПРАЗОЛ-АДЖИО (Agio Pharmaceuticals), Капсулалар 20 мг №30(3x10)')
+    db.add(ref)
+    db.flush()
+    linked = _drug(db, c, 'Омепразол 20 мг', 500)
+    linked.mxik_code, linked.mxik_reference_id = ref.mxik_code, ref.id
+    by_code = _drug(db, c, 'Омепразол капс 20мг', 500)
+    by_code.mxik_code = ref.mxik_code                     # sinxronlanmagan, faqat kod
+    plain = _drug(db, c, 'Омепразол 20 мг №10', 500)       # MXIK yo'q — nom bo'yicha
+    db.commit()
+    items = {i['product_id']: i for i in client.login(u).get(f'{URL}/match').json()['items']}
+    for p in (linked, by_code):
+        assert items[p.id]['ref_id'] == _ref_id(db, 4) and items[p.id]['by_mxik'] is True and items[p.id]['confident'] is True
+    assert items[plain.id]['ref_id'] == _ref_id(db, 5) and items[plain.id]['by_mxik'] is False

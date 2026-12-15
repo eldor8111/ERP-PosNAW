@@ -28,7 +28,9 @@
     "pos.overMax": "Chegara",
     "pos.overMaxTitle": "Davlat belgilagan eng yuqori chakana narxdan qimmat",
     "refPrices.newStillOver": "Yangi narx ham chegaradan yuqori",
-    "refPrices.willFix": "Saqlansa me'yorga tushadi"
+    "refPrices.willFix": "Saqlansa me'yorga tushadi",
+    "refPrices.byMxik": "MXIK nomi bo'yicha",
+    "refPrices.byMxikTitle": "Mahsulotning MXIK (tasnif) to'liq nomi bo'yicha topildi"
   },
   "ru": {
     "refPrices.button": "Референтные цены",
@@ -59,7 +61,9 @@
     "pos.overMax": "Предел",
     "pos.overMaxTitle": "Дороже предельной розничной цены, установленной государством",
     "refPrices.newStillOver": "Новая цена тоже выше предельной",
-    "refPrices.willFix": "После сохранения будет в норме"
+    "refPrices.willFix": "После сохранения будет в норме",
+    "refPrices.byMxik": "По названию ИКПУ",
+    "refPrices.byMxikTitle": "Найдено по полному названию ИКПУ (tasnif)"
   },
   "en": {
     "refPrices.button": "Reference prices",
@@ -90,6 +94,8 @@
     "pos.overMax": "Ceiling",
     "pos.overMaxTitle": "Above the state maximum retail price",
     "refPrices.newStillOver": "New price is still above the ceiling",
-    "refPrices.willFix": "Will be within the ceiling after saving"
+    "refPrices.willFix": "Will be within the ceiling after saving",
+    "refPrices.byMxik": "By MXIK name",
+    "refPrices.byMxikTitle": "Matched by the full MXIK (tasnif) name"
   }
 }

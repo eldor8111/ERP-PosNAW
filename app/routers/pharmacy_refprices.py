@@ -26,6 +26,7 @@ from app.core.audit import log_action
 from app.core.branch_context import get_branch_context
 from app.core.dependencies import require_roles
 from app.database import get_db
+from app.models.mxik import MxikReference
 from app.models.pharma_ref_price import PharmaRefPrice
 from app.models.product import Product
 from app.models.product_pharma import ProductPharma
@@ -212,8 +213,8 @@ def _best_ref(idx: dict, info: dict) -> Optional[tuple]:
         row = rows[i]
         if _in_trade(brand, row["trade"]):
             score = 3
-        elif any(_in_trade(b, row["trade"]) for b in info["brands"][1:]):
-            score = 2   # tasnif nomidagi modda nomi savdo nomi ham (generik: "АМЛОДИПИН")
+        elif _in_trade(brand, row["inn"]) and any(_in_trade(b, row["trade"]) for b in info["brands"][1:]):
+            score = 2   # bizdagi savdo nomi — modda nomining o'zi (generik), ro'yxatda ham generik nom bilan
         else:
             continue
         if pcount is not None and pcount != (row["count"] or "1"):
@@ -235,7 +236,28 @@ def _best_ref(idx: dict, info: dict) -> Optional[tuple]:
     if best is None:
         return None
     confident = (_in_trade(brand, rows[best]["trade"]) and bool(pdoses or pcount) and len(tie_prices) == 1)
-    return rows[best], confident
+    return rows[best], confident, best_score
+
+
+def _match_product(idx: dict, name: str, manufacturer: Optional[str], tasnif_name: Optional[str]):
+    """Mahsulot nomi va tasnif (MXIK) nomi bo'yicha alohida qidiradi, yaxshirog'ini oladi. Tasnif nomi to'liq
+    ("Modda - ATX: SAVDO NOMI (Ishlab chiqaruvchi), shakli, doza, №soni") — qisqartirilgan nomdan aniqroq."""
+    best, by_mxik = None, False
+    sources = [(name, manufacturer, False)]
+    if tasnif_name and tasnif_name.strip() != (name or "").strip():
+        sources.append((tasnif_name, manufacturer, True))
+    for text, mfr, is_mxik in sources:
+        info = _parse_product(text, mfr)
+        if not info["brands"]:
+            continue
+        hit = _best_ref(idx, info)
+        if hit is None:
+            continue
+        # teng bo'lsa tasnif nomi (ishlab chiqaruvchi, shakl, qadoq to'liq)
+        if best is None or hit[2] > best[2] + 1e-9 or (is_mxik and abs(hit[2] - best[2]) <= 1e-9) \
+                or (is_mxik and hit[1] and not best[1]):
+            best, by_mxik = hit, is_mxik
+    return (best[0], best[1], by_mxik) if best else None
 
 
 # ── Sxemalar ───────────────────────────────────────────────────────────────────────────────────
@@ -329,17 +351,29 @@ def match_reference_prices(
         .all()
     )
     units = _units_by_product(db, cid, [p.id for p, _ in products]) if idx["rows"] else {}
+    # Tasnif nomi: bog'langan ma'lumotnoma, bo'lmasa MXIK kodi bo'yicha (ma'lumotnoma korxonalar uchun umumiy)
+    tasnif: Dict[int, str] = {}
+    if idx["rows"]:
+        ref_ids = {p.mxik_reference_id for p, _ in products if p.mxik_reference_id}
+        codes = {p.mxik_code for p, _ in products if p.mxik_code and not p.mxik_reference_id}
+        by_id, by_code = {}, {}
+        if ref_ids:
+            by_id = dict(db.query(MxikReference.id, MxikReference.mxik_name).filter(MxikReference.id.in_(list(ref_ids))))
+        if codes:
+            by_code = dict(db.query(MxikReference.mxik_code, MxikReference.mxik_name)
+                           .filter(MxikReference.mxik_code.in_(list(codes))))
+        for p, _ in products:
+            n = by_id.get(p.mxik_reference_id) if p.mxik_reference_id else by_code.get(p.mxik_code)
+            if n and ":" in n:   # faqat dori tasnif ko'rinishi (modda - ATX: savdo nomi ...)
+                tasnif[p.id] = n
     items = []
     for p, ph in products:
         if not idx["rows"]:
             break
-        info = _parse_product(p.name, ph.manufacturer if ph else None)
-        if not info["brands"]:
-            continue
-        hit = _best_ref(idx, info)
+        hit = _match_product(idx, p.name, ph.manufacturer if ph else None, tasnif.get(p.id))
         if hit is None:
             continue
-        ref, confident = hit
+        ref, confident, by_mxik = hit
         top = _top(units.get(p.id, []))
         ratio = Decimal(str(top.ratio)) if top is not None else Decimal(1)
         pack_price = _pack_price(p, top)
@@ -358,6 +392,7 @@ def match_reference_prices(
             "current_max_pack": _money(Decimal(str(cur_max)) * ratio) if cur_max is not None else None,
             "over": float(pack_price) > ref["retail"] + 0.009,
             "confident": confident,
+            "by_mxik": by_mxik,   # tasnif (MXIK) nomi bo'yicha topildi
         })
     items.sort(key=lambda x: (not x["over"], not x["confident"], x["product_name"] or ""))
     return {

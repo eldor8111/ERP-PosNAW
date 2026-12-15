@@ -5835,6 +5835,8 @@ export default {
   "refPrices.badPrice": "Введите корректную цену: {name}",
   "refPrices.newStillOver": "Новая цена тоже выше предельной",
   "refPrices.willFix": "После сохранения будет в норме",
+  "refPrices.byMxik": "По названию ИКПУ",
+  "refPrices.byMxikTitle": "Найдено по полному названию ИКПУ (tasnif)",
   "pos.overMax": "Предел",
   "pos.overMaxTitle": "Дороже предельной розничной цены, установленной государством",
   "pharmacyImport.button": "Импорт лекарств",

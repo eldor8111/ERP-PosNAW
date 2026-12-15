@@ -155,6 +155,7 @@ export default function ReferencePricesModal({ onClose, onSaved }) {
                           <td className="p-2 text-slate-600">
                             {i.ref_package || i.ref_trade_name}
                             {i.ref_manufacturer && <div className="text-xs text-slate-400">{i.ref_manufacturer}</div>}
+                            {i.by_mxik && <div className="text-xs text-blue-600" title={tf('refPrices.byMxikTitle', "Mahsulotning MXIK (tasnif) to'liq nomi bo'yicha topildi")}>{tf('refPrices.byMxik', 'MXIK nomi bo\'yicha')}</div>}
                           </td>
                           <td className="p-2 text-right whitespace-nowrap">{money(i.pack_price)}</td>
                           <td className="p-2 text-right whitespace-nowrap font-semibold">{money(i.ref_retail)}</td>
