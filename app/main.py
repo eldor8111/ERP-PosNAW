@@ -970,6 +970,8 @@ from app.routers import pharmacy_catalog as _pharmacy_catalog  # noqa: E402  # D
 app.include_router(_pharmacy_catalog.router, prefix=API_PREFIX)  # D2.1: dori moddalari ma'lumotnomasi
 from app.routers import pharmacy_defektura as _pharmacy_defektura_router  # noqa: E402  # D4.3
 app.include_router(_pharmacy_defektura_router.router, prefix=API_PREFIX)  # D4.3: defektura va buyurtma tavsiyasi
+from app.routers import pharmacy_refprices as _pharmacy_refprices_router  # noqa: E402  # P.16
+app.include_router(_pharmacy_refprices_router.router, prefix=API_PREFIX)  # P.16: davlat referent narxlari importi
 from app.routers import pharmacy_reports as _pharmacy_reports_router  # noqa: E402  # D4.1
 app.include_router(_pharmacy_reports_router.router, prefix=API_PREFIX)  # D4.1: muddat hisoboti va dalolatnoma
 from app.routers import pharmacy_analytics as _pharmacy_analytics_router  # noqa: E402  # D4.5

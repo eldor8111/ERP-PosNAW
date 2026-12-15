@@ -26,6 +26,7 @@ import {
   CurrencyDropdown, BulkStockEditModal,
 } from './products/SharedComponents';
 import SizeMatrixModal from './products/SizeMatrixModal';
+import ReferencePricesModal from './products/ReferencePricesModal';
 import useCompanyFeatures from '../../hooks/useCompanyFeatures';
 // Restoran: taomlar, yarim tayyor, ingredientlar, tex kartalar, qo'shimchalar va sexlar shu sahifadagi "Menyu" tabida
 import PharmacyProductModal, { SubstancePicker, CONTROL_CLASSES, DOSAGE_FORMS, emptyPack, packLevels, packPrices, packToUnits, packSummary } from '../../components/PharmacyProductModal';
@@ -343,6 +344,9 @@ export default function Products() {
   const pharmacyOn = !!features?.pharmacy;
   // P.2: "Dori qo'shish" / "Dorini tahrirlash" alohida oynasi: null | { product: null | {...} }
   const [pharmModal, setPharmModal] = useState(null);
+  // P.16: davlat referent narxlari importi (faqat dorixona, rahbar rollari)
+  const [refPricesOpen, setRefPricesOpen] = useState(false);
+  const canRefPrices = pharmacyOn && ['admin', 'director', 'manager', 'super_admin'].includes(String(authUser?.role?.value ?? authUser?.role ?? ''));
   // Narxni yaxlitlash qadami (masalan 100 so'm) — faqat dorixona sozlamasi. Server pharmacy_settings ni oddiy do'konga
   // ham standart (price_round=100) bilan qaytaradi: do'konda 36 000 / 50 = 720 bo'lishi kerak, 800 emas.
   const packRound = pharmacyOn ? (Number(features?.pharmacy_settings?.price_round) || 0) : 0;
@@ -1704,6 +1708,10 @@ export default function Products() {
   return (
     <div className="space-y-6">
 
+      {canRefPrices && refPricesOpen && (
+        <ReferencePricesModal onClose={() => setRefPricesOpen(false)} onSaved={() => loadProducts()} />
+      )}
+
       {/* P.2: "Dori qo'shish" / "Dorini tahrirlash" oynasi (faqat dorixona rejimida) */}
       {pharmacyOn && pharmModal && (
         <PharmacyProductModal
@@ -1879,6 +1887,15 @@ export default function Products() {
                   </svg>
                   {pharmacyOn ? tf('pharmacyImport.button', 'Dori import') : t('product.import')}
                 </button>
+                {canRefPrices && (
+                  <button
+                    onClick={() => setRefPricesOpen(true)}
+                    data-testid="ref-prices-btn"
+                    className="cursor-pointer leading-none inline-flex items-center gap-1 sm:gap-2 px-2 xl:px-4 py-1 xl:py-2 bg-white hover:bg-slate-50 text-slate-700 text-[12px] xl:text-[15px] font-semibold rounded-md xl:rounded-lg transition-colors border border-slate-300"
+                  >
+                    {tf('refPrices.button', 'Referent narxlar')}
+                  </button>
+                )}
                 <button
                   onClick={async () => {
                     // Fetch ALL products (ignore pagination) with current filters

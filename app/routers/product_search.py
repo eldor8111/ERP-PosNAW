@@ -94,17 +94,19 @@ def _pharmacy_pos_extras(db: Session, product_ids, wh_ids, settings: dict) -> di
     P.7: expired_qty — shu omborlardagi muddati o'tgan (sotilmaydigan) partiyalar qoldig'i (kassada qizil miltillaydi)."""
     ids = list(product_ids)
     out = {
-        pid: {"substances": [], "is_rx": False, "control_class": "none",
+        pid: {"substances": [], "is_rx": False, "control_class": "none", "max_retail_price": None,
               "nearest_expiry": None, "expiry_warn": False, "expired_qty": 0.0}
         for pid in ids
     }
     if not ids:
         return out
-    for pid, is_rx, control_class in db.query(
-        ProductPharma.product_id, ProductPharma.is_rx, ProductPharma.control_class
+    for pid, is_rx, control_class, max_retail in db.query(
+        ProductPharma.product_id, ProductPharma.is_rx, ProductPharma.control_class, ProductPharma.max_retail_price
     ).filter(ProductPharma.product_id.in_(ids)):
         out[pid]["is_rx"] = bool(is_rx)
         out[pid]["control_class"] = control_class or "none"
+        # P.16: davlat belgilagan eng yuqori chakana narx (1 asosiy birlik uchun) — kassada oshsa ogohlantiradi
+        out[pid]["max_retail_price"] = float(max_retail) if max_retail is not None else None
     for pid, sid, n_uz, n_ru, n_lat in (
         db.query(ProductSubstance.product_id, PharmaSubstance.id, PharmaSubstance.name_uz,
                  PharmaSubstance.name_ru, PharmaSubstance.name_lat)

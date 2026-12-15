@@ -605,6 +605,7 @@ const navigate = useNavigate();
       expired_qty: Number(p.expired_qty) || 0,   // P.7
       is_rx: !!p.is_rx,
       control_class: p.control_class || 'none',
+      max_retail_price: p.max_retail_price != null ? Number(p.max_retail_price) : null,   // P.16: 1 dona uchun
       units: pUnits,
       pack_ratio: packRatio,
       full_boxes: p.full_boxes != null ? Number(p.full_boxes) : null,
@@ -1508,6 +1509,12 @@ const navigate = useNavigate();
                         <button type="button" onClick={() => setRxModal({})} title={tf('pos.rxOpen', "Retsept ma'lumotlari")}
                           className="px-1 rounded text-[9px] font-bold bg-violet-100 text-violet-700 hover:bg-violet-200">Rx</button>
                       ) : null}
+                      {item.max_retail_price != null && item.unit_price > item.max_retail_price * (Number(item.unit_ratio) || 1) + 0.009 && (
+                        <span data-testid="over-max-price" title={tf('pos.overMaxTitle', 'Davlat belgilagan eng yuqori chakana narxdan qimmat')}
+                          className="px-1 rounded text-[9px] font-bold bg-red-100 text-red-700">
+                          {tf('pos.overMax', 'Chegara')} {fmt(item.max_retail_price * (Number(item.unit_ratio) || 1))}
+                        </span>
+                      )}
                       {Array.isArray(item.units) && item.units.some(u => (Number(u.ratio) || 1) !== 1) && (
                         <select
                           value={item.unit_id || ''}
