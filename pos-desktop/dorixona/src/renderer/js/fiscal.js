@@ -61,9 +61,34 @@ const Fiscal = (() => {
     return { ok: true, data: res.data || {} };
   }
 
+  // Dorixona: o'ram kodlari tovar kartasidan (pos-list: fiscal_unit_code, fiscal_packs). Miqdor donada ketadi,
+  // shuning uchun asosiy (dona) o'ram kodi; to'liq quti qatoriga qadoq kodi (markirovkali quti uchun).
+  async function _withFiscalCodes(items) {
+    const out = [];
+    for (const it of items || []) {
+      let p = null;
+      if (it.product_id != null && typeof DB !== 'undefined' && DB.idbGet) {
+        try { p = (await DB.idbGet('products', it.product_id)) || (await DB.idbGet('products', Number(it.product_id))) || null; } catch { p = null; }
+      }
+      if (!p) { out.push(it); continue; }
+      const unitCode = p.fiscal_unit_code || p.parent_code;
+      const ratio = Number(it._ratio) || 1;
+      const pack = ratio > 1 && ratio >= (Number(p.pack_ratio) || 0)
+        ? (Array.isArray(p.fiscal_packs) ? p.fiscal_packs : []).find(x => Number(x.count) === ratio) : null;
+      out.push({
+        ...it,
+        spic: it.spic || p.mxik_code || p.spic || '',
+        package_code: unitCode != null && unitCode !== '' ? String(unitCode) : '',
+        ...(pack ? { pack_code: String(pack.code) } : {}),
+      });
+    }
+    return out;
+  }
+
   // MXIK bo'yicha chakana o'ram kodi (getICPCPackage), qurilmada keshlanadi
+  // (uz_pkg_cache2: eski keshda "10 dona" kabi qadoq tanlangan bo'lishi mumkin edi)
   async function _resolveUzPackages(cartItems) {
-    const cache = _get('uz_pkg_cache', {}) || {};
+    const cache = _get('uz_pkg_cache2', {}) || {};
     const need = new Set();
     for (const i of cartItems) {
       const cls = String(i.spic || '').trim();
@@ -74,7 +99,7 @@ const Fiscal = (() => {
       const code = r.ok && !r.data.error ? UzposBuild.pickRetailPackage(r.data.packages || r.data.message?.packages) : null;
       if (code) cache[cls] = code;
     }
-    if (need.size) _set('uz_pkg_cache', cache);
+    if (need.size) _set('uz_pkg_cache2', cache);
     return (cls, item) => (UzposBuild.needsPackageLookup(item.package_code) ? (cache[cls] || item.package_code || '') : item.package_code);
   }
 
@@ -90,6 +115,7 @@ const Fiscal = (() => {
   // Sotuv: fastSale (chop etmasdan); Z-hisobot yopiq bo'lsa ochib 1 marta qayta urinadi
   async function _uzSale(saleData, cartItems) {
     if (Number(saleData.debt_amount || 0) > 0.009) return { skipped: true, reason: 'debt' };   // qarzga sotuv fiskal qilinmaydi
+    cartItems = await _withFiscalCodes(cartItems);
     const packageFor = await _resolveUzPackages(cartItems);
     const { body, errors } = UzposBuild.buildSale({
       cart: cartItems, cardPaid: saleData.paid_card, discount: saleData.discount_amount,
@@ -124,6 +150,7 @@ const Fiscal = (() => {
   async function _uzRefund(refundData, items) {
     const info = UzposBuild.refundInfoFromQr(refundData.original_qr_url || '');
     if (!info) return { skipped: true, reason: 'no_original_fiscal' };
+    items = await _withFiscalCodes(items);
     const packageFor = await _resolveUzPackages(items);
     const { body, errors } = UzposBuild.buildSale({
       cart: items, cardPaid: refundData.paid_card || 0, discount: 0, company: _uzCompany(),

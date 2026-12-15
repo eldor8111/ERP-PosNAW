@@ -18,6 +18,7 @@ from app.core.dependencies import get_current_user
 from app.database import get_db
 from app.models.batch import Batch
 from app.models.inventory import StockLevel
+from app.models.mxik import MxikPackage, MxikReference
 from app.models.product import Product, ProductStatus
 from app.models.product_pharma import PharmaSubstance, ProductPharma, ProductSubstance
 from app.models.product_units import ProductUnit
@@ -129,6 +130,47 @@ def _pharmacy_pos_extras(db: Session, product_ids, wh_ids, settings: dict) -> di
             .group_by(Batch.product_id)
         ):
             out[pid]["expired_qty"] = float(qty or 0)
+    return out
+
+
+def _pharmacy_fiscal_packages(db: Session, products) -> dict:
+    """Fiskal chek (Hippo) uchun tasnif o'ram kodlari: {product_id: {fiscal_unit_code, fiscal_packs}}.
+    fiscal_unit_code — asosiy (dona) o'ram kodi: kassa miqdorni donada yuboradi, shuning uchun aynan shu kod kerak.
+    fiscal_packs — [{code, count}]: qadoq kodi va undagi dona soni (parent_code zanjiri bo'yicha parent_value ko'paytmasi);
+    markirovkali quti fiskal chekda alohida qator bo'lib aynan shu kod bilan chiqadi."""
+    codes = {p.mxik_code for p in products if p.mxik_code}
+    by_code = {}
+    if codes:
+        for mc, code, parent, pv, unit, ptype in (
+            db.query(MxikReference.mxik_code, MxikPackage.code, MxikPackage.parent_code, MxikPackage.parent_value,
+                     MxikPackage.is_unit_package, MxikPackage.type)
+            .join(MxikPackage, MxikPackage.mxik_reference_id == MxikReference.id)
+            .filter(MxikReference.mxik_code.in_(list(codes)))
+        ):
+            by_code.setdefault(mc, []).append((code, parent, pv, unit, ptype))
+    out = {}
+    for p in products:
+        pk = by_code.get(p.mxik_code) or []
+        unit_code = next((c for c, _, _, u, _ in pk if u == 1), None)
+        if unit_code is None and p.parent_code:
+            unit_code = int(p.parent_code)
+        node = {c: (par, pv) for c, par, pv, _, _ in pk}
+        packs = {}
+        for c, _, _, _, ptype in sorted(pk, key=lambda r: (r[4] != 1, r[0])):   # iste'mol qadog'i (type 1) afzal
+            if c == unit_code:
+                continue
+            n, cur, seen = Decimal(1), c, set()
+            while cur in node and cur not in seen and node[cur][0] is not None:
+                seen.add(cur)
+                n *= Decimal(str(node[cur][1] or 1))
+                cur = node[cur][0]
+            if cur != unit_code or n <= 1 or n != n.to_integral_value():
+                continue
+            packs.setdefault(int(n), c)
+        out[p.id] = {
+            "fiscal_unit_code": unit_code,
+            "fiscal_packs": [{"code": c, "count": n} for n, c in sorted(packs.items())],
+        }
     return out
 
 
@@ -516,6 +558,8 @@ def list_products_for_pos(
             db, current_user.company_id, products_raw, prices, stock_map, wh_ids, search,
             price_round=pharma_settings.get("price_round") or 0)
         for _pid, _ex in _unit_extra.items():
+            pharma_extra[_pid].update(_ex)
+        for _pid, _ex in _pharmacy_fiscal_packages(db, products_raw).items():
             pharma_extra[_pid].update(_ex)
 
     result = [

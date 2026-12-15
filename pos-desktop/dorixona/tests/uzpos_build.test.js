@@ -96,4 +96,27 @@ test('javob va QR dan qaytarish ma\'lumoti', () => {
   assert.ok(B.isZNotOpen('ERROR_ZREPORT_IS_NOT_OPEN') && B.isZNotOpen('Z отчет не открыт'));
 });
 
+test("dorixona: 2 quti (30 dona) 2 ta kod bilan -> har quti alohida qator, qadoq kodi, amount 1000", () => {
+  const { body } = B.buildSale({ company, cart: [{ name: 'Xolenzim', unit_price: 25000, quantity: 3, _ratio: 30, spic: '03004028005001005',
+    package_code: '1791209', pack_code: '1791211', labels: ['KM1', 'KM2'] }] });
+  const it = body.params.items;
+  assert.strictEqual(it.length, 3);
+  assert.deepStrictEqual(it.slice(0, 2).map(x => [x.amount, x.price, x.packageCode, x.label]),
+    [[1000, 2500000, '1791211', 'KM1'], [1000, 2500000, '1791211', 'KM2']]);
+  assert.deepStrictEqual([it[2].amount, it[2].price, it[2].packageCode, it[2].label], [30000, 2500000, '1791209', undefined]);
+  assert.strictEqual(body.params.receivedCash, 7500000);
+});
+
+test("dorixona: qadoq kodi bo'lmasa quti qatori donada (90 dona), kod yo'q qatorlar o'zgarmaydi", () => {
+  const { body } = B.buildSale({ company, cart: [{ name: 'X', unit_price: 25000, quantity: 3, _ratio: 30, spic: '1', package_code: '1791209' }] });
+  assert.deepStrictEqual(body.params.items.map(x => [x.amount, x.price, x.packageCode]), [[90000, 7500000, '1791209']]);
+});
+
+test("getICPCPackage: asosiy birlik (isUnitPackage=1) olinadi, '10 dona' qadoq emas", () => {
+  assert.strictEqual(B.pickRetailPackage([
+    { code: 1791210, name: '10 дона (таблетка)', isUnitPackage: '0' },
+    { code: 1791209, name: 'дона (таблетка)', isUnitPackage: '1' },
+  ]), '1791209');
+});
+
 console.log(`\n${n} ta test o'tdi`);

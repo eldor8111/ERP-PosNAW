@@ -25,6 +25,7 @@ const DB = {
   set(k, v) { Stub.store[k] = v; },
   remove(k) { delete Stub.store[k]; },
   async idbGetAll(n) { return n === 'products' ? Stub.products : n === 'customers' ? [{ id: 7, name: 'Mijoz' }] : []; },
+  async idbGet(n, k) { return n === 'products' ? Stub.products.find(p => p.id === k) : undefined; },
   async idbPutMany() {},
   async idbReplaceAll() {},
 };

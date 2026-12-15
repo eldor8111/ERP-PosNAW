@@ -664,7 +664,7 @@ const POS = (() => {
         // ── Fiskal maydonlar (Hippo Communicator uchun) ──
         barcode:        p.barcode        || '',
         spic:           p.mxik_code      || p.spic        || '',  // MXIK/IKPU kodi
-        package_code:   String(p.parent_code || p.unit_id || p.package_code || ''), // O'lchov birlik kodi
+        package_code:   String(p.parent_code || p.package_code || ''), // O'lchov birlik kodi
         vat_percent:    p.vat_percent    ?? null,                   // null = DB default ishlatiladi
         labels:         p.labels         || [],                     // Markirifka
       });
@@ -693,7 +693,7 @@ const POS = (() => {
       // ── Fiskal maydonlar ──
       barcode:        u.barcode        || p.barcode || '',
       spic:           p.mxik_code      || p.spic    || '',
-      package_code:   String(p.parent_code || p.unit_id || p.package_code || ''),
+      package_code:   String(p.parent_code || p.package_code || ''),
       vat_percent:    p.vat_percent    ?? null,
       labels:         labels           || [],
     };
@@ -714,7 +714,7 @@ const POS = (() => {
       warehouse_name: activeWhName,
       barcode:        p.barcode        || '',
       spic:           p.mxik_code      || p.spic    || '',
-      package_code:   String(p.parent_code || p.unit_id || p.package_code || ''),
+      package_code:   String(p.parent_code || p.package_code || ''),
       vat_percent:    p.vat_percent    ?? null,
       labels:         labels           || [],
     };
@@ -1197,7 +1197,7 @@ const POS = (() => {
           // ── Fiskal maydonlar ──
           barcode:        p.barcode        || '',
           spic:           p.mxik_code      || p.spic        || '',
-          package_code:   String(p.unit_id || p.package_code || ''),
+          package_code:   String(p.parent_code || p.package_code || ''),
           vat_percent:    p.vat_percent    ?? null,
           labels:         p.labels         || [],
         });
@@ -2712,7 +2712,7 @@ ${fiscalSection}
       // ── Fiskal maydonlar ──
       barcode:        p.barcode        || '',
       spic:           p.mxik_code      || p.spic        || '',
-      package_code:   String(p.unit_id || p.package_code || ''),
+      package_code:   String(p.parent_code || p.package_code || ''),
       vat_percent:    p.vat_percent    ?? null,
       labels:         p.labels         || [],
     };
@@ -2796,7 +2796,7 @@ ${fiscalSection}
         // ── Fiskal maydonlar ──
         barcode:        p.barcode        || '',
         spic:           p.mxik_code      || p.spic        || '',
-        package_code:   String(p.unit_id || p.package_code || ''),
+        package_code:   String(p.parent_code || p.package_code || ''),
         vat_percent:    p.vat_percent    ?? null,
         labels:         p.labels         || [],
       });
@@ -2893,7 +2893,7 @@ ${fiscalSection}
         product_id: p.id, name: p.name || '—', sku: p.sku || '', unit_price: _getPrice(p), quantity: 1,
         unit: p.unit || 'dona', warehouse_id: activeWid, warehouse_name: activeWhName,
         barcode: p.barcode || '', spic: p.mxik_code || p.spic || '',
-        package_code: String(p.parent_code || p.unit_id || p.package_code || ''),
+        package_code: String(p.parent_code || p.package_code || ''),
         vat_percent: p.vat_percent ?? null, labels: [],
       };
     }
@@ -3854,7 +3854,7 @@ ${fiscalSection}
           // ── Fiskal maydonlar (Hippo Communicator uchun) ──
           barcode:        p.barcode        || '',
           spic:           p.mxik_code      || p.spic  || '',
-          package_code:   String(p.parent_code || p.unit_id || p.package_code || ''),
+          package_code:   String(p.parent_code || p.package_code || ''),
           vat_percent:    p.vat_percent    ?? null,
           labels:         Array.isArray(p.labels) ? p.labels : [],
         });
@@ -3944,7 +3944,7 @@ ${fiscalSection}
           warehouse_name: item.warehouse_name ?? activeWhName,
           barcode:        p ? (p.barcode || '') : '',
           spic:           p ? (p.mxik_code || p.spic || '') : '',
-          package_code:   p ? String(p.unit_id || p.package_code || '') : '',
+          package_code:   p ? String(p.parent_code || p.package_code || '') : '',
           vat_percent:    p ? (p.vat_percent ?? null) : null,
           labels:         p ? (p.labels || []) : [],
         });

@@ -168,6 +168,7 @@ const Returns = (() => {
         ...(_needLot && exp ? { lot_number: lot || `RET-${sale.number}`, expiry_date: exp } : {}),
       });
       fiscalItems.push({
+        product_id: item.product_id,
         name: item.name || item.product_name || '', barcode: item.barcode || '',
         spic: item.spic || item.mxik_code || '', package_code: item.package_code || '',
         quantity: qty, unit_price: item.unit_price, vat_percent: item.vat_percent ?? null,

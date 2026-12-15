@@ -562,6 +562,31 @@
   await scan('4780000000099');
   ok(!/over-max-price/.test(byId('cart-items').innerHTML), "chegara yo'q: belgi yo'q");
 
+  console.log("25) Fiskal chek (Hippo Virtual kassa): tasnif o'ram kodlari tovar kartasidan");
+  const uzSent = [];
+  window.uzpos = {
+    async ui(path) { return { ok: true, data: path.endsWith('version') ? { version: '1.0' } : { name: 'Dorixona', inn: '123456789' } }; },
+    async call(method, body) { uzSent.push({ method, body }); return { ok: true, data: { error: false, message: { terminalId: 'T1', receiptSeq: '5', dateTime: '20261216120000', fiscalSign: 'FS1', qrCodeUrl: 'https://ofd.soliq.uz/check?t=T1&r=5&c=20261216120000&s=FS1' } } }; },
+  };
+  const fdrug = drug({ mxik_code: '03004028005001005', parent_code: null, unit_id: 23, package_code: null,
+    fiscal_unit_code: 1791209, fiscal_packs: [{ code: 1791210, count: 10 }, { code: 1791212, count: 30 }] });
+  await reset(PH, [fdrug]);
+  Stub.store.hippo_enabled = true;
+  const fline = { product_id: 1, name: 'Paracetamol 500', unit_price: 25000, quantity: 2, _ratio: 30, pack_unit_id: 12,
+    spic: '03004028005001005', package_code: '23', labels: ['KM-A'] };
+  const fr = await Fiscal.fiscalizeSale({ paid_cash: 50000, paid_card: 0, discount_amount: 0, debt_amount: 0 }, [fline]);
+  const fit = (uzSent[0] && uzSent[0].body.params.items) || [];
+  ok(fr.success && uzSent[0].method === 'fastSale', 'fastSale yuborildi, fiskal belgi olindi');
+  ok(fit.length === 2 && fit[0].packageCode === '1791212' && fit[0].amount === 1000 && fit[0].label === 'KM-A',
+    'markirovkali quti: 30 talik qadoq kodi, amount 1000, kod bilan');
+  ok(fit[1] && fit[1].packageCode === '1791209' && fit[1].amount === 30000 && !fit[1].label,
+    "kodsiz quti donada (30 000), asosiy o'ram kodi; unit_id (23) ishlatilmadi");
+  uzSent.length = 0;
+  await Fiscal.fiscalizeSale({ paid_cash: 8400, debt_amount: 0 }, [{ ...fline, quantity: 1, _ratio: 10, pack_unit_id: 11, unit_price: 8400, labels: [] }]);
+  ok(uzSent[0].body.params.items.length === 1 && uzSent[0].body.params.items[0].amount === 10000
+    && uzSent[0].body.params.items[0].packageCode === '1791209', 'blister: 10 dona, asosiy kod');
+  Stub.store.hippo_enabled = false; delete window.uzpos;
+
   console.log(`\n${pass} ta o'tdi, ${fail} ta xato`);
   console.log(`__DONE__ ${pass} ${fail}`);
 })().catch(e => { console.log('SINOV XATOSI: ' + (e && (e.stack || e.message) || e)); console.log('__DONE__ 0 1'); });

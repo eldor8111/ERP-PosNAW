@@ -81,11 +81,8 @@ const Sync = (() => {
     // mxik_code → spic (IKPU/MXIK kodi)
     if (!p.spic && p.mxik_code) p.spic = String(p.mxik_code);
     // parent_code → package_code (Soliq tizimidagi o'lchov birlik kodi — BU TO'G'RI MAYDON)
-    // unit_id — zaxira (agar parent_code yo'q bo'lsa)
-    if (!p.package_code) {
-      if (p.parent_code != null) p.package_code = String(p.parent_code);
-      else if (p.unit_id != null) p.package_code = String(p.unit_id);
-    }
+    // unit_id o'ram kodi emas (1, 23, 4 ...) — ishlatilmaydi; kod bo'lmasa Hippo getICPCPackage dan olinadi
+    if (!p.package_code && p.parent_code != null) p.package_code = String(p.parent_code);
     // labels — markirifka (odatda bo'sh array)
     if (!p.labels) p.labels = [];
     // ────────────────────────────────────────────────────────────────────
@@ -140,7 +137,8 @@ const Sync = (() => {
   // Dorixona o'chiq bo'lsa yoki so'rov xato bersa — tovarlar o'zgarishsiz qoladi
   const PHARMA_FIELDS = ['units', 'pack_ratio', 'stock_display', 'full_boxes', 'loose_units', 'substances', 'is_rx',
     'control_class', 'nearest_expiry', 'expiry_warn', 'expired_qty', 'requires_marking',
-    'max_retail_price'];   // P.16: davlat referent narxi (eng yuqori chakana, 1 asosiy birlik uchun)
+    'max_retail_price',    // P.16: davlat referent narxi (eng yuqori chakana, 1 asosiy birlik uchun)
+    'fiscal_unit_code', 'fiscal_packs'];   // fiskal chek: tasnif dona o'ram kodi va quti kodlari
   async function _mergePharmacy(products, wid) {
     if (!(DB.get('features', {}) || {}).pharmacy || !products.length) return products;
     const byId = new Map();

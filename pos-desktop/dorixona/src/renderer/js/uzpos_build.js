@@ -23,6 +23,9 @@
   function pickRetailPackage(packages) {
     const list = (Array.isArray(packages) ? packages : []).filter((p) => p && p.code != null);
     if (!list.length) return null;
+    // asosiy birlik (dona) — kassa miqdorni donada yuboradi; "10 dona (tabletka)" kabi qadoq olinmasin
+    const unit = list.find((p) => String(p.isUnitPackage) === '1');
+    if (unit) return String(unit.code);
     const retail = list.find((p) => !WHOLESALE.test(String(p.nameLat || p.name || p.nameRu || '')));
     return String((retail || list[0]).code);
   }
@@ -35,7 +38,7 @@
 
   /**
    * Savat -> items[] (tiyinda). cart: [{ name, unit_price, quantity, _ratio, discount, barcode, spic, package_code,
-   * vat_percent, labels }]. opts: { vatDefault, cartDiscount (so'm), packageFor(classCode, item) -> kod }.
+   * pack_code (to'liq quti qadoq kodi, dorixona), vat_percent, labels }]. opts: { vatDefault, cartDiscount (so'm), packageFor(classCode, item) -> kod }.
    * Qaytaradi { items, errors } — errors: MXIK kodi yo'q tovarlar nomi.
    */
   function buildItems(cart, opts = {}) {
@@ -63,8 +66,21 @@
       };
       const labels = (Array.isArray(it.labels) ? it.labels : []).map((l) => String(l || '').trim()).filter(Boolean);
       const marked = Math.min(labels.length, Math.floor(baseQty + 1e-9));
+      const packs = Number(it.quantity) || 0;
+      const packMarked = it.pack_code && ratio > 1 ? Math.min(labels.length, Math.floor(packs + 1e-9)) : 0;
       const parts = [];
-      if (marked > 0) {
+      if (packMarked > 0) {
+        // dorixona: markirovka kodi qutida — har bir kod = 1 quti, qadoq kodi bilan alohida qator (amount 1000);
+        // kodi skanerlanmagan qutilar donada (asosiy o'ram kodi bilan)
+        const packPrice = Math.round(lineTotal / packs);
+        for (let k = 0; k < packMarked; k++) {
+          parts.push({ amount: 1000, price: packPrice, label: labels[k], packageCode: String(it.pack_code) });
+        }
+        const restQty = (packs - packMarked) * ratio;
+        if (restQty > 1e-9) parts.push({ amount: Math.round(restQty * 1000), price: 0 });
+        const used = parts.slice(0, -1).reduce((s, p) => s + p.price, 0);
+        parts[parts.length - 1].price = lineTotal - used;
+      } else if (marked > 0) {
         // har bir markirovkali dona — alohida qator; summalar tiyinigacha jamiga teng bo'lishi uchun oxirgisi qoldiq
         const unitPrice = Math.round(lineTotal / baseQty);
         const restQty = baseQty - marked;
