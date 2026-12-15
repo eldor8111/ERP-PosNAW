@@ -2474,6 +2474,8 @@ const POS = (() => {
     // Default mijozni qayta tanlash — har safar savatdan so'ng
     const defCustId = DB.get('defaultCustomerId');
     if (defCustId) {
+      // Sotuv uchun almashtirilgan mijoz keyingi savatga o'tmasin: "oxirgi tanlangan" ham doimiy mijozga qaytadi
+      DB.set('activeCustId', String(defCustId));
       let defC = customers.find(c => String(c.id) === String(defCustId));
       if (!defC) {
         const savedDefC = DB.get('defaultCustomer');

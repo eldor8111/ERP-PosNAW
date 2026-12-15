@@ -1006,6 +1006,20 @@
   window.electron = _prevEl;
   ok(Stub.calls.create.length === 1 && /Oldingi qarz/.test(rcHtml) && /1[\s,.\u00a0]?432[\s,.\u00a0]?470/.test(rcHtml),
     "chekda oldingi qarz serverdan: 1 432 470 (kassadagi eskirgan qiymat emas)");
+  // Doimiy mijoz: sotuv uchun boshqa mijozga almashtirilsa, sotuvdan keyin yana doimiy mijozga qaytadi
+  await reset(OFF, [bread()], { defaultCustomerId: '7', defaultCustomer: { id: 7, name: 'Doimiy' }, activeCustId: '7',
+    _customers: [{ id: 7, name: 'Doimiy' }, { id: 8, name: 'Boshqa mijoz' }] });
+  POS.custSelect(8); await sleep(20);
+  const custBefore = byId('pos-cust-input').value;
+  await scan('111222333');
+  await sellNow();
+  await scan('111222333');            // keyingi xaridor darhol skanerlaydi
+  await sleep(200);
+  ok(custBefore === 'Boshqa mijoz' && Stub.calls.create.length === 1 && Stub.calls.create[0].customer_id == 8
+    && byId('pos-cust-input').value === 'Doimiy' && String(Stub.store.activeCustId) === '7',
+    'doimiy mijoz: sotuvdan keyin almashtirilgan mijozda qolmay doimiy mijozga qaytdi');
+  POS.clearCart(); await POS.loadFromDB(); await sleep(150);
+  ok(byId('pos-cust-input').value === 'Doimiy', "doimiy mijoz: kassa qayta ochilganda ham doimiy mijoz");
   // F3 qidiruv oynasidan tanlanganda ham son oynasi emas, o'lcham tanlash oynasi ochiladi
   await reset(OFF, [lin()]);
   POS.openSearchModal(); await sleep(20);

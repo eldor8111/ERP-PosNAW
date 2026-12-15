@@ -9,6 +9,7 @@ const Stub = {
       activeCustId: 7, ...(extra || {}),
     };
     this.products = products;
+    this.customers = (extra && extra._customers) || null;
     this.calls = { create: [], offlineCreate: [], ret: [], returnItems: [], analogs: [], productCreate: [], shiftOpen: [], shiftClose: [] };
     this.createImpl = null; this.analogsImpl = null; this.returnItemsImpl = null; this.saleGet = null; this.listImpl = null; this.barcodeImpl = null;
     this.shift = null; this.shiftErr = null; this.closeDiff = 0;
@@ -24,7 +25,7 @@ const DB = {
   get(k, d) { return k in Stub.store ? Stub.store[k] : d; },
   set(k, v) { Stub.store[k] = v; },
   remove(k) { delete Stub.store[k]; },
-  async idbGetAll(n) { return n === 'products' ? Stub.products : n === 'customers' ? [{ id: 7, name: 'Mijoz' }] : []; },
+  async idbGetAll(n) { return n === 'products' ? Stub.products : n === 'customers' ? (Stub.customers || [{ id: 7, name: 'Mijoz' }]) : []; },
   async idbPutMany() {},
   async idbReplaceAll() {},
 };
