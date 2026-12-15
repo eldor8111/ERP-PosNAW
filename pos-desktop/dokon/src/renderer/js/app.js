@@ -381,10 +381,10 @@ const App = (() => {
       if (hippoToken) window.hippo.setToken(hippoToken).catch(() => {});
     }
 
-    // Yangi versiya yuklanganda kassirga xabar (o'rnatish dasturdan chiqilganda yoki Sozlamalarda)
+    // Yangi versiya yuklanganda kassirga xabar (o'rnatish dasturdan chiqilganda)
     if (window.electron && window.electron.updater && !App._updBound) {
       App._updBound = true;
-      window.electron.updater.onState((s) => { if (s && s.status === 'ready') Toast.info(_t('app.upd_ready_toast', 'Yangi versiya {ver} yuklandi. Sozlamalar → Yangilanish dan o\'rnating', { ver: s.version })); });
+      window.electron.updater.onState((s) => { if (s && s.status === 'ready') Toast.info(_t('app.upd_ready_toast', 'Yangi versiya {ver} yuklandi. Dastur yopilganda o\'rnatiladi', { ver: s.version })); });
     }
 
     // Set online status

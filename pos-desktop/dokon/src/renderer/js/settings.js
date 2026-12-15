@@ -19,7 +19,6 @@ const Settings = (() => {
     else if (currentTab === 'receipt')   el.innerHTML = receiptPanel();
     else if (currentTab === 'shift')     el.innerHTML = shiftPanel();
     else if (currentTab === 'fiscal')  { el.innerHTML = fiscalPanel(); _fiscalPanelLoad(); }
-    else if (currentTab === 'update')    { el.innerHTML = updatePanel(); _updateInit(); }
     else if (currentTab === 'favorites') favoritesPanel(); // async, sets innerHTML itself
     else if (currentTab === 'screen')    el.innerHTML = screenPanel();
     else if (currentTab === 'price')     el.innerHTML = pricePanel();
@@ -854,63 +853,6 @@ const Settings = (() => {
     Toast.info('Hippo token o\'chirildi');
   }
 
-  // ── Yangilanish ──────────────────────────────────────────────────────────
-  function updatePanel() {
-    return `<h2>${_t('set.tab_update', 'Yangilanish')}</h2>
-      <div class="setting-group">
-        <h3>${_t('set.upd_ver_sec', 'Versiya')}</h3>
-        <div class="setting-row"><div><div class="sr-label">${_t('set.upd_ver', 'Joriy versiya')}</div><div class="sr-sub" id="upd-version">—</div></div></div>
-      </div>
-      <div class="setting-group">
-        <h3>${_t('set.upd_auto_sec', 'Avtomatik yangilanish')}</h3>
-        <div class="sr-sub" style="margin-bottom:14px">${_t('set.upd_hint', "Yangilanishlar joylashgan server manzili (bo'sh qoldirilsa standart manzil ishlatiladi: https://savdo.e-code.uz/pos-updates/). Dastur har 4 soatda yangi versiyani tekshiradi va yuklab qo'yadi; o'rnatish dasturdan chiqilganda yoki quyidagi tugma bilan bajariladi.")}</div>
-        <div style="display:flex;gap:10px;flex-wrap:wrap">
-          <input id="upd-url" type="text" placeholder="https://.../e-code-pos-updates" style="flex:1;min-width:260px"/>
-          <button class="btn btn-primary" onclick="Settings.saveUpdateUrl()">${_t('common.save', 'Saqlash')}</button>
-          <button class="btn btn-secondary" onclick="Settings.checkUpdate()">${_t('set.upd_check_simple', 'Tekshirish')}</button>
-        </div>
-        <div id="upd-status" style="margin-top:14px;font-size:13px;color:var(--text2)">—</div>
-        <button class="btn btn-success" id="upd-install" style="display:none;margin-top:12px" onclick="Settings.installUpdate()">${_t('set.upd_install_now', "Hozir o'rnatish va qayta ishga tushirish")}</button>
-      </div>`;
-  }
-
-  function _updText(s) {
-    if (!s) return '—';
-    const m = {
-      idle: _t('set.upd_idle', 'Hali tekshirilmagan'),
-      disabled: _t('set.upd_disabled', "Yangilanish faqat o'rnatilgan dasturda ishlaydi (dev rejimda o'chiq)"),
-      checking: _t('set.upd_checking', 'Tekshirilmoqda...'),
-      latest: _t('set.upd_latest', "Eng so'nggi versiya o'rnatilgan", { ver: s.current || '' }),
-      downloading: _t('set.upd_downloading', `Yangi versiya ${s.version || ''} yuklanmoqda... ${s.percent || 0}%`, { pct: s.percent || 0, ver: s.version || '' }),
-      ready: _t('set.upd_ready', `Yangi versiya ${s.version || ''} yuklandi — o'rnatishga tayyor`, { ver: s.version || '' }),
-      error: _t('set.upd_err', 'Xato: ' + (s.error || ''), { err: s.error || '' })
-    };
-    return m[s.status] || s.status;
-  }
-
-  function _updRender(s) {
-    const st = document.getElementById('upd-status'); if (st) st.textContent = _updText(s);
-    const b = document.getElementById('upd-install'); if (b) b.style.display = (s && s.status === 'ready') ? 'inline-flex' : 'none';
-  }
-
-  async function _updateInit() {
-    if (!window.electron) return;
-    try {
-      const v = await window.electron.appVersion(); const el = document.getElementById('upd-version'); if (el) el.textContent = v;
-      const url = await window.electron.settings.get('updateUrl'); const inp = document.getElementById('upd-url'); if (inp) inp.value = url || '';
-      _updRender(await window.electron.updater.state());
-      if (!Settings._updBound) { Settings._updBound = true; window.electron.updater.onState(_updRender); }
-    } catch {}
-  }
-
-  async function saveUpdateUrl() {
-    const url = (document.getElementById('upd-url')?.value || '').trim();
-    await window.electron.settings.set('updateUrl', url);
-    Toast.success(url ? _t('set.upd_url_saved', 'Yangilanish manzili saqlandi') : _t('set.upd_url_reset', 'Standart yangilanish manzili tiklandi'));
-  }
-  async function checkUpdate() { _updRender({ status: 'checking' }); _updRender(await window.electron.updater.check()); }
-  async function installUpdate() { await window.electron.updater.install(); }
-
   function init() { tab('printer'); zoomInit(); }
 
   return {
@@ -923,7 +865,6 @@ const Settings = (() => {
     toggleFiscal, checkHippoStatus, refreshFactoryId, saveFactoryIdInput,
     openFiscalShift, closeFiscalShift, saveVat, syncFiscalReceipts, checkHippoLicense,
     saveHippoToken, clearHippoToken,
-    saveUpdateUrl, checkUpdate, installUpdate,
     // Customers
     addFavById, removeFav, searchFavProducts, showDefCustSearch, searchDefCust, setDefaultCust, clearDefaultCust,
     pickReceiptLogo, setReceiptLogoSize, removeReceiptLogo,
