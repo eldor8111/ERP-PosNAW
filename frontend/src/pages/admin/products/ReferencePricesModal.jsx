@@ -169,10 +169,14 @@ export default function ReferencePricesModal({ onClose, onSaved }) {
                             </div>
                           </td>
                           <td className="p-2 whitespace-nowrap">
-                            {(changed ? stillOver : i.over)
-                              ? <span className="px-1.5 py-0.5 rounded bg-red-100 text-red-700 text-xs font-bold">{tf('refPrices.over', 'Oshgan')}</span>
+                            {/* Holat — HOZIRGI narx bo'yicha; ostida yangi narx nima qilishi */}
+                            {i.over
+                              ? <span className="px-1.5 py-0.5 rounded bg-red-100 text-red-700 text-xs font-bold" data-testid="ref-status-over">{tf('refPrices.over', 'Oshgan')}</span>
                               : <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 text-xs font-bold">{tf('refPrices.ok', "Me'yorda")}</span>}
                             {!i.confident && <span className="ml-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-xs font-bold">{tf('refPrices.check', 'Tekshiring')}</span>}
+                            {changed && (stillOver
+                              ? <div className="mt-1 text-xs font-semibold text-red-700">{tf('refPrices.newStillOver', 'Yangi narx ham chegaradan yuqori')}</div>
+                              : i.over && <div className="mt-1 text-xs font-semibold text-emerald-700">{tf('refPrices.willFix', "Saqlansa me'yorga tushadi")}</div>)}
                           </td>
                         </tr>
                       );

@@ -5822,6 +5822,8 @@ export default {
   "refPrices.save": "Saqlash ({n})",
   "refPrices.saved": "{n} ta dori uchun chegara saqlandi, {p} tasining narxi o'zgardi",
   "refPrices.badPrice": "Narxni to'g'ri kiriting: {name}",
+  "refPrices.newStillOver": "Yangi narx ham chegaradan yuqori",
+  "refPrices.willFix": "Saqlansa me'yorga tushadi",
   "pos.overMax": "Chegara",
   "pos.overMaxTitle": "Davlat belgilagan eng yuqori chakana narxdan qimmat",
   "pharmacyImport.button": "Dori import",

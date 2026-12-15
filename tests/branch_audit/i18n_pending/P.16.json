@@ -26,7 +26,9 @@
     "refPrices.saved": "{n} ta dori uchun chegara saqlandi, {p} tasining narxi o'zgardi",
     "refPrices.badPrice": "Narxni to'g'ri kiriting: {name}",
     "pos.overMax": "Chegara",
-    "pos.overMaxTitle": "Davlat belgilagan eng yuqori chakana narxdan qimmat"
+    "pos.overMaxTitle": "Davlat belgilagan eng yuqori chakana narxdan qimmat",
+    "refPrices.newStillOver": "Yangi narx ham chegaradan yuqori",
+    "refPrices.willFix": "Saqlansa me'yorga tushadi"
   },
   "ru": {
     "refPrices.button": "Референтные цены",
@@ -55,7 +57,9 @@
     "refPrices.saved": "Предельная цена сохранена для {n} препаратов, цена изменена у {p}",
     "refPrices.badPrice": "Введите корректную цену: {name}",
     "pos.overMax": "Предел",
-    "pos.overMaxTitle": "Дороже предельной розничной цены, установленной государством"
+    "pos.overMaxTitle": "Дороже предельной розничной цены, установленной государством",
+    "refPrices.newStillOver": "Новая цена тоже выше предельной",
+    "refPrices.willFix": "После сохранения будет в норме"
   },
   "en": {
     "refPrices.button": "Reference prices",
@@ -84,6 +88,8 @@
     "refPrices.saved": "Ceiling saved for {n} drugs, price changed for {p}",
     "refPrices.badPrice": "Enter a valid price: {name}",
     "pos.overMax": "Ceiling",
-    "pos.overMaxTitle": "Above the state maximum retail price"
+    "pos.overMaxTitle": "Above the state maximum retail price",
+    "refPrices.newStillOver": "New price is still above the ceiling",
+    "refPrices.willFix": "Will be within the ceiling after saving"
   }
 }

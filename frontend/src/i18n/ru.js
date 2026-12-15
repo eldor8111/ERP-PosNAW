@@ -5833,6 +5833,8 @@ export default {
   "refPrices.save": "Сохранить ({n})",
   "refPrices.saved": "Предельная цена сохранена для {n} препаратов, цена изменена у {p}",
   "refPrices.badPrice": "Введите корректную цену: {name}",
+  "refPrices.newStillOver": "Новая цена тоже выше предельной",
+  "refPrices.willFix": "После сохранения будет в норме",
   "pos.overMax": "Предел",
   "pos.overMaxTitle": "Дороже предельной розничной цены, установленной государством",
   "pharmacyImport.button": "Импорт лекарств",

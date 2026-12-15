@@ -5835,6 +5835,8 @@ export default {
   "refPrices.save": "Save ({n})",
   "refPrices.saved": "Ceiling saved for {n} drugs, price changed for {p}",
   "refPrices.badPrice": "Enter a valid price: {name}",
+  "refPrices.newStillOver": "New price is still above the ceiling",
+  "refPrices.willFix": "Will be within the ceiling after saving",
   "pos.overMax": "Ceiling",
   "pos.overMaxTitle": "Above the state maximum retail price",
   "pharmacyImport.button": "Import medicines",
