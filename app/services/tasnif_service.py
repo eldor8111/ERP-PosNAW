@@ -119,6 +119,17 @@ def _parse_vat_rate_type(lgota_id: Optional[int]) -> VatRateType:
     return VatRateType.exempt
 
 
+def _fit_strings(obj):
+    """Tasnif matnlari ba'zan ustun uzunligidan oshadi (masalan 255+ belgili guruh/pozitsiya nomi) — INSERT yiqilmasin,
+    ortiqchasi kesiladi."""
+    for col in obj.__table__.columns:
+        n = getattr(col.type, "length", None)
+        v = getattr(obj, col.key, None)
+        if n and isinstance(v, str) and len(v) > n:
+            setattr(obj, col.key, v[:n])
+    return obj
+
+
 def upsert_mxik_reference(
     db: Session,
     data: dict,
@@ -173,6 +184,7 @@ def upsert_mxik_reference(
         ref.vat_rate_type = _parse_vat_rate_type(data.get("lgotaId"))
 
     ref.last_synced_at = datetime.now(timezone.utc)
+    _fit_strings(ref)
 
     db.flush()
 
@@ -190,7 +202,7 @@ def upsert_mxik_reference(
             is_unit = 1 if str(pkg.get("isUnitPackage")) == "1" else 0
         else:
             is_unit = 1 if pkg_type == 1 else 0
-        db.add(MxikPackage(
+        db.add(_fit_strings(MxikPackage(
             mxik_reference_id = ref.id,
             code              = pkg.get("code"),
             parent_code       = pkg.get("parentCode"),
@@ -202,7 +214,7 @@ def upsert_mxik_reference(
             name              = pkg.get("name") or pkg.get("nameUz"),
             type              = pkg_type,
             is_unit_package   = is_unit,
-        ))
+        )))
 
     db.commit()
     db.refresh(ref)

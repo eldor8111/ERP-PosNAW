@@ -1602,11 +1602,17 @@ async def mxik_sync_bulk(
                 product.vat_checked_at = now
             except Exception as e:
                 logger.warning(f"MXIK {mxik_code} package sync warning: {e}")
+                # bazaga yozishda xato bo'lsa sessiya yaroqsiz qoladi — qolgan mahsulotlar yiqilmasin
+                # (oldingilari upsert ichida saqlangan); shu mahsulotning kodi qayta yoziladi
+                db.rollback()
+                product.mxik_code = mxik_code
+                product.mxik_sync_status = "active"
 
             product.mxik_synced_at = now
 
         except Exception as item_err:
             logger.error(f"Product {product.id} sync error: {item_err}")
+            db.rollback()
             product.mxik_sync_status = "error"
             product.mxik_synced_at = now
             summary["error"] += 1
