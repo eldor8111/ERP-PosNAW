@@ -252,6 +252,19 @@ export async function uploadProductImage(file, removeBg = false) {
   return data;
 }
 
+/* Sudralgan rasm manzili: avval <img src> (Google rasmlar shu ko'rinishda beradi), keyin oddiy havola */
+export function droppedImageUrl(dt) {
+  const html = dt.getData('text/html');
+  if (html) {
+    const img = new DOMParser().parseFromString(html, 'text/html').querySelector('img[src]');
+    const src = img?.getAttribute('src');
+    if (src && /^(https?:|data:image\/)/i.test(src)) return src;
+  }
+  const uri = (dt.getData('text/uri-list') || dt.getData('text/plain') || '')
+    .split(/\r?\n/).map(x => x.trim()).find(x => x && !x.startsWith('#'));
+  return uri && /^(https?:|data:image\/)/i.test(uri) ? uri : null;
+}
+
 /* ─── ImageUploadZone ──────────────────────────────── */
 // onAdd(file, { removeBg }), onRemove(index), onReplace(oldUrl, newUrl)
 export function ImageUploadZone({ images, onAdd, onRemove, onReplace, uploading }) {
@@ -326,11 +339,48 @@ export function ImageUploadZone({ images, onAdd, onRemove, onReplace, uploading 
   const useBg = bgAvailable && removeBg;
   const add = (file) => onAdd(file, { removeBg: useBg });
 
+  // Boshqa saytdan (Google rasmlar) sudralgan rasm fayl emas, manzil bo'lib keladi: data: — shu yerda faylga
+  // aylanadi, http(s) — server orqali olinadi (brauzerga CORS ruxsat bermaydi), keyin oddiy fayl kabi yuklanadi
+  const [fetching, setFetching] = useState(false);
+  const addFromUrl = async (url) => {
+    setFetching(true);
+    try {
+      const blob = url.startsWith('data:')
+        ? await (await fetch(url)).blob()
+        : (await api.post('/uploads/fetch-image', { url }, { responseType: 'blob', _suppressToast: true })).data;
+      if (!blob.type.startsWith('image/')) throw new Error('not image');
+      const ext = (blob.type.split('/')[1] || 'jpg').replace('jpeg', 'jpg');
+      add(new File([blob], `image.${ext}`, { type: blob.type }));
+    } catch (err) {
+      let msg = '';
+      try { msg = JSON.parse(await err?.response?.data?.text?.())?.detail || ''; } catch { /* matn emas */ }
+      toast.error(msg || t('product.imageUploadError'));
+    } finally { setFetching(false); }
+  };
+
   const handleDrop = (e) => {
     e.preventDefault();
     const files = Array.from(e.dataTransfer.files).filter(f => f.type.startsWith('image/'));
-    files.forEach(add);
+    if (files.length) { files.forEach(add); return; }
+    const url = droppedImageUrl(e.dataTransfer);
+    if (url) addFromUrl(url);
   };
+
+  // Ctrl+V: nusxalangan rasm ("Rasmni nusxalash") ham qo'shiladi; matn qo'yishga tegmaydi
+  const addRef = useRef(add);
+  addRef.current = add;
+  useEffect(() => {
+    const onPaste = (e) => {
+      // Excel katagi matn bilan birga rasm ham beradi — matn bo'lsa bu oddiy matn qo'yish
+      if (Array.from(e.clipboardData?.types || []).includes('text/plain')) return;
+      const files = Array.from(e.clipboardData?.files || []).filter(f => f.type.startsWith('image/'));
+      if (!files.length) return;
+      e.preventDefault();
+      files.forEach(f => addRef.current(f));
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  }, []);
 
   const withBusy = async (url, fn) => {
     setBusy(b => ({ ...b, [url]: true }));
@@ -372,7 +422,7 @@ export function ImageUploadZone({ images, onAdd, onRemove, onReplace, uploading 
         onDragOver={e => e.preventDefault()}
         onDrop={handleDrop}
       >
-        {uploading ? (
+        {(uploading || fetching) ? (
           <div className="flex flex-col items-center gap-2 text-blue-500">
             <div className="w-6 h-6 border-2 border-blue-500 border-t-transparent rounded-full animate-spin" />
             <span className="text-xs">Yuklanmoqda...</span>

@@ -1,8 +1,12 @@
+import ipaddress
 import os
+import socket
 import uuid
+from urllib.parse import urljoin, urlparse
 
 import anyio
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+import httpx
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
@@ -105,6 +109,51 @@ async def upload_product_image(
 
 class UrlRequest(BaseModel):
     url: str
+
+
+def _public_host(host: str) -> bool:
+    """Faqat internetdagi manzil: server ichki tarmog'i (localhost, 10.x, 169.254.x...) so'ralmasin."""
+    try:
+        infos = socket.getaddrinfo(host, None)
+    except OSError:
+        return False
+    return bool(infos) and all(ipaddress.ip_address(i[4][0].split("%")[0]).is_global for i in infos)
+
+
+def _download_image(url: str) -> tuple:
+    """Rasmni URL dan yuklab oladi (5 MB gacha, 3 tagacha qayta yo'naltirish, har birida manzil tekshiriladi)."""
+    for _ in range(4):
+        parsed = urlparse(url)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname or not _public_host(parsed.hostname):
+            raise HTTPException(status_code=400, detail="Rasm manzili noto'g'ri")
+        with httpx.stream("GET", url, timeout=10, follow_redirects=False,
+                          headers={"User-Agent": "Mozilla/5.0", "Accept": "image/*"}) as r:
+            if r.is_redirect and r.headers.get("location"):
+                url = urljoin(url, r.headers["location"])
+                continue
+            if r.status_code != 200:
+                raise HTTPException(status_code=400, detail="Rasmni yuklab bo'lmadi")
+            ctype = (r.headers.get("content-type") or "").split(";")[0].strip().lower()
+            if ctype not in ALLOWED_TYPES:
+                raise HTTPException(status_code=400, detail="Bu manzil rasm emas (JPG, PNG, WEBP, GIF)")
+            buf = bytearray()
+            for chunk in r.iter_bytes():
+                buf += chunk
+                if len(buf) > MAX_SIZE:
+                    raise HTTPException(status_code=400, detail="Fayl hajmi 5 MB dan oshmasligi kerak")
+            return bytes(buf), ctype
+    raise HTTPException(status_code=400, detail="Rasmni yuklab bo'lmadi")
+
+
+@router.post("/fetch-image")
+def fetch_image(data: UrlRequest, current_user=Depends(get_current_user)):
+    """Boshqa saytdan sudrab tashlangan rasm (masalan Google rasmlar): brauzer uni CORS tufayli o'zi ololmaydi.
+    Rasm baytlari qaytariladi, frontend uni oddiy fayl kabi /product-image ga yuklaydi (fon olish va h.k. o'sha yo'lda)."""
+    try:
+        content, ctype = _download_image(data.url.strip())
+    except httpx.HTTPError:
+        raise HTTPException(status_code=400, detail="Rasmni yuklab bo'lmadi")
+    return Response(content=content, media_type=ctype)
 
 
 class StatusRequest(BaseModel):

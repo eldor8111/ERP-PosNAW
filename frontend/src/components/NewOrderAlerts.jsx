@@ -19,6 +19,8 @@ const POLL_MS = 20000;
 const OPEN_PATH = '/admin/customers?tab=buyurtmalar';
 
 let audioCtx = null;
+const NOTIFY_ASKED_KEY = 'ecode_notify_asked';
+
 function unlockAudio() {
   try {
     const Ctx = window.AudioContext || window.webkitAudioContext;
@@ -64,20 +66,26 @@ export default function NewOrderAlerts({ onPending }) {
   const enabled = !!user?.company_id && ROLE_GROUPS.SALES.includes(user?.role);
   const storeKey = `ecode_orders_last_id_${user?.company_id || 0}`;
 
-  // Brauzer ovozni va bildirishnomani faqat foydalanuvchi harakatidan keyin ruxsat etadi: birinchi bosishda yoqiladi
+  // Brauzer ovozni va bildirishnomani faqat foydalanuvchi harakatidan keyin ruxsat etadi: birinchi bosishda yoqiladi.
+  // Ruxsat so'rovi faqat sichqoncha bosilganda va bir marta: har tugma bosilganda so'ralsa, Chrome oynasi chiqib
+  // Ctrl+C / Ctrl+V tugmasini o'ziga oladi (nusxalab bo'lmay qolardi)
   useEffect(() => {
     if (!enabled) return undefined;
-    const onFirst = () => {
+    const onKey = () => unlockAudio();
+    const onPointer = () => {
       unlockAudio();
       try {
-        if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission();
+        if (!sessionStorage.getItem(NOTIFY_ASKED_KEY) && 'Notification' in window && Notification.permission === 'default') {
+          sessionStorage.setItem(NOTIFY_ASKED_KEY, '1');
+          Notification.requestPermission();
+        }
       } catch { /* eski brauzer */ }
     };
-    document.addEventListener('pointerdown', onFirst);
-    document.addEventListener('keydown', onFirst);
+    document.addEventListener('pointerdown', onPointer);
+    document.addEventListener('keydown', onKey);
     return () => {
-      document.removeEventListener('pointerdown', onFirst);
-      document.removeEventListener('keydown', onFirst);
+      document.removeEventListener('pointerdown', onPointer);
+      document.removeEventListener('keydown', onKey);
     };
   }, [enabled]);
 
