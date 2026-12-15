@@ -139,7 +139,8 @@ const Sync = (() => {
   // "2 quti 5 dona" qoldiq, butun qutilar soni, retsept/nazorat, ta'sir etuvchi modda, muddat, markirovka.
   // Dorixona o'chiq bo'lsa yoki so'rov xato bersa — tovarlar o'zgarishsiz qoladi
   const PHARMA_FIELDS = ['units', 'pack_ratio', 'stock_display', 'full_boxes', 'loose_units', 'substances', 'is_rx',
-    'control_class', 'nearest_expiry', 'expiry_warn', 'expired_qty', 'requires_marking'];
+    'control_class', 'nearest_expiry', 'expiry_warn', 'expired_qty', 'requires_marking',
+    'max_retail_price'];   // P.16: davlat referent narxi (eng yuqori chakana, 1 asosiy birlik uchun)
   async function _mergePharmacy(products, wid) {
     if (!(DB.get('features', {}) || {}).pharmacy || !products.length) return products;
     const byId = new Map();

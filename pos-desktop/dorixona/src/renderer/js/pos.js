@@ -1436,6 +1436,10 @@ const POS = (() => {
       // Dorixona: muddat, retsept belgisi, birlik tanlagich (quti / blister / dona) va analoglar
       const _pp = _pharmacy() ? _prodById(item.product_id) : null;
       const expHtml = _pp ? _expiryBadges(_pp) + _rxBadges(_pp) : '';
+      // P.16: narx davlat belgilagan chegaradan (max_retail_price x birlik nisbati) yuqori — qizil "Chegara"
+      const _maxRetail = _pp && _pp.max_retail_price != null ? Number(_pp.max_retail_price) * (item.pack_unit_id ? (Number(item._ratio) || 1) : 1) : null;
+      const overHtml = _maxRetail != null && Number(item.unit_price) > _maxRetail + 0.009
+        ? `<span class="ph-badge ph-over" data-testid="over-max-price" title="Davlat belgilagan eng yuqori chakana narxdan qimmat: chegara ${fmtNum(Math.floor(_maxRetail * 100) / 100)} so'm">Chegara</span>` : '';
       const _units = _pp ? _packUnits(_pp) : [];
       const unitSel = _units.length ? `<select class="ph-unit-sel" data-dd-fluid onchange="POS.switchUnit(${i}, this.value)" tabindex="-1" title="Birlik">
           ${_units.map(u => `<option value="${u.id}" ${String(item.pack_unit_id || '') === String(u.id) ? 'selected' : ''}>${esc(u.name)} (${fmtNum(u.ratio)} ${esc(_pp.unit || 'dona')})</option>`).join('')}
@@ -1456,7 +1460,7 @@ const POS = (() => {
         </td>
         <td class="ci-main">
           <div class="ci-name">${esc(item.name)}${mkBadge}</div>
-          <div class="ci-meta"><span class="ci-price">${fmtNum(item.unit_price)} / ${esc(item.unit || 'ta')}${packHint}</span>${whBadge}${unitSel}${expHtml}${analogBtn}${rxBtn}</div>
+          <div class="ci-meta"><span class="ci-price">${fmtNum(item.unit_price)} / ${esc(item.unit || 'ta')}${packHint}</span>${whBadge}${unitSel}${overHtml}${expHtml}${analogBtn}${rxBtn}</div>
         </td>
         <td class="ci-qty-cell">
           <div class="scc-qty-controls">

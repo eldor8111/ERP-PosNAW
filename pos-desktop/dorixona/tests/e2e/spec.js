@@ -550,6 +550,18 @@
   ok(!/class="logo"/.test(POS.buildReceiptHtml(rcpt, {}, '80mm')), 'faqat rasm data URL qabul qilinadi');
   DB.remove('receiptLogo'); DB.remove('receiptLogoSize');
 
+  console.log("24) Chegara: davlat belgilagan eng yuqori narxdan qimmat qator belgilanadi");
+  await reset(PH, [drug({ max_retail_price: 800 }), bread()]);
+  await scan('4780000000099');   // 1 quti = 30 dona, chegara 24 000 < 25 000
+  let cartHtml = byId('cart-items').innerHTML;
+  ok(/data-testid="over-max-price"/.test(cartHtml) && /24[\s ,.]?000/.test(cartHtml), 'quti 25 000 > 30 x 800: Chegara belgisi, chegara summasi bilan');
+  await reset(PH, [drug({ max_retail_price: 900 })]);
+  await scan('4780000000099');   // chegara 27 000 > 25 000
+  ok(!/over-max-price/.test(byId('cart-items').innerHTML), "quti chegaradan arzon: belgi yo'q");
+  await reset(PH, [drug({ max_retail_price: null }), bread()]);
+  await scan('4780000000099');
+  ok(!/over-max-price/.test(byId('cart-items').innerHTML), "chegara yo'q: belgi yo'q");
+
   console.log(`\n${pass} ta o'tdi, ${fail} ta xato`);
   console.log(`__DONE__ ${pass} ${fail}`);
 })().catch(e => { console.log('SINOV XATOSI: ' + (e && (e.stack || e.message) || e)); console.log('__DONE__ 0 1'); });

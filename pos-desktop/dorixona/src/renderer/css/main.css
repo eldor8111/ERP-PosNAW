@@ -1544,6 +1544,7 @@ th {
 .ph-badge { display: inline-block; padding: 1px 6px; border-radius: 4px; font-size: 11px; font-weight: 800; line-height: 1.5; white-space: nowrap; margin-right: 4px; vertical-align: middle; }
 .ph-rx { background: #ede9fe; color: #6d28d9; border: 1px solid #c4b5fd; }
 .ph-ctrl { background: #fce7f3; color: #be185d; border: 1px solid #f9a8d4; }
+.ph-over { background: #fee2e2; color: #b91c1c; border: 1px solid #fca5a5; }
 .ph-unit-sel { padding: 3px 6px; border: 1.5px solid #c7d2fe; border-radius: 6px; background: #eef2ff; color: #3730a3; font-size: 13px; font-weight: 700; cursor: pointer; outline: none; }
 .ph-analog-btn { padding: 1px 8px; border: 1px solid #cbd5e1; border-radius: 6px; background: #fff; color: #334155; font-size: 11px; font-weight: 700; cursor: pointer; line-height: 1.5; }
 .ph-analog-btn:hover { background: #f1f5f9; border-color: #94a3b8; }
