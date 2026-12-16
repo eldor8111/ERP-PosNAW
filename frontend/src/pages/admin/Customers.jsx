@@ -2429,7 +2429,8 @@ export function SotuvMijozlar({ stats, reloadStats, customerType }) {
       )}
 
       {barcodeCustomer && (
-        <CustomerBarcodePrintModal customer={barcodeCustomer} onClose={() => setBarcodeCustomer(null)} />
+        <CustomerBarcodePrintModal customer={barcodeCustomer} onClose={() => setBarcodeCustomer(null)}
+          onCustomerUpdated={(upd) => setCustomers(prev => prev.map(x => x.id === upd.id ? { ...x, card_number: upd.card_number } : x))} />
       )}
     </div>
   );

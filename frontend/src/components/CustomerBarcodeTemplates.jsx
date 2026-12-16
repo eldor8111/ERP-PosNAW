@@ -218,9 +218,29 @@ function LabelPreview({ tpl, customer, scale = 1, options = {} }) {
   );
 }
 
-export default function CustomerBarcodePrintModal({ customer, onClose }) {
+export default function CustomerBarcodePrintModal({ customer: initialCustomer, onClose, onCustomerUpdated }) {
   const { t: tr } = useLang();
   const tf = (key, fallback) => { const v = tr(key); return v === key ? fallback : v; };
+  // Karta raqami bo'lmasa shtrix-kod chizilmaydi — shu oynaning o'zida yaratib saqlanadi
+  const [customer, setCustomer] = useState(initialCustomer);
+  const [cardSaving, setCardSaving] = useState(false);
+  const [cardError, setCardError] = useState('');
+  const createCardNumber = async () => {
+    setCardSaving(true); setCardError('');
+    try {
+      let card = '29';
+      for (let i = 0; i < 11; i++) card += Math.floor(Math.random() * 10);
+      const res = await api.put(`/customers/${customer.id}`, { card_number: card });
+      const next = { ...customer, ...(res?.data || {}), card_number: res?.data?.card_number || card };
+      setCustomer(next);
+      onCustomerUpdated?.(next);
+    } catch (e) {
+      const d = e?.response?.data?.detail;
+      setCardError(typeof d === 'string' ? d : tf('customer.cardCreateFailed', "Karta raqamini saqlab bo'lmadi"));
+    } finally {
+      setCardSaving(false);
+    }
+  };
   const [selectedTpl, setSelectedTpl] = useState(BUILT_IN_TEMPLATES[4]); // 50×30 default
   const [qty, setQty] = useState(1);
 
@@ -583,7 +603,18 @@ export default function CustomerBarcodePrintModal({ customer, onClose }) {
             <div className="p-4 border-b border-slate-100 shrink-0">
               <div className="text-xs font-semibold text-slate-500 uppercase">Ko'rinish</div>
             </div>
-            <div className="flex-1 overflow-auto p-6 bg-slate-50 flex items-start justify-center">
+            <div className="flex-1 overflow-auto p-6 bg-slate-50 flex flex-col items-center justify-start gap-4">
+              {!customer.card_number && (
+                <div className="w-full max-w-md rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+                  <div className="font-semibold">{tf('customer.noCardNumber', "Bu mijozda karta raqami yo'q")}</div>
+                  <div className="mt-0.5 text-amber-700">{tf('customer.noCardNumberHint', "Shtrix-kod va karta raqami karta raqamidan chiziladi. Raqam yaratilsa mijozga saqlanadi va kassada shu kod bilan topiladi.")}</div>
+                  {cardError && <div className="mt-1 text-red-600">{cardError}</div>}
+                  <button type="button" onClick={createCardNumber} disabled={cardSaving}
+                    className="mt-2 px-3 py-1.5 rounded-md bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white font-semibold">
+                    {cardSaving ? tf('common.saving', 'Saqlanmoqda...') : tf('customer.createCardNumber', 'Karta raqami yaratish')}
+                  </button>
+                </div>
+              )}
               {selectedTpl ? (
                 <div className="flex">
                   <div>
