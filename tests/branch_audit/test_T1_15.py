@@ -174,12 +174,15 @@ def test_assign_branch_inactive_and_foreign(client, env, db):
 def test_paginated_branch_filter(client, env, db):
     c1 = _customer(db, env["a"], "Birinchi", branch=env["a1"])
     _customer(db, env["a"], "Ikkinchi", branch=env["a2"])
-    _customer(db, env["a"], "Uchinchi")
+    c3 = _customer(db, env["a"], "Uchinchi")
     c = client.login(env["admin"])
+    # filialsiz (umumiy) mijoz har bir filial filtrida ko'rinadi; boshqa filialniki ko'rinmaydi
     items = c.get(f"/api/customers/paginated?branch_id={env['a1'].id}").json()
-    assert [i["id"] for i in items["items"]] == [c1.id] and items["total"] == 1
+    assert sorted(i["id"] for i in items["items"]) == sorted([c1.id, c3.id]) and items["total"] == 2
     plain = c.get(f"/api/customers?branch_id={env['a2'].id}").json()
-    assert [i["name"] for i in plain] == ["Ikkinchi"]
+    assert sorted(i["name"] for i in plain) == ["Ikkinchi", "Uchinchi"]
+    stats = c.get(f"/api/customers/summary-stats?branch_id={env['a2'].id}").json()
+    assert stats["total_customers"] == 2
     assert c.get("/api/customers/paginated").json()["total"] == 3
 
 

@@ -22,6 +22,7 @@ from app.core.dependencies import get_current_user, require_roles  # type: ignor
 from app.core.action_perms import require_action
 from app.models.user import User, UserRole  # type: ignore
 from app.services.customer_service import lock_customer  # type: ignore
+from app.services import customer_card  # noqa: F401  # yangi mijozga karta raqami avtomatik (before_insert)
 from app.services import customer_ledger as ledger  # type: ignore  # T2.6: yagona qarz servisi/jurnali
 from app.core.branch_context import BranchContext, get_branch_context  # type: ignore
 from app.utils.loyalty_card import normalize_card  # type: ignore
@@ -622,7 +623,8 @@ def list_customers(
     if customer_type:
         q = q.filter(Customer.customer_type == customer_type)
     if branch_id:
-        q = q.filter(Customer.branch_id == branch_id)
+        # filialsiz (umumiy) mijozlar har bir filialda ko'rinadi — aks holda kassa/ro'yxatda tushib qoladi
+        q = q.filter(or_(Customer.branch_id == branch_id, Customer.branch_id.is_(None)))
     if agent_id:
         q = q.filter(Customer.agent_id == agent_id)
     if card is not None:
@@ -667,7 +669,8 @@ def get_customers_summary_stats(
                 debts_b[curr] = debts_b.get(curr, 0) + amt
         cq = db.query(func.count(Customer.id)).filter(
             Customer.company_id == current_user.company_id, Customer.is_active.is_(True),
-            Customer.branch_id.is_(None) if bid == -1 else Customer.branch_id == bid,
+            Customer.branch_id.is_(None) if bid == -1
+            else or_(Customer.branch_id == bid, Customer.branch_id.is_(None)),   # umumiy mijozlar ham
         )
         return {
             "total_customers": int(cq.scalar() or 0),
@@ -852,7 +855,8 @@ def list_customers_paginated(
     if customer_type:
         q = q.filter(Customer.customer_type == customer_type)
     if branch_id:
-        q = q.filter(Customer.branch_id == branch_id)
+        # filialsiz (umumiy) mijozlar har bir filialda ko'rinadi — aks holda kassa/ro'yxatda tushib qoladi
+        q = q.filter(or_(Customer.branch_id == branch_id, Customer.branch_id.is_(None)))
     if search:
         q = q.filter(
             name_phone_search_filter(Customer.name, Customer.phone, search)

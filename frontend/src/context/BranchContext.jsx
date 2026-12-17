@@ -46,6 +46,9 @@ export function BranchProvider({ children }) {
         setAxiosBranchId(current)
         setState(s => ({
           ...s,
+          // Sahifalar filtrni ochilgan paytdagi (saqlangan) filialdan oladi; server boshqasini bersa
+          // version oshadi va AdminLayout sahifani qayta yaratadi — eski filtr qolib ketmasin
+          version: (s.currentBranchId ?? null) !== (current ?? null) ? s.version + 1 : s.version,
           currentBranchId: current,
           assignedBranchId: d.assigned_branch_id ?? null,
           branches,
