@@ -649,6 +649,10 @@ def _stub_daily_jobs(monkeypatch):
     monkeypatch.setattr(sched, 'process_daily_debts', debts)
     monkeypatch.setattr(sched, 'notify_managers_overdue', overdue)
     monkeypatch.setattr(sched, 'notify_expiring_products', expiring)
+    async def debt_risk():
+        pass                                  # qarz toifalari (o'z testi: test_debt_risk.py)
+
+    monkeypatch.setattr(sched, 'notify_debt_risk', debt_risk)
     monkeypatch.setattr(sched, 'auto_write_off_expired', write_off)
     monkeypatch.setattr(sched, '_cleanup_old_locations', lambda: calls.append('gps'))
     monkeypatch.setattr(sched, 'purge_old_runs', lambda: calls.append('purge'))

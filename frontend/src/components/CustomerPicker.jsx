@@ -4,6 +4,7 @@ import { useHeaderBranch } from '../context/BranchContext';
 import { useLang } from '../context/LangContext';
 import { matchesSearch } from '../utils/translit';
 import { getDebtEntries, hasAnyDebt } from '../utils/debt';
+import DebtRiskBadge from './DebtRiskBadge';
 
 /**
  * Mijoz tanlash (T3.8) — serverdagi qidiruv: `GET /customers?search=<q>&limit=20`.
@@ -156,6 +157,7 @@ export default function CustomerPicker({
           placeholder={ph}
           className={st.input}
         />
+        {selected && !open && <DebtRiskBadge risk={selected.debt_risk} days={selected.debt_days} className="mx-1 shrink-0" />}
         {selected && <button type="button" onClick={() => select(null)} className={st.clear}>×</button>}
       </div>
       {open && (
@@ -182,6 +184,7 @@ export default function CustomerPicker({
                       {t('common.debt')}: {Number(amount || 0).toLocaleString('uz-UZ')} {currency}
                     </span>
                   ))}
+                  <DebtRiskBadge risk={c.debt_risk} days={c.debt_days} />
                 </div>
               )}
             </button>

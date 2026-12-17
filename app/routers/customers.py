@@ -23,6 +23,7 @@ from app.core.action_perms import require_action
 from app.models.user import User, UserRole  # type: ignore
 from app.services.customer_service import lock_customer  # type: ignore
 from app.services import customer_card  # noqa: F401  # yangi mijozga karta raqami avtomatik (before_insert)
+from app.services import debt_risk  # type: ignore  # qarz toifalari: yashil / sariq / qizil
 from app.services import customer_ledger as ledger  # type: ignore  # T2.6: yagona qarz servisi/jurnali
 from app.core.branch_context import BranchContext, get_branch_context  # type: ignore
 from app.utils.loyalty_card import normalize_card  # type: ignore
@@ -340,6 +341,9 @@ class CustomerOut(BaseModel):
     sales_by_currency: Optional[dict] = None
     debt_sales_count: Optional[int] = None
     last_sale_at: Optional[datetime] = None
+    # Qarz toifasi (green | yellow | red) va qarz necha kundan beri to'lanmayapti; qarzsiz — None
+    debt_risk: Optional[str] = None
+    debt_days: Optional[int] = None
 
     class Config:
         from_attributes = True
@@ -413,6 +417,8 @@ class CustomerOut(BaseModel):
                 "sales_by_currency": getattr(data, "_sales_by_currency", None),
                 "debt_sales_count": getattr(data, "_debt_sales_count", None),
                 "last_sale_at": getattr(data, "_last_sale_at", None),
+                "debt_risk": getattr(data, "_debt_risk", None),
+                "debt_days": getattr(data, "_debt_days", None),
             }
             return data_dict
 
@@ -648,7 +654,49 @@ def list_customers(
         skip = (page - 1) * limit
     response.headers["X-Total-Count"] = str(q.count())
     items = q.order_by(Customer.name).offset(skip).limit(limit).all()
+    debt_risk.attach(db, current_user.company_id, items)
     return items
+
+
+class DebtRiskSettingsIn(BaseModel):
+    min_amount: Optional[Decimal] = Field(None, ge=0)
+    yellow_days: Optional[int] = Field(None, ge=1, le=365)
+    red_days: Optional[int] = Field(None, ge=2, le=730)
+    notify_admin: Optional[bool] = None
+    notify_customer: Optional[bool] = None
+    customer_every_days: Optional[int] = Field(None, ge=1, le=30)   # registr 30 kun saqlanadi
+
+
+@router.get("/debt-risk/settings")
+def get_debt_risk_settings(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    """Qarz toifalari sozlamalari (yashil / sariq / qizil chegaralari va bot xabarlari)."""
+    return debt_risk.get_settings(db, current_user.company_id)
+
+
+@router.put("/debt-risk/settings")
+def put_debt_risk_settings(data: DebtRiskSettingsIn, db: Session = Depends(get_db),
+                           current_user: User = Depends(get_current_user)):
+    if not _has_role(current_user, CUSTOMER_TERMS_ROLES):
+        raise HTTPException(status_code=403, detail="Qarz toifalari sozlamasini faqat rahbar o'zgartiradi")
+    upd = data.model_dump(exclude_unset=True)
+    cur = debt_risk.get_settings(db, current_user.company_id)
+    if (upd.get("red_days") or cur["red_days"]) <= (upd.get("yellow_days") or cur["yellow_days"]):
+        raise HTTPException(status_code=400, detail="Qizil chegara (kun) sariqdan katta bo'lishi kerak")
+    if "min_amount" in upd and upd["min_amount"] is not None:
+        upd["min_amount"] = float(upd["min_amount"])
+    res = debt_risk.save_settings(db, current_user.company_id, upd)
+    db.commit()
+    return res
+
+
+@router.get("/debt-risk/summary")
+def debt_risk_summary(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    """Toifalar bo'yicha qarzdorlar soni va qarz summasi (so'm)."""
+    out = {k: {"count": 0, "debt": 0.0} for k in ("green", "yellow", "red")}
+    for _c, cat, _days, debt in debt_risk.company_debtors(db, current_user.company_id):
+        out[cat]["count"] += 1
+        out[cat]["debt"] = round(out[cat]["debt"] + debt, 2)
+    return out
 
 
 @router.get("/summary-stats")
@@ -847,6 +895,8 @@ def list_customers_paginated(
         exact_debt: Optional[Decimal] = Query(None),
         customer_type: Optional[str] = Query(None),
         branch_id: Optional[int] = Query(None, description="Filial bo'yicha filtr (faqat ma'lumot filtri)"),
+        debt_risk_filter: Optional[str] = Query(None, alias="debt_risk", pattern="^(green|yellow|red)$",
+                                                description="Qarz toifasi bo'yicha filtr"),
         db: Session = Depends(get_db),
         current_user: User = Depends(get_current_user),
 ):
@@ -861,6 +911,10 @@ def list_customers_paginated(
         q = q.filter(
             name_phone_search_filter(Customer.name, Customer.phone, search)
         )
+    if debt_risk_filter:
+        _ids = [c.id for c, cat, _d, _a in debt_risk.company_debtors(db, current_user.company_id)
+                if cat == debt_risk_filter]
+        q = q.filter(Customer.id.in_(_ids or [-1]))
 
     if exact_debt is not None:
         q = q.filter(Customer.debt_balance == exact_debt)
@@ -894,6 +948,7 @@ def list_customers_paginated(
 
     items = q.offset(skip).limit(limit).all()
     _attach_sales_stats(db, current_user.company_id, items, agg, branch_id)
+    debt_risk.attach(db, current_user.company_id, items)
 
     return {
         "items": items,

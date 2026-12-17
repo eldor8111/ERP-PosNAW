@@ -323,6 +323,7 @@ def test_scheduler_uses_shared_recipients_helper():
     from app.services import scheduler
     # T2.10: eski send_daily_report_for_company va sikl ichidagi dublikat bitta _send_company_tg_report ga birlashdi (4 -> 3)
     # T3.16: umumiy yordamchi nomi resolve_recipients(db, company_id, kind=...) bo'ldi (qarz / muddat / kunlik hisobot)
+    # Qarz toifalari (notify_debt_risk) ham shu yordamchidan foydalanadi (3 -> 4)
     src = inspect.getsource(scheduler)
-    assert src.count("resolve_recipients(db, company.id, kind=") == 3
+    assert src.count("resolve_recipients(db, company.id, kind=") == 4
     assert "User.tg_chat_id.isnot(None)" not in src

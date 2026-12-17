@@ -315,6 +315,101 @@ async def notify_managers_overdue():
         db.close()
 
 
+def _money(v) -> str:
+    return f"{float(v or 0):,.0f}".replace(",", " ")
+
+
+def _debt_risk_admin_text(company, red: list, yellow: list, st: dict, today, top: int = 20) -> str:
+    """Admin bot uchun: qizil va sariq toifadagi qarzdorlar (eng ko'p qarzdan boshlab)."""
+    def block(title, rows):
+        if not rows:
+            return ""
+        total = sum(r[3] for r in rows)
+        lines = [f"<b>{title}</b>: {len(rows)} ta, {_money(total)} so'm"]
+        for i, (c, _cat, days, debt) in enumerate(rows[:top], 1):
+            tel = f", {esc(c.phone)}" if c.phone else ""
+            lines.append(f"{i}. {esc(c.name)} — {_money(debt)} so'm, {days} kun{tel}")
+        if len(rows) > top:
+            lines.append(f"... yana {len(rows) - top} ta")
+        return "\n".join(lines)
+
+    parts = [
+        f"<b>Qarz toifalari — {today.strftime('%d.%m.%Y')}</b>",
+        f"<b>{esc(company.name)}</b>",
+        block(f"🔴 Qizil ({st['red_days']} kundan ortiq to'lanmagan)", red),
+        block(f"🟡 Sariq ({st['yellow_days'] + 1}-{st['red_days']} kun)", yellow),
+        "Mijozlar bilan bog'laning.",
+    ]
+    return "\n\n".join(p for p in parts if p)
+
+
+def _debt_risk_customer_text(company, customer, days: int, debt: float) -> str:
+    msg = (
+        f"⚠️ <b>Qarz eslatmasi</b>\n\n"
+        f"Hurmatli <b>{esc(customer.name)}</b>,\n"
+        f"<b>{esc(company.name)}</b> do'konidan olgan <b>{_money(debt)} so'm</b> qarzingiz "
+        f"<b>{days} kundan</b> beri to'lanmagan. Siz qarzi uzoq to'lanmagan (qizil toifadagi) "
+        f"mijozlar ro'yxatidasiz.\n\nIltimos, qarzingizni to'lang."
+    )
+    if company.phone:
+        msg += f"\n\n📞 Tel: {esc(company.phone)}"
+    return msg
+
+
+async def notify_debt_risk():
+    """Qarz toifalari: admin botga qizil/sariq qarzdorlar ro'yxati (har kuni), qizil mijozga mijoz botidan
+    eslatma (korxona sozlamasi bo'yicha N kunda bir marta, registr `debt_risk_customer` / customer:{id})."""
+    from app.admin_tg_bot.models import CompanyBot
+    from app.models.scheduler_run import SchedulerRun
+    from app.services import debt_risk
+
+    db = SessionLocal()
+    sent_admin = sent_cust = 0
+    try:
+        today = local_today()
+        companies = db.query(Company).filter(Company.is_active == True).all()  # noqa: E712
+        for company in companies:
+            try:
+                st = debt_risk.get_settings(db, company.id)
+                if not (st["notify_admin"] or st["notify_customer"]):
+                    continue
+                rows = debt_risk.company_debtors(db, company.id, st)
+                red = [r for r in rows if r[1] == "red"]
+                yellow = [r for r in rows if r[1] == "yellow"]
+                if st["notify_admin"] and (red or yellow):
+                    admin_bot = db.query(CompanyBot).filter(
+                        CompanyBot.company_id == company.id, CompanyBot.bot_type == "admin",
+                        CompanyBot.is_active == True,  # noqa: E712
+                    ).first()
+                    if admin_bot and admin_bot.bot_token:
+                        text = _debt_risk_admin_text(company, red, yellow, st, today)
+                        for m in resolve_recipients(db, company.id, kind="debt"):
+                            if await send_tg_chunks(admin_bot.bot_token, m.tg_chat_id, text):
+                                sent_admin += 1
+                if st["notify_customer"] and red and company.tg_bot_token:
+                    since = today - timedelta(days=max(1, st["customer_every_days"]) - 1)
+                    for c, _cat, days, debt in red:
+                        if not c.tg_chat_id:
+                            continue
+                        scope = f"customer:{c.id}"
+                        recent = db.query(SchedulerRun.id).filter(
+                            SchedulerRun.job == "debt_risk_customer", SchedulerRun.scope == scope,
+                            SchedulerRun.run_date >= since, SchedulerRun.status == "done",
+                        ).first()
+                        if recent or not claim_run(db, "debt_risk_customer", scope, today, max_attempts=1):
+                            continue
+                        ok = await send_tg_msg_async(company.tg_bot_token, c.tg_chat_id,
+                                                     _debt_risk_customer_text(company, c, days, debt))
+                        finish_run(db, "debt_risk_customer", scope, today, bool(ok))
+                        sent_cust += 1 if ok else 0
+            except Exception:
+                logger.exception("[Scheduler] notify_debt_risk: korxona %s", company.id)
+                db.rollback()
+        print(f"[Scheduler] Qarz toifalari: admin {sent_admin}, mijoz {sent_cust} ta xabar")
+    finally:
+        db.close()
+
+
 def _build_expiring_message(batches, days_before: int, today) -> str:
     """Muddati tugayotgan partiyalar xabari: ombor/filial → mahsulot bo'yicha guruhlangan.
     Dinamik nomlar HTML-escape qilinadi; har bir teg bir qator ichida (bo'laklash uchun)."""
@@ -815,10 +910,14 @@ def _daily_jobs() -> list:
     async def _expiring():
         await notify_expiring_products()
 
+    async def _debt_risk():
+        await notify_debt_risk()
+
     return [
         ("debt_reminder", 9, 0, 360, 1, _debts),
         ("overdue_debts", 10, 0, 360, 1, _overdue),
         ("expiring_products", 11, 0, 360, 1, _expiring),
+        ("debt_risk", 10, 30, 360, 1, _debt_risk),
         ("gps_cleanup", 3, 0, 1200, RUN_MAX_ATTEMPTS, _gps),
         ("auto_write_off", 0, 5, 1200, RUN_MAX_ATTEMPTS, _auto_write_off_job),
     ]

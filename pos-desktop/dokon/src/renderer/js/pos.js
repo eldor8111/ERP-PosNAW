@@ -2926,6 +2926,16 @@ const POS = (() => {
     }, 200);
   }
 
+  // Qarz toifasi (server: debt_risk green/yellow/red, debt_days) — kichik rangli belgi
+  const _RISK = { green: ['#e7f7ef', '#0f7a4d', '#10b981'], yellow: ['#fdf4e3', '#92600a', '#f59e0b'], red: ['#fdecec', '#b42323', '#dc2626'] };
+  function _riskBadgeHtml(c) {
+    const r = c && _RISK[c.debt_risk];
+    if (!r || !(Number(c.debt_balance) > 0)) return '';
+    const name = _t('pos.risk_' + c.debt_risk, { green: 'Yashil', yellow: 'Sariq', red: 'Qizil' }[c.debt_risk]);
+    const days = c.debt_days != null ? ' · ' + _t('pos.risk_days', '{n} kun', { n: c.debt_days }) : '';
+    return `<span class="cd-chip cd-risk" style="background:${r[0]};color:${r[1]}"><i style="background:${r[2]}"></i>${esc(name)}${days}</span>`;
+  }
+
   function _renderCustDrop(q) {
     const drop = document.getElementById('pos-cust-drop');
     if (!drop) return;
@@ -2942,7 +2952,8 @@ const POS = (() => {
       const initial = esc((c.name || '?').trim().charAt(0).toUpperCase() || '?');
       const debtN  = Number(c.debt_balance) || 0;
       const bonusN = Number(c.cashback_balance || c.bonus_balance) || 0;
-      const chips = (debtN  > 0 ? `<span class="cd-chip cd-debt">${_t('pos.cust_debt_chip', 'Qarz {val}', { val: fmtNum(debtN) })}</span>` : '') +
+      const chips = _riskBadgeHtml(c) +
+                    (debtN  > 0 ? `<span class="cd-chip cd-debt">${_t('pos.cust_debt_chip', 'Qarz {val}', { val: fmtNum(debtN) })}</span>` : '') +
                     (bonusN > 0 ? `<span class="cd-chip cd-bonus">${_t('pos.cust_ball_chip', 'Ball {val}', { val: fmtNum(bonusN) })}</span>` : '');
       return `
         <div class="cd-item" onmousedown="event.preventDefault();POS.custSelect(${c.id})">
@@ -2985,6 +2996,7 @@ const POS = (() => {
     if (info) {
       let html = '';
       if (c.debt_balance > 0) html += `<span style="color:#ef4444;margin-right:8px">${debtLbl}: ${fmt(c.debt_balance)}</span>`;
+      html += _riskBadgeHtml(c);
       const bonus = c.cashback_balance || c.bonus_balance || 0;
       if (bonus > 0) html += `<span style="color:#8b5cf6">${ballLbl}: ${fmtNum(bonus)}</span>`;
       info.innerHTML = html;
@@ -3023,6 +3035,7 @@ const POS = (() => {
           const bL = _t('common.ball', 'Ball');
           let html = '';
           if (debt  > 0) html += `<span style="color:#ef4444;margin-right:8px">${dL}: ${fmt(debt)}</span>`;
+          html += _riskBadgeHtml(selectedCustomer);
           if (bonus > 0) html += `<span style="color:#8b5cf6">${bL}: ${fmtNum(bonus)}</span>`;
           info.innerHTML = html;
         }
@@ -3088,6 +3101,7 @@ const POS = (() => {
       const debt  = selectedCustomer.debt_balance || 0;
       const bonus = selectedCustomer.cashback_balance || selectedCustomer.bonus_balance || 0;
       if (debt  > 0) html += `<span style="color:#ef4444;margin-right:8px">${debtLbl}: ${fmt(debt)}</span>`;
+      html += _riskBadgeHtml(selectedCustomer);
       if (bonus > 0) html += `<span style="color:#8b5cf6">${ballLbl}: ${fmtNum(bonus)}</span>`;
       info.innerHTML = html;
     }

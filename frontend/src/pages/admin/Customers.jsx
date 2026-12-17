@@ -17,6 +17,8 @@ import CustomerProfileSection from '../../components/customer/CustomerProfileSec
 import CustomerPricesSection from '../../components/customer/CustomerPricesSection';
 import { emptyProfile, profileFromCustomer, profilePayload, uploadPendingFiles, canAssignBranch, tBranch } from '../../components/customer/customerProfile';
 import CustomerBarcodePrintModal from '../../components/CustomerBarcodeTemplates';
+import DebtRiskBadge from '../../components/DebtRiskBadge';
+import DebtRiskSettingsModal from '../../components/DebtRiskSettingsModal';
 import { useHeaderBranch } from '../../context/BranchContext';
 
 const getEmptyForm = () => ({ name: '', phone: '', debt_limit: '', loyalty_points: 0, card_number: '', cashback_percent: 0, price_type: 'sale', customer_type: 'retail', territory: '', branch_id: '', birth_date: '', debts: [{ amount: '', currency: 'UZS' }], ...emptyProfile() });
@@ -305,6 +307,8 @@ export function SotuvMijozlar({ stats, reloadStats, customerType }) {
   const [branches, setBranches] = useState([]);
   const headerBranch = useHeaderBranch();
   const [branchFilter, setBranchFilter] = useState(headerBranch);
+  const [debtRiskFilter, setDebtRiskFilter] = useState('');      // '' | green | yellow | red
+  const [riskSettingsOpen, setRiskSettingsOpen] = useState(false);
   // Kartalar ro'yxat bilan bir xil filial bo'yicha
   useEffect(() => { reloadStats?.(branchFilter); }, [branchFilter]);  // eslint-disable-line react-hooks/exhaustive-deps
   const branchName = (id) => (id ? branches.find(b => b.id === id)?.name || '' : '');
@@ -473,6 +477,7 @@ export function SotuvMijozlar({ stats, reloadStats, customerType }) {
     if (sortOrder) url += `&sort_order=${sortOrder}`;
     if (customerType) url += `&customer_type=${customerType}`;
     if (branchFilter) url += `&branch_id=${branchFilter}`;
+    if (debtRiskFilter) url += `&debt_risk=${debtRiskFilter}`;
 
     if (filterAmount && filterType !== 'all') {
       if (filterType === 'eq') url += `&exact_debt=${filterAmount}`;
@@ -487,7 +492,7 @@ export function SotuvMijozlar({ stats, reloadStats, customerType }) {
       })
       .catch((err) => { toast.error(err.response?.data?.detail || err.message || t('auth.errGeneral')) });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [page, limit, sortBy, sortOrder, filterType, filterAmount, customerType, branchFilter]);
+  }, [page, limit, sortBy, sortOrder, filterType, filterAmount, customerType, branchFilter, debtRiskFilter]);
 
   useEffect(() => {
     load();
@@ -502,7 +507,7 @@ export function SotuvMijozlar({ stats, reloadStats, customerType }) {
 
   useEffect(() => {
     setPage(1);
-  }, [search, limit, branchFilter]);
+  }, [search, limit, branchFilter, debtRiskFilter]);
 
   // Filiallar ro'yxati (ro'yxat filtri, ustun nomi va forma select'i uchun)
   useEffect(() => {
@@ -987,6 +992,25 @@ export function SotuvMijozlar({ stats, reloadStats, customerType }) {
           </div>
         )}
 
+        {/* Qarz toifasi filtri + sozlamalar */}
+        <div className="w-full sm:w-auto flex items-center gap-2 flex-1 sm:flex-none">
+          <select
+            value={debtRiskFilter}
+            onChange={e => setDebtRiskFilter(e.target.value)}
+            aria-label={t('debtRisk.filter')}
+            className="w-full sm:w-auto px-3 py-2 xl:px-4 xl:py-3 rounded-xl border border-slate-200 text-sm xl:text-base bg-white text-slate-800 outline-none focus:ring-2 focus:ring-blue-500 shadow-sm"
+          >
+            <option value="">{t('debtRisk.all')}</option>
+            <option value="green">{t('debtRisk.green')}</option>
+            <option value="yellow">{t('debtRisk.yellow')}</option>
+            <option value="red">{t('debtRisk.red')}</option>
+          </select>
+          <button type="button" onClick={() => setRiskSettingsOpen(true)} title={t('debtRisk.settings')}
+            className="shrink-0 px-3 py-2 xl:py-3 rounded-xl border border-slate-200 bg-white text-sm text-slate-600 hover:bg-slate-50 shadow-sm whitespace-nowrap">
+            {t('debtRisk.settings')}
+          </button>
+        </div>
+
         {/* Debt Filter */}
         <div className="w-full sm:w-auto min-w-[300px] flex-1 sm:flex-none">
           <div className="flex items-center px-3 py-2 xl:px-4 xl:py-3 rounded-xl border border-slate-200 bg-white shadow-sm focus-within:ring-2 focus-within:ring-blue-500 transition-all">
@@ -1100,6 +1124,7 @@ export function SotuvMijozlar({ stats, reloadStats, customerType }) {
                                 {fmt(amount)} {currency}
                               </span>
                             ))}
+                            <DebtRiskBadge risk={c.debt_risk} days={c.debt_days} />
                           </div>
                         );
                       })()}
@@ -2428,6 +2453,9 @@ export function SotuvMijozlar({ stats, reloadStats, customerType }) {
         </div>
       )}
 
+      {riskSettingsOpen && (
+        <DebtRiskSettingsModal onClose={() => setRiskSettingsOpen(false)} onSaved={() => load()} />
+      )}
       {barcodeCustomer && (
         <CustomerBarcodePrintModal customer={barcodeCustomer} onClose={() => setBarcodeCustomer(null)}
           onCustomerUpdated={(upd) => setCustomers(prev => prev.map(x => x.id === upd.id ? { ...x, card_number: upd.card_number } : x))} />

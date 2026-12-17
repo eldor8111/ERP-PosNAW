@@ -1055,6 +1055,20 @@
   ok(dr.top < th.top && dr.bottom > th.bottom && dropEl.contains(atDrop), "mijozlar ro'yxati ustida boshqa element yo'q (Savat ostida qolmaydi)");
   fr.remove();
 
+  console.log("29) Qarz toifasi: mijoz ro'yxatida va tanlangan mijozda rangli belgi");
+  await reset(OFF, [bread()], { _customers: [
+    { id: 21, name: 'Qizil mijoz', debt_balance: 500000, debt_risk: 'red', debt_days: 45 },
+    { id: 22, name: 'Sariq mijoz', debt_balance: 90000, debt_risk: 'yellow', debt_days: 12 },
+    { id: 23, name: 'Toifasiz', debt_balance: 0, debt_risk: null }] });
+  POS.custOnInput('mijoz'); await sleep(20);
+  const riskChips = [...byId('pos-cust-drop').querySelectorAll('.cd-risk')].map(x => x.textContent);
+  ok(riskChips.length === 2 && /Qizil/.test(riskChips[0]) && /45 kun/.test(riskChips[0]) && /Sariq/.test(riskChips[1]),
+    "ro'yxatda: Qizil · 45 kun, Sariq · 12 kun; qarzsiz mijozda belgi yo'q");
+  POS.custSelect(21); await sleep(20);
+  ok(/Qizil/.test(byId('customer-debt-info').textContent), "tanlangan qizil mijoz: yuqorida Qizil belgisi");
+  POS.custSelect(23); await sleep(20);
+  ok(!byId('customer-debt-info').querySelector('.cd-risk'), "toifasiz mijozda belgi chiqmaydi");
+
   console.log(`\n${pass} ta o'tdi, ${fail} ta xato`);
   console.log(`__DONE__ ${pass} ${fail}`);
 })().catch(e => { console.log('SINOV XATOSI: ' + (e && (e.stack || e.message) || e)); console.log('__DONE__ 0 1'); });
