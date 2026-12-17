@@ -1089,6 +1089,8 @@ export function SotuvMijozlar({ stats, reloadStats, customerType }) {
                               {c.lat != null ? '📍 ' : ''}{[c.district, c.address].filter(Boolean).join(', ') || t('customerProfile.onMap')}
                             </span>
                           )}
+                          {/* Qarz toifasi: ism tagida rangli belgi (yashil / sariq / qizil) */}
+                          <DebtRiskBadge risk={c.debt_risk} days={c.debt_days} className="mt-1" />
                         </span>
                       </button>
                     </td>
@@ -1124,7 +1126,6 @@ export function SotuvMijozlar({ stats, reloadStats, customerType }) {
                                 {fmt(amount)} {currency}
                               </span>
                             ))}
-                            <DebtRiskBadge risk={c.debt_risk} days={c.debt_days} />
                           </div>
                         );
                       })()}
