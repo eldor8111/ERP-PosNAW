@@ -2447,3 +2447,53 @@ async def send_barcode_to_telegram(
     )
 
     return {"message": "Shtrix kod Telegram orqali yuborildi", "customer": customer.name}
+
+
+@router.post("/{customer_id}/debt-reminder")
+async def send_debt_reminder(
+        customer_id: int,
+        db: Session = Depends(get_db),
+        current_user: User = Depends(get_current_user),
+):
+    """Mijozga qarz eslatmasi korxonaning mijoz boti orqali (mobil ilova "Eslatma yuborish").
+    Bot sozlanmagan yoki mijoz botga ulanmagan bo'lsa 400 — ilova o'rniga SMS ilovasini ochadi."""
+    import html as _html
+    from app.services.scheduler import send_tg_msg_async
+
+    customer = db.query(Customer).filter(
+        Customer.id == customer_id,
+        Customer.company_id == current_user.company_id,
+    ).first()
+    if not customer:
+        raise HTTPException(status_code=404, detail="Mijoz topilmadi")
+    balances = {k: float(v) for k, v in (customer.debt_balances or {}).items() if float(v or 0) > 0.009}
+    if not balances and float(customer.debt_balance or 0) > 0.009:
+        balances = {"UZS": float(customer.debt_balance)}
+    if not balances:
+        raise HTTPException(status_code=400, detail="Mijozning qarzi yo'q")
+
+    company = db.query(Company).filter(Company.id == current_user.company_id).first()
+    if not company or not company.tg_bot_token:
+        raise HTTPException(status_code=400, detail="Mijozlar uchun Telegram bot sozlanmagan")
+    if not customer.tg_chat_id:
+        raise HTTPException(status_code=400, detail="Mijoz Telegram botga ulanmagan")
+
+    def _fmt(code, v):
+        amount = f"{v:,.0f}".replace(",", " ") if code == "UZS" else f"{v:,.2f}".replace(",", " ")
+        return f"{amount} {'so`m' if code == 'UZS' else code}".replace("`", "'")
+
+    debt_text = ", ".join(_fmt(k, v) for k, v in balances.items())
+    text = (
+        f"<b>Qarz eslatmasi</b>\n\n"
+        f"Hurmatli <b>{_html.escape(customer.name or '', quote=False)}</b>,\n"
+        f"<b>{_html.escape(company.name or '', quote=False)}</b> do'konidagi qarzingiz: <b>{_html.escape(debt_text, quote=False)}</b>.\n\n"
+        f"Iltimos, qarzingizni to'lang."
+    )
+    if company.phone:
+        text += f"\n\nTel: {_html.escape(company.phone)}"
+    if not await send_tg_msg_async(str(company.tg_bot_token), str(customer.tg_chat_id), text):
+        raise HTTPException(status_code=502, detail="Telegram xabari yuborilmadi")
+    log_action(db, "customer.debt_reminder", "customer", customer.id, current_user.id,
+               new_values={"debt": balances, "channel": "telegram"})
+    db.commit()
+    return {"message": "Eslatma Telegram orqali yuborildi", "customer": customer.name}

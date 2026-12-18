@@ -733,6 +733,53 @@ def get_by_barcode(
     return _attach_stock(product, db=db, warehouse_id=warehouse_id, wh_scope=warehouse_ids_for_ctx(db, ctx))
 
 
+@router.get("/{product_id}/price-history")
+def product_price_history(
+        product_id: int,
+        limit: int = Query(50, ge=1, le=200),
+        db: Session = Depends(get_db),
+        current_user: User = Depends(get_current_user),
+):
+    """Narx o'zgarishlari tarixi (audit jurnalidan): kim, qachon, qaysi narx, qanchadan qanchaga.
+    Sotuv narxi hammaga; tannarx kassirga ko'rsatilmaydi (sotuv chekidagi kabi)."""
+    from app.models.audit_log import AuditLog
+
+    exists = db.query(Product.id).filter(Product.id == product_id, Product.company_id == current_user.company_id).first()
+    if not exists:
+        raise HTTPException(status_code=404, detail="Mahsulot topilmadi")
+    fields = ["sale_price", "wholesale_price"] + ([] if current_user.role == UserRole.cashier else ["cost_price"])
+    rows = (
+        db.query(AuditLog, User.name)
+        .outerjoin(User, User.id == AuditLog.user_id)
+        .filter(AuditLog.entity_type == "product", AuditLog.entity_id == product_id,
+                AuditLog.company_id == current_user.company_id, AuditLog.action == "UPDATE")
+        .order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
+        .limit(500)
+        .all()
+    )
+
+    def _num(v):
+        try:
+            return float(Decimal(str(v)))
+        except Exception:
+            return None
+
+    out = []
+    for log, user_name in rows:
+        old, new = log.old_values or {}, log.new_values or {}
+        for f in fields:
+            if f not in new:
+                continue
+            nv, ov = _num(new.get(f)), _num(old.get(f))
+            # eski qiymat yozilmagan (eski jurnal) yoki o'zgarmagan maydon — tarixda emas
+            if nv is None or ov is None or abs(nv - ov) < 0.005:
+                continue
+            out.append({"at": log.created_at, "user_name": user_name, "field": f, "old": ov, "new": nv})
+            if len(out) >= limit:
+                return out
+    return out
+
+
 @router.get("/{product_id}", response_model=ProductOut)
 def get_product(
         product_id: int,
@@ -1087,7 +1134,8 @@ def update_product(
     if not product:
         raise HTTPException(status_code=404, detail="Mahsulot topilmadi")
 
-    old = {"name": product.name, "cost_price": str(product.cost_price), "sale_price": str(product.sale_price)}
+    old = {"name": product.name, "cost_price": str(product.cost_price), "sale_price": str(product.sale_price),
+           "wholesale_price": str(product.wholesale_price) if product.wholesale_price is not None else None}
 
     fields_set = data.model_dump(exclude_unset=True)
     conversion_sent = "conversion" in fields_set
