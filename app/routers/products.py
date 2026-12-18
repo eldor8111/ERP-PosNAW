@@ -1153,6 +1153,12 @@ def update_product(
             own_barcodes=[eff_barcode, *[str(b).strip() for b in (eff_extra or [])]],
         )
 
+    # Aniq null yuborilgan rasm va ulgurji narx tozalanadi (exclude_none ularni tashlab yuborardi: oxirgi rasm
+    # o'chirilsa ham asosiy rasm, bo'shatilgan ulgurji narx ham eski qiymatda qolardi)
+    for _k in ("image_url", "wholesale_price"):
+        if _k in fields_set and fields_set[_k] is None:
+            update_data[_k] = None
+
     # Serialize images list → JSON string for DB storage
     if "images" in update_data:
         imgs = update_data["images"]

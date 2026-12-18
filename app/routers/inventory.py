@@ -933,6 +933,47 @@ def update_movement(
         user_name=movement.user.name if movement.user else None,
         created_at=movement.created_at,
     )
+def _receive_as_purchase(db: Session, current_user: User, data: StockReceiveRequest, warehouse, supplier):
+    """Ta'minotchi bilan kirim saytdagi "Xarid" bilan bir xil yoziladi: qabul qilingan xarid hujjati (qoldiq, partiya,
+    tannarx), to'lanmagan summa ta'minotchi qarziga. Narx berilmagan qatorda — mahsulotning joriy tannarxi (so'mda)."""
+    from datetime import time as dtime
+    from app.models.purchase_order import POStatus
+    from app.schemas.purchase_order import POCreate, POItemCreate
+    from app.services import supplier_ledger as ledger
+    from app.services.purchase_order_service import create_purchase_order
+
+    cid = current_user.company_id
+    items = []
+    for item in data.items:
+        product = db.query(Product).filter(
+            Product.id == item.product_id, Product.company_id == cid, Product.is_deleted == False,
+        ).first()
+        if not product:
+            raise HTTPException(status_code=404, detail=f"Mahsulot topilmadi: {item.product_id}")
+        price = item.cost_price if item.cost_price is not None else item.purchase_price
+        if price is None or price <= 0:
+            cur = (product.cost_currency or "UZS").strip().upper() or "UZS"
+            price = Decimal(str(product.cost_price or 0)) * ledger.currency_rate(db, cid, cur)
+        items.append(POItemCreate(
+            product_id=product.id, variant_id=item.variant_id, qty_ordered=item.quantity,
+            unit_cost=Decimal(str(price)).quantize(Decimal("0.0001")),
+            lot_number=item.lot_number,
+            expiry_date=dt.combine(item.expiry_date, dtime.min) if item.expiry_date else None,
+            manufacture_date=dt.combine(item.manufacture_date, dtime.min) if item.manufacture_date else None,
+        ))
+    po = create_purchase_order(db, POCreate(
+        supplier_id=supplier.id, warehouse_id=warehouse.id, status=POStatus.received, note=data.note, items=items,
+    ), current_user)
+    warnings = list(getattr(po, "receive_warnings", None) or [])
+    db.commit()
+    return {
+        "message": f"{len(items)} ta mahsulot qabul qilindi", "warehouse_id": warehouse.id,
+        "purchase_order_id": po.id, "number": po.number, "total_amount": str(po.total_amount),
+        "details": [{"product_id": i.product_id, "variant_id": i.variant_id, "qty_added": str(i.qty_ordered)} for i in items],
+        "warnings": warnings,
+    }
+
+
 @router.post("/receive")
 def receive_goods(
         data: StockReceiveRequest,
@@ -976,6 +1017,9 @@ def receive_goods(
         supplier = db.query(Supplier).filter(Supplier.id == data.supplier_id, Supplier.company_id == cid).first()
         if not supplier:
             raise HTTPException(status_code=404, detail="Ta'minotchi topilmadi")
+
+    if data.as_purchase and supplier is not None:
+        return _receive_as_purchase(db, current_user, data, warehouse, supplier)
 
     # D1.3: dorixona rejimida partiya qoidalari (P.15: seriya va yaroqlilik muddati ixtiyoriy; faqat modul yoqilgan korxonada)
     pharm_on, _pharm_settings = pharmacy_context(db, cid)

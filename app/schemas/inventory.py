@@ -65,6 +65,9 @@ class StockReceiveRequest(BaseModel):
     note: Optional[str] = None
     warehouse_id: Optional[int] = None
     supplier_id: Optional[int] = None
+    # Ta'minotchi bilan kirim "Xarid" bo'lib yozilsin (xarid hujjati + ta'minotchi qarzi) — mobil ilova yuboradi;
+    # berilmasa eski xulq: faqat qoldiq va partiya
+    as_purchase: bool = False
 
 
 class StockAdjustRequest(BaseModel):
