@@ -5,7 +5,7 @@ reports.py dan ajratilgan. Umumiy qoidalar → app/utils/report_utils.py
 import csv
 import io
 import re
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 from xml.sax.saxutils import quoteattr
 
@@ -414,3 +414,69 @@ def export_1c(
         media_type="application/xml",
         headers={"Content-Disposition": f"attachment; filename={filename_stem}.xml"},
     )
+
+
+@router.get("/alerts")
+def report_alerts(
+    since: Optional[datetime] = Query(None, description="Shu vaqtdan keyingi hodisalar (bo'sh: oxirgi 24 soat)"),
+    return_min: float = Query(300000, ge=0, description="Qaytarish summasi chegarasi (UZS)"),
+    discount_pct: float = Query(15, ge=0, le=100, description="Chek chegirmasi foizi chegarasi"),
+    cash_diff: float = Query(50000, ge=0, description="Smena kassa farqi chegarasi (UZS, mutlaq)"),
+    limit: int = Query(50, ge=1, le=200),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(*REPORT_ROLES)),
+    scope: ReportScope = Depends(report_scope_dep),
+):
+    """Rahbar uchun ogohlantirishlar: katta qaytarish, katta chek chegirmasi, smena yopilganda kassa farqi.
+    Mobil ilova shu ro'yxatni vaqti-vaqti bilan so'raydi (since = oxirgi ko'rilgan vaqt)."""
+    from app.models.shift import Shift
+
+    cid = current_user.company_id
+    if since is None:
+        since = datetime.now(timezone.utc) - timedelta(hours=24)
+    elif since.tzinfo is None:
+        since = since.replace(tzinfo=timezone.utc)
+    br = sale_branch_filter(scope.branch_id)
+    out = []
+
+    amount_uzs = Sale.total_amount * sale_rate()
+    disc_uzs = func.coalesce(Sale.discount_amount, 0) * sale_rate()
+    base = (
+        db.query(Sale, User.name, amount_uzs.label("amt"), disc_uzs.label("disc"))
+        .outerjoin(User, User.id == Sale.cashier_id)
+        .filter(Sale.company_id == cid, Sale.created_at >= since)
+    )
+    if br is not None:
+        base = base.filter(br)
+
+    for s, uname, amt, _ in (base.filter(is_return_doc(), func.abs(amount_uzs) >= return_min)
+                             .order_by(Sale.created_at.desc()).limit(limit).all()):
+        out.append({"kind": "return", "id": s.id, "at": s.created_at, "number": s.number, "user_name": uname,
+                    "amount": round(abs(float(amt or 0)), 2), "pct": None})
+
+    gross = amount_uzs + disc_uzs
+    for s, uname, amt, disc in (base.filter(sale_doc_filter(), disc_uzs > 0, gross > 0,
+                                            disc_uzs * 100 >= gross * discount_pct)
+                                .order_by(Sale.created_at.desc()).limit(limit).all()):
+        g = float(amt or 0) + float(disc or 0)
+        out.append({"kind": "discount", "id": s.id, "at": s.created_at, "number": s.number, "user_name": uname,
+                    "amount": round(float(disc or 0), 2), "pct": round(float(disc or 0) / g * 100, 1) if g else None})
+
+    sq = (
+        db.query(Shift, User.name)
+        .outerjoin(User, User.id == Shift.cashier_id)
+        .filter(Shift.company_id == cid, Shift.closed_at.isnot(None), Shift.closed_at >= since,
+                Shift.cash_difference.isnot(None), func.abs(Shift.cash_difference) >= cash_diff)
+    )
+    if scope.branch_id:
+        sq = sq.filter(Shift.branch_id == scope.branch_id)
+    for sh, uname in sq.order_by(Shift.closed_at.desc()).limit(limit).all():
+        out.append({"kind": "cash_diff", "id": sh.id, "at": sh.closed_at, "number": None, "user_name": uname,
+                    "amount": round(float(sh.cash_difference or 0), 2), "pct": None})
+
+    def _key(e):
+        at = e["at"]
+        return at.replace(tzinfo=timezone.utc) if at is not None and at.tzinfo is None else at
+
+    out.sort(key=_key, reverse=True)
+    return out[:limit]
