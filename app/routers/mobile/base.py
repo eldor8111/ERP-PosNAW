@@ -265,3 +265,36 @@ def push_locations(data: LocBatchIn, db: Session = Depends(get_db), current_user
 def app_version():
     """Majburiy yangilash tekshiruvi (autentifikatsiyasiz)."""
     return {"min_version": MIN_APP_VERSION, "latest_version": LATEST_APP_VERSION}
+
+
+class ClientErrorIn(BaseModel):
+    app: str = Field("dokon", max_length=40)
+    version: str = Field("", max_length=20)
+    message: str = Field(..., max_length=2000)
+    stack: str = Field("", max_length=8000)
+    device: str = Field("", max_length=200)
+    at: Optional[str] = Field(None, max_length=40)
+
+
+@router.post("/client-error")
+@limiter.limit("30/hour")
+def report_client_error(
+    request: Request,
+    data: ClientErrorIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Telefon ilovasidagi kutilmagan xato (crash) hisoboti: audit jurnaliga `mobile.error` bo'lib yoziladi
+    (dasturchi tahlili uchun). Ilova navbatda saqlab, keyingi ochilishda yuboradi."""
+    from app.core.audit import log_action
+    import logging
+
+    logging.getLogger("mobile_errors").warning(
+        "mobile error app=%s v=%s company=%s user=%s: %s", data.app, data.version,
+        current_user.company_id, current_user.id, data.message[:300])
+    log_action(db, "mobile.error", "mobile_app", None, user_id=current_user.id,
+               new_values={"app": data.app, "version": data.version, "message": data.message,
+                           "stack": data.stack, "device": data.device, "at": data.at},
+               company_id=current_user.company_id)
+    db.commit()
+    return {"ok": True}
