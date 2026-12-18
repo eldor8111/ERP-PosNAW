@@ -2,7 +2,7 @@ from datetime import datetime as dt
 from decimal import Decimal, ROUND_DOWN
 from typing import List, Literal, Optional
 
-from fastapi import APIRouter, Depends, Query, HTTPException, status
+from fastapi import APIRouter, Depends, Query, HTTPException, Request, status
 from sqlalchemy import case, func, or_
 from sqlalchemy import text as sa_text
 from sqlalchemy.orm import Session, contains_eager, joinedload
@@ -974,9 +974,35 @@ def _receive_as_purchase(db: Session, current_user: User, data: StockReceiveRequ
     }
 
 
+def _receive_idem_key(request: Optional[Request]) -> Optional[str]:
+    key = ((request.headers.get("Idempotency-Key") if request is not None else None) or "").strip() or None
+    if key and len(key) > 64:
+        raise HTTPException(status_code=400, detail="Idempotency-Key 64 belgidan oshmasligi kerak")
+    return key
+
+
+def _receive_already_done(db: Session, user: User, key: Optional[str]) -> Optional[dict]:
+    """Telefon oflayn navbatidan qayta yuborilgan kirim (javob yo'qolgan): shu kalit bilan 3 kun ichida yozilgan
+    STOCK_RECEIVE audit yozuvi bo'lsa — ikkinchi marta kirim qilinmaydi."""
+    if not key:
+        return None
+    from datetime import datetime as _dt, timedelta as _td, timezone as _tz
+    from app.models.audit_log import AuditLog
+    since = _dt.now(_tz.utc) - _td(days=3)
+    rows = (db.query(AuditLog.new_values)
+            .filter(AuditLog.company_id == user.company_id, AuditLog.user_id == user.id,
+                    AuditLog.action.in_(("STOCK_RECEIVE", "STOCK_RECEIVE_PURCHASE")), AuditLog.created_at >= since)
+            .order_by(AuditLog.id.desc()).limit(300).all())
+    for (nv,) in rows:
+        if isinstance(nv, dict) and nv.get("idempotency_key") == key:
+            return {"message": "Bu kirim avval qabul qilingan", "duplicate": True, "details": nv.get("items") or []}
+    return None
+
+
 @router.post("/receive")
 def receive_goods(
         data: StockReceiveRequest,
+        request: Request = None,
         db: Session = Depends(get_db),
         current_user: User = Depends(require_roles(*WAREHOUSE_ROLES)),
         ctx: BranchContext = Depends(get_branch_context),
@@ -985,6 +1011,10 @@ def receive_goods(
     yaratiladi va mahsulot tannarxi yangilanadi. Ta'minotchi qarzi o'zgarmaydi — qarzli xarid
     uchun "Xarid buyurtmasi" ishlatiladi."""
     require_action(current_user, "can_receive")   # xodim ruxsati (mobil ilova "Ruxsatlar")
+    idem_key = _receive_idem_key(request)
+    done = _receive_already_done(db, current_user, idem_key)
+    if done is not None:
+        return done
     from app.services.inventory_service import require_variant_for_sized
     require_variant_for_sized(db, data.items)
     from app.models.batch import Batch
@@ -1019,7 +1049,13 @@ def receive_goods(
             raise HTTPException(status_code=404, detail="Ta'minotchi topilmadi")
 
     if data.as_purchase and supplier is not None:
-        return _receive_as_purchase(db, current_user, data, warehouse, supplier)
+        res = _receive_as_purchase(db, current_user, data, warehouse, supplier)
+        if idem_key:
+            log_action_for(db, current_user, "STOCK_RECEIVE_PURCHASE", "warehouse", warehouse.id,
+                           new_values={"idempotency_key": idem_key, "supplier_id": supplier.id},
+                           branch_id=warehouse.branch_id)
+            db.commit()
+        return res
 
     # D1.3: dorixona rejimida partiya qoidalari (P.15: seriya va yaroqlilik muddati ixtiyoriy; faqat modul yoqilgan korxonada)
     pharm_on, _pharm_settings = pharmacy_context(db, cid)
@@ -1106,7 +1142,8 @@ def receive_goods(
 
     log_action_for(
         db, current_user, "STOCK_RECEIVE", "warehouse", warehouse.id,
-        new_values={"supplier_id": supplier.id if supplier else None, "items": movements},
+        new_values={"supplier_id": supplier.id if supplier else None, "items": movements,
+                    **({"idempotency_key": idem_key} if idem_key else {})},
         branch_id=warehouse.branch_id,
     )
     db.commit()
