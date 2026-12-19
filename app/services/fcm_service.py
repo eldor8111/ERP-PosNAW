@@ -76,7 +76,9 @@ def send_multicast_notification(tokens: list, title: str, body: str, data: dict 
             data=data or {},
             tokens=tokens,
         )
-        response = messaging.send_multicast(message)
+        # firebase_admin 7.x da send_multicast olib tashlangan — send_each_for_multicast (6.x da ham bor)
+        sender = getattr(messaging, "send_each_for_multicast", None) or messaging.send_multicast
+        response = sender(message)
         print(f"[FCM] Ko'p kishilik xabar yuborildi. Muvaffaqiyatli: {response.success_count}, Xato: {response.failure_count}")
         return {
             "success": response.success_count,

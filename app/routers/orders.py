@@ -362,6 +362,20 @@ def _notify_customer_status(db: Session, orders: list, new_status: "OrderStatus"
         send_tg_sync(company.tg_bot_token, customer.tg_chat_id, text)
     except Exception:
         pass  # bildirishnoma xatosi status yangilashni to'xtatmasin
+    finally:
+        _push_market_status(db, orders, new_status)
+
+
+def _push_market_status(db: Session, orders: list, new_status: "OrderStatus") -> None:
+    """E-code Market ilovasi mijoziga push (Telegram xabaridan mustaqil; xato status yangilashni to'xtatmaydi)."""
+    msg = _STATUS_CUSTOMER_MSGS.get(new_status)
+    if not msg or not orders:
+        return
+    try:
+        from app.routers.market import push_order_status
+        push_order_status(db, orders[0].customer_id, msg, orders[0].order_group_id)
+    except Exception:
+        logger.exception("E-code Market push xatosi")
 
 
 def _load_group_orders(db: Session, group_id: str, current_user: User, ctx: BranchContext) -> list:

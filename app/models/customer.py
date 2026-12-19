@@ -19,6 +19,8 @@ class Customer(Base):
     debt_limit = Column(Numeric(14, 2), default=0)
     loyalty_points = Column(BigInteger, default=0)
     tg_chat_id = Column(String(50), index=True, nullable=True)
+    # E-code Market ilovasi foydalanuvchisi (app/models/market.py); NULL — ilovadan kirmagan
+    market_user_id = Column(Integer, ForeignKey("market_users.id", ondelete="SET NULL"), nullable=True, index=True)
     updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc),
                         onupdate=lambda: datetime.now(timezone.utc))
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))

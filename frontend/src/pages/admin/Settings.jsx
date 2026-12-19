@@ -974,6 +974,9 @@ function TelegramBotTab({ companyId }) {
   const [savingShopSetting, setSavingShopSetting] = useState(false);
   // T3.13: Mini App / bot buyurtmalari uchun standart filial
   const [shopDefaultBranch, setShopDefaultBranch] = useState('');
+  // E-code Market: do'kon umumiy mijoz ilovasida ko'rinadimi
+  const [marketEnabled, setMarketEnabled] = useState(false);
+  const [savingMarket, setSavingMarket] = useState(false);
   // T3.8: filiallar yagona hook'dan (keshlangan)
   const { branches: shopBranchesAll } = useBranches();
   const shopBranches = shopBranchesAll.filter(b => b.is_active !== false);
@@ -991,6 +994,7 @@ function TelegramBotTab({ companyId }) {
         setShopReceiptFormat(co.receipt_format || 'text');
         setTgProtectContent(Boolean(co.tg_protect_content));
         setShopDefaultBranch(co.shop_default_branch_id ? String(co.shop_default_branch_id) : '');
+        setMarketEnabled(Boolean(co.market_enabled));
         setCourierBot(co.courier_bot_username ? { bot_username: co.courier_bot_username } : null);
       }
     }).catch(e => toast.error(e.response?.data?.detail || e.message));
@@ -1097,6 +1101,21 @@ function TelegramBotTab({ companyId }) {
     }
   };
 
+  const handleMarketToggle = async (checked) => {
+    if (!companyId) return;
+    setMarketEnabled(checked);
+    setSavingMarket(true);
+    try {
+      await api.put(`/companies/${companyId}`, { market_enabled: checked });
+      toast.success(t('settings.saved'));
+    } catch (e) {
+      setMarketEnabled(!checked);
+      toast.error(e.response?.data?.detail || t('auth.errGeneral'));
+    } finally {
+      setSavingMarket(false);
+    }
+  };
+
   const handleShopDefaultBranch = async (value) => {
     if (!companyId) return;
     const prev = shopDefaultBranch;
@@ -1159,6 +1178,43 @@ function TelegramBotTab({ companyId }) {
       <><div>
         <h3 className="text-base font-bold text-slate-800">{t('settings.telegramBot.title')}</h3>
         <p className="text-xs text-slate-400 mt-0.5">{t('settings.telegramBot.subtitle')}</p>
+      </div>
+
+      {/* ── E-code Market mijoz ilovasi ── */}
+      <div className="bg-white rounded-2xl border border-slate-100 shadow-sm p-5">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h4 className="font-bold text-slate-800">{tf('settings.market.title', "E-code Market ilovasi")}</h4>
+            <p className="text-xs text-slate-400 mt-0.5 leading-snug">
+              {tf('settings.market.desc', "Yoqilsa, do'koningiz va mahsulotlaringiz E-code Market mobil ilovasida ko'rinadi, mijozlar ilovadan buyurtma beradi. Buyurtmalar Buyurtmalar bo'limiga tushadi; Telegram bot avvalgidek ishlaydi. Qoldiqsiz buyurtma, standart filial va yetkazib berish narxi pastdagi bot sozlamalari bilan bir xil.")}
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={savingMarket}
+            onClick={() => handleMarketToggle(!marketEnabled)}
+            className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors disabled:opacity-60 ${marketEnabled ? 'bg-blue-600' : 'bg-slate-200'}`}
+          >
+            <span className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${marketEnabled ? 'translate-x-6' : 'translate-x-1'}`} />
+          </button>
+        </div>
+        {marketEnabled && (
+          <div className="mt-4 pt-4 border-t border-slate-50 flex flex-col sm:flex-row items-start sm:items-center gap-4">
+            <img src={marketQrDataUrl(marketShopLink(companyId))} alt="QR" className="w-32 h-32 rounded-lg border border-slate-100" />
+            <div className="min-w-0 space-y-2">
+              <p className="text-xs font-semibold text-slate-700">{tf('settings.market.qrTitle', "Do'kon QR-kodi")}</p>
+              <p className="text-[11px] text-slate-400 leading-snug">
+                {tf('settings.market.qrDesc', "Kassa yoniga, chekka yoki Instagram'ga qo'ying: mijoz skanerlasa, ilovada to'g'ridan-to'g'ri sizning do'koningiz ochiladi (ilova yo'q bo'lsa — Google Play).")}
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <a href={marketQrDataUrl(marketShopLink(companyId))} download={`ecode-market-qr-${companyId}.gif`}
+                  className="px-3 py-1.5 bg-blue-50 text-blue-600 hover:bg-blue-100 text-xs font-semibold rounded-lg">{tf('settings.market.qrDownload', 'QR-kodni yuklab olish')}</a>
+                <button type="button" onClick={() => { navigator.clipboard?.writeText(marketShopLink(companyId)); toast.success(tf('settings.market.copied', 'Havola nusxalandi')); }}
+                  className="px-3 py-1.5 bg-slate-50 text-slate-700 hover:bg-slate-100 text-xs font-semibold rounded-lg">{tf('settings.market.copyLink', 'Havolani nusxalash')}</button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
@@ -2819,6 +2875,13 @@ function PaymentTerminalsSection() {
 
 import Filiallar from './Filiallar';
 import { getSettingsMenus } from '../../constants/settingsMenus';
+import qrcode from 'qrcode-generator';
+
+/** E-code Market: do'kon QR-kodi (skanerlansa ilovada shu do'kon ochiladi, ilova yo'q bo'lsa Play Market) */
+const marketShopLink = (companyId) => `${window.location.origin}/api/market/open/${companyId}`;
+const marketQrDataUrl = (text) => {
+  try { const q = qrcode(0, 'M'); q.addData(text); q.make(); return q.createDataURL(6, 2); } catch { return ''; }
+};
 
 // ── Main Settings Component ──────────────────────────────────────────────────
 // ── Smenalar tab (T1.11) ──────────────────────────────────────────────────────

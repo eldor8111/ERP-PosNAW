@@ -961,6 +961,8 @@ from app.routers import marketplace_admin as _marketplace_admin  # noqa: E402
 app.include_router(_marketplace_admin.router, prefix=API_PREFIX)
 app.include_router(courier_bot.router, prefix=API_PREFIX)
 app.include_router(shop.router, prefix=API_PREFIX)
+from app.routers import market as market_router  # type: ignore  # E-code Market mijoz ilovasi
+app.include_router(market_router.router, prefix=API_PREFIX)
 from app.routers import branch_plans as _branch_plans_router, staff_reports as _staff_reports_router  # noqa: E402  # T4.7
 app.include_router(_branch_plans_router.router, prefix=API_PREFIX)  # T4.7: filial savdo rejasi
 app.include_router(_staff_reports_router.router, prefix=API_PREFIX)  # T4.7: ish soati va komissiya hisobotlari

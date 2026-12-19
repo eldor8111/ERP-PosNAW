@@ -81,6 +81,11 @@ class Company(Base):
     # T3.13: Telegram Mini App / bot buyurtmalari va yangi bot mijozlari uchun standart filial.
     # ORM'da ForeignKey() yo'q (yuqoridagi sabab); DB da FK bor (migratsiya t3_13, ondelete SET NULL).
     shop_default_branch_id = Column(Integer, nullable=True)
+    # E-code Market mijoz ilovasida ko'rinish (faqat business_type='retail' do'konlar)
+    market_enabled = Column(Boolean, nullable=False, default=False, server_default="false")
+    # Do'konning o'z brendli mijoz ilovasi (masalan "ASILBEK MARKET"): bo'sh bo'lmasa, /market API shu do'kon
+    # uchun market_enabled o'chiq bo'lsa ham ishlaydi (umumiy E-code Market ro'yxatida esa ko'rinmaydi)
+    market_app_name = Column(String(60), nullable=True)
 
     # ── POS sozlamalari ──
     # True (standart) — mavjud xatti-harakat: qoldiq yetarli bo'lmasa ham

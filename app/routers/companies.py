@@ -99,6 +99,7 @@ class CompanyUpdate(BaseModel):
     pharmacy_enabled: Optional[bool] = None
     pharmacy_settings: Optional[dict] = None
     uzum_market_enabled: Optional[bool] = None
+    market_enabled: Optional[bool] = None   # E-code Market ilovasida ko'rinish
 
 
 # Chek shabloni (XSS himoyasi): faqat ma'lum kalitlar va cheklangan qiymatlar
@@ -217,6 +218,7 @@ class CompanyOut(BaseModel):
     pharmacy_enabled: bool = False
     pharmacy_settings: dict = {}
     uzum_market_enabled: bool = False
+    market_enabled: bool = False
 
     class Config:
         from_attributes = True
@@ -271,6 +273,7 @@ def list_companies(
         pharmacy_enabled=bool(getattr(c, 'pharmacy_enabled', False)),
         pharmacy_settings=pharmacy_settings_of(c),
         uzum_market_enabled=bool(getattr(c, 'uzum_market_enabled', False)),
+        market_enabled=bool(getattr(c, 'market_enabled', False)),
         ))  # type: ignore[call-arg]
     return result
 
@@ -385,6 +388,7 @@ def create_company(
         pharmacy_enabled=bool(getattr(c, 'pharmacy_enabled', False)),
         pharmacy_settings=pharmacy_settings_of(c),
         uzum_market_enabled=bool(getattr(c, 'uzum_market_enabled', False)),
+        market_enabled=bool(getattr(c, 'market_enabled', False)),
     )  # type: ignore[call-arg]
 
 
@@ -424,6 +428,11 @@ def update_company(
         update_data.pop("pharmacy_enabled", None)
     if update_data.get("credit_limit_scope") is None:
         update_data.pop("credit_limit_scope", None)  # NOT NULL ustun (T2.12)
+    # E-code Market: NOT NULL ustun; hozircha faqat do'kon (retail) turidagi korxonalar ulanadi
+    if update_data.get("market_enabled") is None:
+        update_data.pop("market_enabled", None)
+    elif update_data["market_enabled"] and (c.business_type or "retail") != "retail":
+        raise HTTPException(status_code=400, detail="E-code Market hozircha faqat do'konlar uchun")
 
     # Marketplace agentlari modulini faqat super_admin yoqib/o'chira oladi (tarix audit logga yoziladi)
     if "marketplace_agents_enabled" in update_data:
@@ -553,6 +562,7 @@ def update_company(
         pharmacy_enabled=bool(getattr(c, 'pharmacy_enabled', False)),
         pharmacy_settings=pharmacy_settings_of(c),
         uzum_market_enabled=bool(getattr(c, 'uzum_market_enabled', False)),
+        market_enabled=bool(getattr(c, 'market_enabled', False)),
     )  # type: ignore[call-arg]
 
 

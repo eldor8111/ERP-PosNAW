@@ -90,3 +90,4 @@ from .ai_assistant import AiConversation, AiMessage, AiFile  # type: ignore  # E
 from .restaurant import KitchenStation, Hall, RestaurantTable, ModifierGroup, Modifier, ProductModifierGroup, MenuStop, RestaurantTerminal, RestaurantCostChange, Reservation  # type: ignore  # R0.3, R1.3, R1.5, R6.1, R7.5, R8.1: restoran sexlari, zallar, stollar
 from .restaurant_order import RestaurantOrder, RestaurantOrderItem, KitchenTicket, RestaurantOfflineOp  # type: ignore  # R3, R5.0: restoran cheklari
 from .otp_session import OtpSession  # type: ignore  # OTP sessiyalari (barcha worker'lar uchun umumiy)
+from .market import MarketUser, MarketDevice  # type: ignore  # E-code Market mijoz ilovasi
