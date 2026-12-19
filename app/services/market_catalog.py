@@ -21,6 +21,7 @@ from app.services.shop_branch import catalog_branch_id  # type: ignore
 from app.services.shop_catalog import shop_warehouse_ids  # type: ignore
 from app.services.shop_variants import shop_variants  # type: ignore
 from app.services.warehouse_scope import NON_SELLABLE_TYPES  # type: ignore
+from app.utils.units import is_fractional_unit
 
 SORTS = ("default", "popular", "new", "price_asc", "price_desc")
 POPULAR_DAYS = 90
@@ -114,7 +115,7 @@ def _items(db: Session, company, products: List[Product], wh_ids: List[int]) -> 
             available = sum(v["available"] for v in sizes)
             price = min((v["price"] for v in sizes), default=float(p.sale_price or 0))
         else:
-            available = max(0, int(stock_by_product.get(p.id, 0)))
+            available = max(0, round(stock_by_product.get(p.id, 0), 3))
             price = float(p.sale_price or 0)
         out.append({
             "id": p.id,
@@ -122,6 +123,7 @@ def _items(db: Session, company, products: List[Product], wh_ids: List[int]) -> 
             "price": price,
             "available": available,
             "unit": p.unit or "dona",
+            "fractional": is_fractional_unit(p.unit),
             "category_id": p.category_id,
             "category": cats.get(p.category_id),
             "image_url": p.image_url or None,

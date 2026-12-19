@@ -26,6 +26,7 @@ from app.models.courier import Courier
 from app.models.customer import Customer
 from app.models.order import Order, OrderStatus
 from app.models.product import Product
+from app.utils.units import qty_json
 
 router = APIRouter(prefix="/courier-bot", tags=["courier-bot"])
 
@@ -264,7 +265,7 @@ def courier_my_orders(
             }
         groups[key]["items"].append({
             "product_name": products_by_id.get(o.product_id, "—") + size_of.get(o.id, ""),
-            "quantity": o.quantity,
+            "quantity": qty_json(o.quantity),
             "total_amount": float(o.total_amount),
         })
         groups[key]["total_amount"] += float(o.total_amount)

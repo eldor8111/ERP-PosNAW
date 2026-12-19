@@ -58,4 +58,4 @@ def test_out_of_stock_size_rejected_when_setting_off(client, db, t):
     db.flush()
     r = client.post(f"/api/shop/{t['c'].id}/order", params=auth,
                     json={"items": [{"product_id": t["p"].id, "variant_id": t["v27"].id, "quantity": 5}]})
-    assert r.status_code == 400 and "4 ta bor" in r.json()["detail"]   # o'lchamsiz 50 hisobga olinmaydi
+    assert r.status_code == 400 and "4 m2 bor" in r.json()["detail"]   # o'lchamsiz 50 hisobga olinmaydi; m2 kasr birlik

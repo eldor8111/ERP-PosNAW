@@ -23,6 +23,7 @@ from app.models.branch import Branch  # type: ignore
 from app.services.shop_branch import list_pickup_branches  # type: ignore
 from app.services.shop_catalog import create_shop_order, list_shop_products, shop_warehouse_ids  # type: ignore
 from app.models.sale import Sale, PaymentType  # type: ignore
+from app.utils.units import qty_json  # type: ignore
 
 router = APIRouter(prefix="/shop", tags=["shop"])
 
@@ -116,16 +117,18 @@ class ProductOut(BaseModel):
     id: int
     name: str
     price: float
-    available: int
+    available: float
     category: Optional[str] = None
     image_url: Optional[str] = None
     # O'lchamli tovar: [{id, name, price, available, image_url}]; `price` — eng arzon o'lcham, `available` — yig'indi
     variants: Optional[List[dict]] = None
+    unit: str = "dona"
+    fractional: bool = False   # kg/metr/litr: kasr miqdor yoki summa bo'yicha buyurtma
 
 
 class CartItemIn(BaseModel):
     product_id: int
-    quantity: int
+    quantity: float   # kg/metr tovarda kasr (0.5); donali tovarda butun — serverda tekshiriladi
     variant_id: Optional[int] = None   # o'lchamli tovarda majburiy
 
 
@@ -220,9 +223,11 @@ def shop_my_orders(
 
     product_ids = {o.product_id for o in orders}
     product_names = {}
+    product_units = {}
     if product_ids:
-        for p in db.query(Product.id, Product.name).filter(Product.id.in_(product_ids)).all():
+        for p in db.query(Product.id, Product.name, Product.unit).filter(Product.id.in_(product_ids)).all():
             product_names[p.id] = p.name
+            product_units[p.id] = p.unit or "dona"
     from app.services.shop_variants import order_size_suffix
     size_of = order_size_suffix(db, orders)
 
@@ -245,7 +250,8 @@ def shop_my_orders(
             "branch_name": order_branch.name if order_branch else None,
             "pickup_address": order_branch.address if (order_branch and is_pickup) else None,
             "product_name": product_names.get(order.product_id, "—") + size_of.get(order.id, ""),
-            "quantity": order.quantity,
+            "quantity": qty_json(order.quantity),
+            "unit": product_units.get(order.product_id, "dona"),
             "unit_price": float(order.unit_price),
             "total_amount": float(order.total_amount),
             "status": order.status.value if hasattr(order.status, "value") else str(order.status),

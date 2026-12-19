@@ -35,7 +35,7 @@ class Order(Base):
     warehouse_id = Column(Integer, ForeignKey("warehouses.id"), nullable=True, index=True)
     product_id = Column(Integer, ForeignKey("products.id"), nullable=False)
     variant_id = Column(Integer, ForeignKey("product_variants.id"), nullable=True)  # o'lchamli tovar o'lchami
-    quantity = Column(Integer, nullable=False)
+    quantity = Column(Numeric(14, 3), nullable=False)  # kasr: 0,5 kg, 1,25 m (oq_1)
     unit_price = Column(Numeric(16, 4), nullable=False)
     total_amount = Column(Numeric(20, 4), nullable=False)
     # DB ustuni oddiy VARCHAR (migration'da sa.String(50) sifatida yaratilgan) —

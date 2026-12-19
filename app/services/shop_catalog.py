@@ -18,6 +18,7 @@ from app.services.shop_branch import (  # type: ignore
     catalog_branch_id, pick_fulfillment_warehouse, resolve_order_branch, shop_warehouses,
 )
 from app.services.warehouse_scope import NON_SELLABLE_TYPES  # type: ignore
+from app.utils.units import clean_qty, is_fractional_unit, qty_json  # type: ignore
 
 
 def shop_warehouse_ids(db: Session, company_id: int, branch_id: Optional[int] = None) -> List[int]:
@@ -91,7 +92,8 @@ def list_shop_products(
             available = sum(v["available"] for v in sizes)
             price = min((v["price"] for v in sizes), default=float(prod.sale_price or 0))
         else:
-            available = max(0, int(stock_by_product.get(prod.id, 0)))
+            # kg/metr tovarda qoldiq kasr (0,4 kg): butunga kesilsa tovar ko'rinmay qolardi
+            available = max(0, round(stock_by_product.get(prod.id, 0), 3))
             price = float(prod.sale_price or 0)
         if available <= 0 and not allow_out_of_stock:
             continue
@@ -103,6 +105,8 @@ def list_shop_products(
             "category": categories_by_id.get(prod.category_id),
             "image_url": getattr(prod, "image_url", None),
             "variants": sizes or None,
+            "unit": prod.unit or "dona",
+            "fractional": is_fractional_unit(prod.unit),
         })
 
     return result
@@ -154,7 +158,7 @@ def create_shop_order(db: Session, company, customer, data) -> List[Order]:
 
     created_orders = []
     for item in data.items:
-        if item.quantity <= 0:
+        if not item.quantity or item.quantity <= 0:
             continue
         product = db.query(Product).filter(
             Product.id == item.product_id,
@@ -173,19 +177,24 @@ def create_shop_order(db: Session, company, customer, data) -> List[Order]:
             if not variant:
                 raise HTTPException(status_code=400, detail=f"{product.name}: o'lchamni tanlang")
 
+        # kg/metr/litr tovar kasr miqdorda (0,5 kg), donali tovar faqat butun songa
+        qty = clean_qty(item.quantity, product.unit)
+        if qty is None:
+            raise HTTPException(status_code=400, detail=f"{product.name}: miqdor butun son bo'lishi kerak")
+
         if not allow_out_of_stock:
             available = stock_by_product.get((product.id, variant.id) if variant else product.id, 0)
-            if available < item.quantity:
+            if available < float(qty):
                 raise HTTPException(
                     status_code=400,
-                    detail=f"{product.name}: yetarli qoldiq yo'q ({int(max(0, available))} ta bor)",
+                    detail=f"{product.name}: yetarli qoldiq yo'q ({qty_json(round(max(0, available), 3))} {product.unit if is_fractional_unit(product.unit) else 'ta'} bor)",
                 )
 
         # Sozlama yoqilgan bo'lsa: qoldiq yetarli bo'lmasa ham qabul qilinadi,
         # do'kon xodimi keyinroq tasdiqlash/rad etish orqali hal qiladi.
         unit_price = Decimal(str(variant.sale_price if variant is not None and variant.sale_price is not None
                                  else (product.sale_price or 0)))
-        total_amount = unit_price * item.quantity
+        total_amount = (unit_price * qty).quantize(Decimal("0.01"))
 
         order = Order(
             order_group_id=order_group_id,
@@ -195,7 +204,7 @@ def create_shop_order(db: Session, company, customer, data) -> List[Order]:
             warehouse_id=fulfillment_wh.id,
             product_id=product.id,
             variant_id=variant.id if variant else None,
-            quantity=item.quantity,
+            quantity=qty,
             unit_price=unit_price,
             total_amount=total_amount,
             status=OrderStatus.pending,

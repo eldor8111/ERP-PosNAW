@@ -369,3 +369,49 @@ def test_brand_order_goes_to_shop_orders(client, db, brand):
     assert r.status_code == 201, r.text
     o = db.query(Order).filter(Order.company_id == brand.c.id).one()
     assert o.status == OrderStatus.pending and o.payment_type == "card" and o.quantity == 2
+
+
+def test_fractional_qty_for_kg_and_metr_but_not_pieces(client, db, brand):
+    """kg/metr tovar kasr miqdorda (summa bo'yicha) buyurtma qilinadi; donali tovar faqat butun son."""
+    candy = _product(db, brand.c, price="50000", name="Konfet Alpen Gold", unit="kg")
+    board = _product(db, brand.c, price="20000", name="Taxta 2 sm", unit="metr")
+    db.add(StockLevel(product_id=candy.id, warehouse_id=brand.w.id, quantity=Decimal("0.75")))
+    db.add(StockLevel(product_id=board.id, warehouse_id=brand.w.id, quantity=Decimal("12")))
+    db.commit()
+
+    # katalogda kasr qoldiq ko'rinadi (0,75 kg butunga kesilib 0 bo'lib yashirinmaydi) va belgi bor
+    cat = client.get(f"/api/market/shops/{brand.c.id}/catalog", params={"q": "Konfet"}).json()
+    it = cat["items"][0]
+    assert it["available"] == 0.75 and it["unit"] == "kg" and it["fractional"] is True
+
+    h = _login(client)
+    r = client.post(f"/api/market/shops/{brand.c.id}/orders", headers=h, json={
+        "items": [{"product_id": candy.id, "quantity": 0.4}, {"product_id": board.id, "quantity": 0.5}],
+        "delivery_type": "pickup", "payment_type": "cash"})
+    assert r.status_code == 201, r.text
+    rows = {o.product_id: o for o in db.query(Order).filter(Order.company_id == brand.c.id).all()}
+    assert rows[candy.id].quantity == Decimal("0.4") and rows[candy.id].total_amount == Decimal("20000")
+    assert rows[board.id].quantity == Decimal("0.5") and rows[board.id].total_amount == Decimal("10000")
+
+    mine = client.get("/api/market/orders", headers=h).json()
+    items = {i["product_id"]: i for g in mine for i in g["items"]}
+    assert items[candy.id]["quantity"] == 0.4 and items[candy.id]["unit"] == "kg"
+
+    # qoldiq cheklovi kasrda ham ishlaydi: 0,75 kg bor, 0,8 kg so'raldi
+    r = client.post(f"/api/market/shops/{brand.c.id}/orders", headers=h, json={
+        "items": [{"product_id": candy.id, "quantity": 0.8}], "delivery_type": "pickup"})
+    assert r.status_code == 400 and "0.75 kg" in r.json()["detail"]
+
+    # donali tovar yarimta buyurtma qilinmaydi
+    r = client.post(f"/api/market/shops/{brand.c.id}/orders", headers=h, json={
+        "items": [{"product_id": brand.milk.id, "quantity": 1.5}], "delivery_type": "pickup"})
+    assert r.status_code == 400 and "butun" in r.json()["detail"]
+
+
+def test_units_helper():
+    from app.utils.units import clean_qty, is_fractional_unit, qty_json
+    assert is_fractional_unit("KG") and is_fractional_unit("кг") and is_fractional_unit("метр") and is_fractional_unit("m.")
+    assert not is_fractional_unit("dona") and not is_fractional_unit("шт") and not is_fractional_unit(None)
+    assert clean_qty(0.3333, "kg") == Decimal("0.333") and clean_qty(2, "dona") == Decimal("2")
+    assert clean_qty(1.5, "dona") is None and clean_qty(0, "kg") is None and clean_qty(-1, "kg") is None
+    assert qty_json(Decimal("2.000")) == 2 and isinstance(qty_json(Decimal("2.000")), int) and qty_json(Decimal("0.400")) == 0.4

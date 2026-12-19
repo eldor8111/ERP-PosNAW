@@ -18,6 +18,7 @@ from app.models.order import Order, OrderStatus  # type: ignore
 from app.models.customer import Customer  # type: ignore
 from app.models.product import Product  # type: ignore
 from app.utils.report_utils import date_bounds  # type: ignore
+from app.utils.units import clean_qty, qty_json  # type: ignore
 
 router = APIRouter(prefix="/orders", tags=["orders"])
 logger = logging.getLogger(__name__)
@@ -48,7 +49,7 @@ ALLOWED_TRANSITIONS = {
 class OrderIn(BaseModel):
     customer_id: int
     product_id: int
-    quantity: int
+    quantity: float   # kg/metr: kasr; donali: butun
     payment_type: Optional[str] = "cash"
     notes: Optional[str] = None
 
@@ -58,7 +59,7 @@ class OrderOut(BaseModel):
     customer_id: int
     branch_id: int
     product_id: int
-    quantity: int
+    quantity: float
     unit_price: Decimal
     total_amount: Decimal
     status: OrderStatus
@@ -98,18 +99,19 @@ def create_order(
     if not product:
         raise HTTPException(status_code=404, detail="Mahsulot topilmadi")
 
-    if data.quantity <= 0:
-        raise HTTPException(status_code=400, detail="Miqdor 0 dan katta bo'lishi kerak")
+    qty = clean_qty(data.quantity, product.unit)
+    if qty is None:
+        raise HTTPException(status_code=400, detail="Miqdor 0 dan katta bo'lishi kerak (donali tovarda butun son)")
 
     unit_price = Decimal(str(product.sale_price))
-    total_amount = unit_price * data.quantity
+    total_amount = (unit_price * qty).quantize(Decimal("0.01"))
 
     order = Order(
         company_id=current_user.company_id,
         customer_id=data.customer_id,
         branch_id=order_branch_id,
         product_id=data.product_id,
-        quantity=data.quantity,
+        quantity=qty,
         unit_price=unit_price,
         total_amount=total_amount,
         status=OrderStatus.pending,
@@ -251,9 +253,11 @@ def list_orders(
         for c in db.query(Customer.id, Customer.name, Customer.phone).filter(Customer.id.in_(customer_ids)).all():
             customers_by_id[c.id] = c
     products_by_id = {}
+    units_by_id = {}
     if product_ids:
-        for p in db.query(Product.id, Product.name).filter(Product.id.in_(product_ids)).all():
+        for p in db.query(Product.id, Product.name, Product.unit).filter(Product.id.in_(product_ids)).all():
             products_by_id[p.id] = p.name
+            units_by_id[p.id] = p.unit or "dona"
 
     groups: dict = {}
     for order in orders:
@@ -300,7 +304,8 @@ def list_orders(
             "product_id": order.product_id,
             "variant_id": getattr(order, "variant_id", None),
             "product_name": products_by_id.get(order.product_id, "—") + size_of.get(order.id, ""),
-            "quantity": order.quantity,
+            "quantity": qty_json(order.quantity),
+            "unit": units_by_id.get(order.product_id, "dona"),
             "unit_price": float(order.unit_price),
             "total_amount": float(order.total_amount),
         })
@@ -657,7 +662,7 @@ def get_pending_orders_for_branch(
             "customer_name": customer.name if customer else "—",
             "customer_phone": customer.phone if customer else "—",
             "product_name": products_by_id.get(order.product_id, "—") + size_of.get(order.id, ""),
-            "quantity": order.quantity,
+            "quantity": qty_json(order.quantity),
             "unit_price": float(order.unit_price),
             "total_amount": float(order.total_amount),
             "payment_type": order.payment_type,

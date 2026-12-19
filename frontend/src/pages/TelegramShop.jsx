@@ -3,6 +3,7 @@ import axios from 'axios'
 import { ShoppingCart, Search, Plus, Minus, X, Package, CheckCircle2, Loader2, ClipboardList, Clock, Truck, AlertCircle, Wallet, CreditCard, Copy, Receipt, Menu, Store, ChevronRight, Download, Banknote } from 'lucide-react'
 import { ECodeIconLight } from '../components/ECodeLogo'
 import { loadXLSX } from '../utils/excelLazy'
+import QtyAmountSheet from '../components/shop/QtyAmountSheet'
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8010/api'
 const fmt = (v) => Number(v || 0).toLocaleString('uz-UZ')
@@ -163,6 +164,7 @@ export default function TelegramShop() {
   const [search, setSearch] = useState('')
   const [cart, setCart] = useState({})   // kalit: "tovarId" yoki o'lchamli tovarda "tovarId:o'lchamId"
   const [sizeProduct, setSizeProduct] = useState(null)   // o'lcham tanlash oynasi
+  const [qtyProduct, setQtyProduct] = useState(null)     // kg/metr tovar: miqdor yoki summa oynasi
   const [showCart, setShowCart] = useState(false)
   const [showOrders, setShowOrders] = useState(false)
   const [myOrders, setMyOrders] = useState([])
@@ -291,8 +293,9 @@ export default function TelegramShop() {
       .filter(Boolean)
   }, [cart, products])
 
-  const cartTotal = useMemo(() => cartItems.reduce((sum, i) => sum + i.price * i.qty, 0), [cartItems])
-  const cartCount = useMemo(() => cartItems.reduce((sum, i) => sum + i.qty, 0), [cartItems])
+  const cartTotal = useMemo(() => cartItems.reduce((sum, i) => sum + Math.round(i.price * i.qty * 100) / 100, 0), [cartItems])
+  // kg/metr qatori (0,4 kg) bitta tovar deb sanaladi
+  const cartCount = useMemo(() => cartItems.reduce((sum, i) => sum + (i.fractional ? 1 : i.qty), 0), [cartItems])
 
   // item: tovar ({id, available}) yoki savat/o'lcham qatori ({key, available})
   const addToCart = useCallback((item) => {
@@ -307,6 +310,18 @@ export default function TelegramShop() {
       return next > 0 ? { ...prev, [key]: next } : prev
     })
   }, [allowOutOfStock])
+
+  // kg/metr tovar: aniq miqdor (0 — savatdan olib tashlash)
+  const setCartQty = useCallback((key, qty) => {
+    key = String(key)
+    setCart(prev => {
+      if (!(qty > 0)) {
+        const { [key]: _, ...rest } = prev
+        return rest
+      }
+      return { ...prev, [key]: qty }
+    })
+  }, [])
 
   const removeFromCart = useCallback((key) => {
     key = String(key)
@@ -626,9 +641,9 @@ export default function TelegramShop() {
                   </div>
                   <div className="p-2.5 flex-1 flex flex-col gap-1.5">
                     <p className="text-xs font-medium text-slate-700 line-clamp-2 min-h-[32px]">{product.name}</p>
-                    <p className="text-sm font-bold text-blue-600">{sized && new Set(product.variants.map(v => v.price)).size > 1 ? `${fmt(product.price)} so'mdan` : `${fmt(product.price)} so'm`}</p>
+                    <p className="text-sm font-bold text-blue-600">{sized && new Set(product.variants.map(v => v.price)).size > 1 ? `${fmt(product.price)} so'mdan` : `${fmt(product.price)} so'm`}{product.fractional && !sized ? <span className="text-[10px] font-medium text-slate-400"> / {product.unit}</span> : null}</p>
                     {product.available > 0 ? (
-                      <p className="text-[10px] text-slate-400">Qoldiq: {fmt(product.available)} ta{sized ? ` · ${product.variants.length} o'lcham` : ''}</p>
+                      <p className="text-[10px] text-slate-400">Qoldiq: {fmt(product.available)} {product.fractional ? product.unit : 'ta'}{sized ? ` · ${product.variants.length} o'lcham` : ''}</p>
                     ) : (
                       <p className="text-[10px] text-orange-500 font-medium">Tugagan — buyurtma berish mumkin</p>
                     )}
@@ -639,6 +654,13 @@ export default function TelegramShop() {
                         className={`mt-1 w-full py-1.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1 active:scale-95 transition-transform ${qty > 0 ? 'bg-blue-50 text-blue-700' : 'bg-blue-500 hover:bg-blue-600 text-white'}`}
                       >
                         {qty > 0 ? `Savatda ${qty} ta · o'zgartirish` : "O'lchamni tanlash"}
+                      </button>
+                    ) : product.fractional ? (
+                      <button
+                        onClick={() => setQtyProduct({ ...product, key: String(product.id) })}
+                        className={`mt-1 w-full py-1.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1 active:scale-95 transition-transform ${qty > 0 ? 'bg-blue-50 text-blue-700' : 'bg-blue-500 hover:bg-blue-600 text-white'}`}
+                      >
+                        {qty > 0 ? `${fmt(qty)} ${product.unit} · o'zgartirish` : <><Plus className="w-3.5 h-3.5" /> Savatga</>}
                       </button>
                     ) : qty === 0 ? (
                       <button
@@ -749,6 +771,16 @@ export default function TelegramShop() {
         </div>
       )}
 
+      {qtyProduct && (
+        <QtyAmountSheet
+          product={qtyProduct}
+          initialQty={cart[qtyProduct.key] || 0}
+          maxQty={allowOutOfStock ? null : Number(qtyProduct.available || 0)}
+          onClose={() => setQtyProduct(null)}
+          onSave={(q) => { setCartQty(qtyProduct.key, q); setQtyProduct(null) }}
+        />
+      )}
+
       {/* O'lcham tanlash: har o'lcham narxi, qoldig'i va savatdagi soni */}
       {sizeProduct && (
         <div className="fixed inset-0 z-50 flex items-end">
@@ -853,8 +885,13 @@ export default function TelegramShop() {
                       </div>
                       <div className="flex-1 min-w-0">
                         <p className="text-sm font-medium text-slate-700 truncate">{item.name}</p>
-                        <p className="text-xs text-slate-400">{fmt(item.price)} so'm × {item.qty}</p>
+                        <p className="text-xs text-slate-400">{fmt(item.price)} so'm × {fmt(item.qty)}{item.fractional ? ` ${item.unit}` : ''}{item.fractional ? ` = ${fmt(Math.round(item.price * item.qty))} so'm` : ''}</p>
                       </div>
+                      {item.fractional ? (
+                        <button onClick={() => setQtyProduct(item)} className="px-2.5 py-1.5 bg-slate-100 rounded-lg text-xs font-bold text-slate-700 active:scale-95">
+                          {fmt(item.qty)} {item.unit}
+                        </button>
+                      ) : (
                       <div className="flex items-center gap-2 bg-slate-100 rounded-lg px-1.5 py-1">
                         <button onClick={() => removeFromCart(item.key)} className="w-6 h-6 flex items-center justify-center text-slate-600 active:scale-90">
                           <Minus className="w-3.5 h-3.5" />
@@ -864,6 +901,7 @@ export default function TelegramShop() {
                           <Plus className="w-3.5 h-3.5" />
                         </button>
                       </div>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -999,7 +1037,7 @@ export default function TelegramShop() {
                         <div className="min-w-0">
                           <p className="text-sm font-medium text-slate-800 truncate">{order.product_name}</p>
                           <p className="text-xs text-slate-400 mt-0.5">
-                            {fmt(order.quantity)} ta × {fmt(order.unit_price)} so'm
+                            {fmt(order.quantity)} {order.unit && order.unit !== 'dona' ? order.unit : 'ta'} × {fmt(order.unit_price)} so'm
                           </p>
                           <p className="text-[11px] text-slate-400 mt-1">{fmtDate(order.created_at)}</p>
                         </div>

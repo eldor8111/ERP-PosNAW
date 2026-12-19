@@ -32,6 +32,7 @@ from app.models.order import Order, OrderStatus  # type: ignore
 from app.models.product import Product  # type: ignore
 from app.services.shop_branch import default_branch_for_new_customer, list_pickup_branches  # type: ignore
 from app.services.shop_catalog import create_shop_order, list_shop_products  # type: ignore
+from app.utils.units import qty_json
 
 router = APIRouter(prefix="/market", tags=["E-code Market"])
 
@@ -513,7 +514,7 @@ def market_shop_purchases(
 
 class CartItemIn(BaseModel):
     product_id: int
-    quantity: int = Field(..., ge=1, le=100000)
+    quantity: float = Field(..., gt=0, le=100000)   # kg/metr: kasr; donali: butun (serverda tekshiriladi)
     variant_id: Optional[int] = None
 
 
@@ -566,8 +567,9 @@ def market_my_orders(
         .order_by(Order.created_at.desc(), Order.id.desc()).limit(limit * 20).all()
 
     product_ids = {o.product_id for o in rows}
-    names = {p.id: p.name for p in db.query(Product.id, Product.name).filter(Product.id.in_(product_ids)).all()} \
-        if product_ids else {}
+    prow = db.query(Product.id, Product.name, Product.unit).filter(Product.id.in_(product_ids)).all() if product_ids else []
+    names = {p.id: p.name for p in prow}
+    units = {p.id: p.unit or "dona" for p in prow}
     from app.services.shop_variants import order_size_suffix  # type: ignore
     size_of = order_size_suffix(db, rows)
     company_ids = {o.company_id for o in rows}
@@ -606,7 +608,8 @@ def market_my_orders(
         g["items"].append({
             "product_id": o.product_id,
             "name": names.get(o.product_id, "—") + size_of.get(o.id, ""),
-            "quantity": o.quantity,
+            "quantity": qty_json(o.quantity),
+            "unit": units.get(o.product_id, "dona"),
             "unit_price": float(o.unit_price or 0),
             "total": float(o.total_amount or 0),
         })
