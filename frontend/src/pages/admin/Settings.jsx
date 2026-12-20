@@ -3,7 +3,7 @@ import api from '../../api/axios';
 import { useLang } from '../../context/LangContext';
 import { useAuth } from '../../context/AuthContext';
 import toast from 'react-hot-toast';
-import { saveReceiptSettings } from '../../utils/receiptBuilder';
+import { saveReceiptSettings, buildReceiptHtml } from '../../utils/receiptBuilder';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Search, Zap, Lock, ArrowRight, Check, AlertTriangle } from 'lucide-react';
 import axios from 'axios';
@@ -1531,109 +1531,38 @@ function TelegramBotTab({ companyId }) {
 }
 
 
+// Ko'rinish chop etiladigan chekning o'zi (buildReceiptHtml) — har bir tugma darhol aks etadi
+const PREVIEW_SALE = {
+  id: 1, number: '00001', created_at: '2026-06-15T09:56:00', cashier_name: 'Sardor', status: 'completed',
+  branch_name: 'Chilonzor filiali', customer_name: 'Akmal aka', note: 'Namuna izoh',
+  contractor_contacts: [{ value: '+998 90 123 45 67' }],
+  total_amount: 75000, paid_amount: 100000, discount_amount: 5000, last_payment: 50000,
+  before_debt_balances: { UZS: 50000 }, debt_amounts: { UZS: 0 },
+  items: [
+    { product_name: 'Mahsulot A', quantity: 2, unit_price: 25000, subtotal: 50000, unit: 'dona', warehouse_name: 'Asosiy ombor' },
+    { product_name: 'Mahsulot B', quantity: 1, unit_price: 30000, subtotal: 25000, discount: 5000, unit: 'quti', warehouse_name: 'Asosiy ombor', package_name: 'Quti', quantity_in_package: 12 },
+  ],
+};
+
 function ReceiptPreview({ cfg, mm }) {
-  const { t } = useLang();
   const narrow = mm === 58;
-
-  const lineSolid = { borderTop: '1.5px solid #000', margin: '6px 0' };
-  const lineDashed = { borderTop: '1.5px dashed #000', margin: '6px 0' };
-
+  const frameW = narrow ? 340 : 440;
+  const boxW = 248;
+  const scale = boxW / frameW;
+  const ref = useRef(null);
+  const [h, setH] = useState(600);
+  const html = buildReceiptHtml(PREVIEW_SALE, narrow ? '58' : '80', { ...cfg, copies: '1' });
+  const measure = () => {
+    try {
+      const d = ref.current?.contentDocument;
+      if (d?.body) setH(Math.max(200, d.documentElement.scrollHeight));
+    } catch { /* ignore */ }
+  };
+  useEffect(() => { const t = setTimeout(measure, 700); return () => clearTimeout(t); }, [html]);
   return (
-    <div className={`${narrow ? 'w-48' : 'w-64'} bg-white border border-slate-300 shadow-xl rounded-sm mx-auto font-mono leading-snug text-black font-bold`}
-      style={{ fontSize: narrow ? '10px' : '11.5px', padding: '10px' }}>
-
-      {cfg.logo && <div className="text-center mb-1"><img src={cfg.logo} alt="logo" style={{ height: `${Math.round((cfg.logo_size || 40) * 0.6)}px`, maxWidth: '100%', objectFit: 'contain', margin: '0 auto' }} /></div>}
-      {cfg.company ? <div className="text-center mb-1.5" style={{ fontSize: '13px' }}>{cfg.company}</div> : null}
-      {cfg.address && <div className="text-center mb-1.5">{cfg.address}</div>}
-      {cfg.phone && <div className="text-center mb-1.5">{t('settings.receiptPreview.tel')}: {cfg.phone}</div>}
-      {cfg.inn && <div className="text-center mb-1.5">{t('settings.receiptPreview.stir')}: {cfg.inn}</div>}
-      {cfg.header && <div className="text-center mb-1.5">{cfg.header}</div>}
-
-      <div className="flex justify-between">
-        <span>{t('settings.receiptPreview.receiptNo')}:</span>
-        <span>#00001</span>
-      </div>
-      <div className="flex justify-between">
-        <span>{t('settings.receiptPreview.cashier')}:</span>
-        <span>{cfg.show_cashier ? 'Sardor' : 'Sardor'}</span>
-      </div>
-      <div className="flex justify-between">
-        <span>{t('settings.receiptPreview.date')}:</span>
-        <span>15.06.2026 09:56</span>
-      </div>
-
-      <div style={lineDashed}></div>
-      <div className="flex justify-between">
-        <span>{t('settings.receiptPreview.customer')}:</span>
-        <span>AKMAL AKA</span>
-      </div>
-      <div style={lineDashed}></div>
-
-      {/* Items */}
-      <div>1. Mahsulot A</div>
-      <div className="flex justify-between">
-        <span>2 x 25,000</span>
-        <span>50,000</span>
-      </div>
-      <div style={lineDashed}></div>
-
-      <div>2. Mahsulot B</div>
-      <div className="flex justify-between">
-        <span>1 x 30,000</span>
-        <span>30,000</span>
-      </div>
-      <div style={lineDashed}></div>
-
-      <div className="flex justify-between">
-        <span>{t('settings.receiptPreview.itemsCount')}:</span>
-        <span>{t('settings.receiptPreview.itemsCountSample')}</span>
-      </div>
-      <div style={lineSolid}></div>
-
-      <div className="flex justify-between">
-        <span>{t('settings.receiptPreview.totalCaps')}:</span>
-        <span>80,000 so'm</span>
-      </div>
-      <div style={lineDashed}></div>
-
-      <div className="flex justify-between">
-        <span>{t('settings.receiptPreview.payment')}:</span>
-        <span>100,000 so'm</span>
-      </div>
-      <div style={lineDashed}></div>
-
-      <div className="flex justify-between">
-        <span>{t('settings.receiptPreview.prevDebt')}:</span>
-        <span>0 so'm</span>
-      </div>
-      <div className="flex justify-between">
-        <span>{t('settings.receiptPreview.toDebt')}:</span>
-        <span>0 so'm</span>
-      </div>
-      <div style={lineSolid}></div>
-
-      <div className="flex justify-between">
-        <span>{t('settings.receiptPreview.totalDebt')}:</span>
-        <span>0 so'm</span>
-      </div>
-      <br />
-      <div className="flex justify-between">
-        <span>{t('settings.receiptPreview.change')}:</span>
-        <span>20,000 so'm</span>
-      </div>
-
-      {cfg.show_qr && (
-        <>
-          <div style={lineDashed}></div>
-          <div className="text-center">
-            <div className="w-12 h-12 bg-slate-100 border border-slate-200 mx-auto grid" style={{ gridTemplateColumns: 'repeat(5,1fr)', gap: '1px', padding: '3px' }}>
-              {Array.from({ length: 25 }).map((_, i) => <div key={i} className={i % 3 === 0 ? 'bg-slate-800' : 'bg-white'} />)}
-            </div>
-          </div>
-        </>
-      )}
-
-      <div className="text-center mt-3">{cfg.footer || t('settings.receiptPreview.thanks')}</div>
+    <div className="bg-white border border-slate-300 shadow-xl rounded-sm mx-auto overflow-hidden" style={{ width: boxW, height: Math.ceil(h * scale) }}>
+      <iframe ref={ref} title="receipt-preview" srcDoc={html} onLoad={measure} scrolling="no"
+        style={{ width: frameW, height: h, border: 0, transform: `scale(${scale})`, transformOrigin: '0 0', background: '#fff' }} />
     </div>
   );
 }

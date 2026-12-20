@@ -16,7 +16,7 @@ const Settings = (() => {
       el.innerHTML = printerPanel();
       loadPrinters();
     }
-    else if (currentTab === 'receipt')   el.innerHTML = receiptPanel();
+    else if (currentTab === 'receipt') { el.innerHTML = receiptPanel(); _rPreview(); }
     else if (currentTab === 'shift')     el.innerHTML = shiftPanel();
     else if (currentTab === 'fiscal')  { el.innerHTML = fiscalPanel(); _fiscalPanelLoad(); }
     else if (currentTab === 'favorites') favoritesPanel(); // async, sets innerHTML itself
@@ -169,37 +169,153 @@ const Settings = (() => {
       </div>`;
   }
 
-  // ── Receipt Panel ─────────────────────────────────────────────────────
+  // ── Receipt Panel: saytdagi "Chek sozlamalari" (58mm / 80mm) bilan bir xil ─────────
+  let _rKey = null;      // 'r58' | 'r80' — tahrirlanayotgan shablon
+  let _rDraft = null;    // saqlanmagan tahrir
+
+  const _canEditReceipt = () => ['admin', 'director', 'super_admin'].includes(String((DB.get('user', {}) || {}).role || '').toLowerCase());
+
+  const R_GROUPS = () => [
+    [_t('set.rg_header', "Sarlavha bo'limi"), [
+      ['show_number', _t('set.rf_number', 'Chek raqami')], ['show_date', _t('set.rf_date', 'Sana va vaqt')],
+      ['show_status', _t('set.rf_status', 'Holat')], ['show_branch', _t('set.rf_branch', 'Filial nomi')],
+      ['show_customer', _t('set.rf_customer', 'Mijoz')], ['show_employee', _t('set.rf_employee', 'Xodim / Kassir ismi')],
+    ]],
+    [_t('set.rg_item', 'Mahsulot qatori'), [
+      ['show_ordering_number', _t('set.rf_order_no', '№ tartib raqami')], ['show_unit', _t('set.rf_unit', "O'lchov birligi")],
+      ['show_warehouse', _t('set.rf_warehouse', 'Ombor nomi')], ['show_package', _t('set.rf_package', "Paket ma'lumoti")],
+      ['show_price_per_unit', _t('set.rf_unit_price', 'Birlik narxi')], ['show_discount', _t('set.rf_discount', 'Chegirma')],
+      ['show_price_with_discount', _t('set.rf_disc_price', 'Chegirmali narx')], ['show_currency', _t('set.rf_currency', 'Valyuta nomi')],
+    ]],
+    [_t('set.rg_total', "Jami bo'lim"), [
+      ['show_total', _t('set.rf_total', 'Jami summa')], ['show_net_price', _t('set.rf_net', 'Sof narx')],
+      ['show_total_quantity', _t('set.rf_total_qty', 'Jami miqdor')], ['show_total_national', _t('set.rf_national', 'Milliy valyutada jami')],
+      ['show_payment_type', _t('set.rf_payment', "To'lov turi va summasi")],
+    ]],
+    [_t('set.rg_debt', "Qarz bo'limi"), [
+      ['show_debt', _t('set.rf_debt', 'Joriy qarzdorlik')], ['show_before_debt', _t('set.rf_prev_debt', 'Oldingi qarz')],
+      ['show_last_payment', _t('set.rf_last_pay', "Oxirgi to'lov")],
+    ]],
+    [_t('set.rg_extra', "Qo'shimcha"), [
+      ['show_note', _t('set.rf_note', 'Izoh')], ['show_contractor_contact', _t('set.rf_contact', 'Mijoz kontakti')],
+      ['show_cashier', _t('set.rf_sign', 'Kassir imzosi satri')], ['show_barcode', _t('set.rf_barcode', 'Barkod')],
+      ['show_qr', _t('set.rf_qr', 'QR kod')],
+    ]],
+  ];
+
+  function _rEnsureDraft() {
+    if (!_rKey) _rKey = ReceiptCfg.keyFor();
+    if (!_rDraft) {
+      const c = ReceiptCfg.forWidth(_rKey === 'r58' ? '58mm' : '80mm');
+      const d = {};
+      Object.keys(ReceiptCfg.DEFAULTS).forEach(k => { d[k] = c[k]; });
+      _rDraft = d;
+    }
+    return _rDraft;
+  }
+
   function receiptPanel() {
-    const t = DB.get('receiptTemplate', {});
-    const logo = DB.get('receiptLogo', '');
-    const lsz = DB.get('receiptLogoSize', 'm');
+    const d = _rEnsureDraft();
+    const can = _canEditReceipt();
+    const dis = can ? '' : 'disabled';
+    const inp = (id, key, ph) => `<input id="${id}" type="text" value="${esc(d[key] || '')}" placeholder="${esc(ph)}" ${dis}
+      oninput="Settings.rSet('${key}', this.value)"/>`;
+    const tabBtn = (k, lbl) => `<button class="btn btn-sm ${_rKey === k ? 'btn-primary' : 'btn-secondary'}" onclick="Settings.rTab('${k}')">${lbl}</button>`;
+    const b = ReceiptCfg.branchInfo();
     return `<h2>${_t('set.receipt_title', '🧾 Chek shabloni')}</h2>
+      <div class="sr-sub" style="margin-bottom:10px">${_t('set.receipt_sync_hint', "Sozlamalar saytdagi \"Sozlamalar → Chek sozlamalari\" bilan bir xil: bu yerda saqlansa saytda ham o'zgaradi, saytda o'zgartirilsa sinxronlashda kassaga keladi.")}</div>
+      ${can ? '' : `<div class="sr-sub" style="margin-bottom:10px;color:var(--orange)">${_t('set.receipt_admin_only', "Chek shablonini faqat admin yoki direktor o'zgartira oladi.")}</div>`}
+      ${b.name && b.receipt_templates && Object.keys(b.receipt_templates).length ? `<div class="sr-sub" style="margin-bottom:10px">${_t('set.receipt_branch_tpl', 'Bu filialning o\'z shabloni bor ({name}): chekda filial sozlamalari ustun.', { name: esc(b.name) })}</div>` : ''}
+      <div style="display:flex;gap:6px;margin-bottom:12px">
+        ${tabBtn('r58', _t('set.receipt_tab58', 'Chek 58mm'))}
+        ${tabBtn('r80', _t('set.receipt_tab80', 'Chek 80mm'))}
+      </div>
+      <div style="display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap">
+      <div style="flex:1;min-width:320px">
       <div class="setting-group">
         <div class="form-row"><label>${_t('set.receipt_logo_lbl', 'Chek logotipi')}</label>
           <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-            <div id="s-r-logo-prev" style="min-width:120px;min-height:56px;padding:6px;border:1px solid var(--border);border-radius:8px;background:#fff;display:flex;align-items:center;justify-content:center;font-size:12px;color:var(--text2)">
-              ${logo ? `<img src="${logo}" alt="" style="max-width:180px;max-height:90px;object-fit:contain">` : _t('set.receipt_no_logo_short', "Logo yo'q")}</div>
-            <label class="btn btn-secondary btn-sm" style="cursor:pointer">${_t('set.receipt_pick_img_plain', 'Rasm tanlash')}
+            <div style="min-width:120px;min-height:56px;padding:6px;border:1px solid var(--border);border-radius:8px;background:#fff;display:flex;align-items:center;justify-content:center;font-size:12px;color:#64748b">
+              ${ReceiptCfg.safeImg(d.logo) && /^data:/.test(d.logo) ? `<img src="${esc(d.logo)}" alt="" style="max-width:180px;max-height:${Math.min(90, Number(d.logo_size) || 40)}px;object-fit:contain">` : (d.logo ? _t('set.receipt_logo_url', 'Logo (havola)') : _t('set.receipt_no_logo_short', "Logo yo'q"))}</div>
+            ${can ? `<label class="btn btn-secondary btn-sm" style="cursor:pointer">${_t('set.receipt_pick_img_plain', 'Rasm tanlash')}
               <input id="s-r-logo" type="file" accept="image/png,image/jpeg,image/webp,image/bmp" style="display:none" onchange="Settings.pickReceiptLogo(this)"></label>
-            ${logo ? `<select id="s-r-logo-size" class="pf-input" style="width:auto" onchange="Settings.setReceiptLogoSize(this.value)">
-              <option value="s" ${lsz === 's' ? 'selected' : ''}>${_t('set.size_s', 'Kichik')}</option>
-              <option value="m" ${lsz === 'm' ? 'selected' : ''}>${_t('set.size_m', "O'rta")}</option>
-              <option value="l" ${lsz === 'l' ? 'selected' : ''}>${_t('set.size_l', 'Katta')}</option></select>
-            <button class="btn btn-sm btn-danger" onclick="Settings.removeReceiptLogo()">${_t('common.cancel', "O'chirish")}</button>` : ''}
+            ${d.logo ? `<button class="btn btn-sm btn-danger" onclick="Settings.removeReceiptLogo()">${_t('common.delete', "O'chirish")}</button>` : ''}` : ''}
           </div>
+          ${d.logo ? `<div style="display:flex;align-items:center;gap:8px;margin-top:8px">
+            <span style="font-size:12px;color:var(--text2)">${_t('set.logo_size', 'Hajmi')}:</span>
+            <input type="range" min="16" max="100" step="4" value="${Number(d.logo_size) || 40}" ${dis} style="flex:1;max-width:240px"
+              oninput="Settings.rSet('logo_size', Number(this.value)); document.getElementById('s-r-logo-px').textContent = this.value + 'px'">
+            <span id="s-r-logo-px" style="font-size:12px;font-family:monospace">${Number(d.logo_size) || 40}px</span></div>` : ''}
           <div style="font-size:12px;color:var(--text2);margin-top:4px">${_t('set.logo_hint', 'Chek tepasida chiqadi. Oq hoshiyasi kesiladi, chek printeri uchun kichraytirilib oq-qora qilinadi.')}</div>
         </div>
-        <div class="form-row"><label>${_t('set.shop_header', 'Korxona nomi (sarlavha)')}</label><input id="s-r-header" type="text" value="${t.header||''}" placeholder="E-Code Market"/></div>
-        <div class="form-row"><label>${_t('set.receipt_address', 'Manzil')}</label><input id="s-r-address" type="text" value="${t.address||''}" placeholder="${_t('set.receipt_addr_ph', 'Toshkent sh.')}"/></div>
-        <div class="form-row"><label>${_t('set.receipt_phone', 'Telefon')}</label><input id="s-r-phone" type="text" value="${t.phone||''}" placeholder="+998712345678"/></div>
-        <div class="form-row"><label>${_t('set.receipt_footer_lbl', 'Pastki qisim (footer)')}</label><input id="s-r-footer" type="text" value="${t.footer||''}" placeholder="${_t('set.receipt_footer_ph', 'Rahmat! Yana keling!')}"/></div>
-        <div style="display:flex;gap:8px;margin-top:8px">
-          <button class="btn btn-primary btn-sm" onclick="Settings.saveReceipt()">${_t('common.save', 'Saqlash')}</button>
-          <button class="btn btn-secondary btn-sm" onclick="Settings.loadServerTemplate()">${_t('set.load_server', 'Serverdan yuklash')}</button>
+        <div class="form-row"><label>${_t('set.shop_header', 'Korxona nomi')}</label>${inp('s-r-company', 'company', 'E-Code Market')}</div>
+        <div class="form-row"><label>${_t('set.receipt_phone', 'Telefon')}</label>${inp('s-r-phone', 'phone', '+998 90 000 00 00')}</div>
+        <div class="form-row"><label>${_t('set.receipt_address', 'Manzil')}</label>${inp('s-r-address', 'address', _t('set.receipt_addr_ph', "Shahar, ko'cha, uy"))}</div>
+        <div class="form-row"><label>${_t('set.receipt_inn', 'STIR / INN')}</label>${inp('s-r-inn', 'inn', '123456789')}</div>
+        <div class="form-row"><label>${_t('set.receipt_header_line', 'Bosh satr (sarlavha)')}</label>${inp('s-r-header', 'header', _t('set.receipt_header_ph', 'Masalan: Toshkent shahri, Chilonzor t.'))}</div>
+        <div class="form-row"><label>${_t('set.receipt_footer_lbl', 'Oxirgi satr (tagso\'z)')}</label>${inp('s-r-footer', 'footer', _t('set.receipt_footer_ph', 'Xaridingiz uchun rahmat!'))}</div>
+      </div>
+      <div class="setting-group">
+        <h3>${_t('set.receipt_fields', "Chekda ko'rsatiladigan maydonlar")}</h3>
+        ${R_GROUPS().map(([title, fields]) => `
+          <div style="font-size:11px;font-weight:800;color:var(--text2);text-transform:uppercase;margin:10px 0 4px">${title}</div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px 18px">
+            ${fields.map(([k, lbl]) => `<div style="display:flex;align-items:center;gap:8px">
+              <div class="toggle ${d[k] ? 'on' : ''}" id="s-rt-${k}" ${can ? `onclick="Settings.rToggle('${k}')"` : 'style="opacity:.6"'}></div>
+              <span style="font-size:13px">${lbl}</span></div>`).join('')}
+          </div>`).join('')}
+        <div style="display:flex;align-items:center;gap:8px;margin-top:12px">
+          <span style="font-size:13px">${_t('set.copies', 'Nusxalar soni')}:</span>
+          <select id="s-r-copies" ${dis} style="max-width:90px" onchange="Settings.rSet('copies', this.value)">
+            ${['1', '2', '3'].map(n => `<option value="${n}" ${String(d.copies || '1') === n ? 'selected' : ''}>${n} ${_t('set.copies_unit', 'ta')}</option>`).join('')}
+          </select>
         </div>
+      </div>
+      <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
+        ${can ? `<button class="btn btn-primary btn-sm" onclick="Settings.saveReceipt()">${_t('common.save', 'Saqlash')}</button>` : ''}
+        <button class="btn btn-secondary btn-sm" onclick="Settings.loadServerTemplate()">${_t('set.load_server', 'Serverdan yuklash')}</button>
+        <button class="btn btn-secondary btn-sm" onclick="Settings.printTest()">${_t('set.test_btn', '🖨️ Test cheki chop etish')}</button>
+      </div>
+      </div>
+      <div style="width:300px;flex-shrink:0">
+        <div style="font-size:11px;font-weight:800;color:var(--text2);text-transform:uppercase;margin-bottom:6px;text-align:center">${_rKey === 'r58' ? '58mm' : '80mm'} ${_t('set.receipt_preview', "chek ko'rinishi")}</div>
+        <div style="background:#fff;border:1px solid var(--border);border-radius:8px;padding:8px;overflow:hidden">
+          <iframe id="s-r-preview" style="width:100%;height:560px;border:0;background:#fff"></iframe>
+        </div>
+      </div>
       </div>`;
   }
+
+  function _rSample() {
+    return {
+      receipt_number: '00001', date: new Date().toISOString(), cashier: (DB.get('user', {}) || {}).name || 'Kassir',
+      customer_name: 'Akmal aka', customer_phone: '+998 90 123 45 67', customer_prev_debt: 50000, note: _t('set.sample_note', 'Namuna izoh'),
+      items: [
+        { name: 'Mahsulot A', quantity: 2, unit_price: 25000, total: 50000, unit: 'dona', warehouse_name: 'Asosiy ombor' },
+        { name: 'Mahsulot B', quantity: 1, unit_price: 30000, total: 30000, unit: 'quti', warehouse_name: 'Asosiy ombor', _ratio: 12, base_unit: 'dona' },
+      ],
+      total: 75000, discount: 5000, paid: 100000, change: 25000, debt: 0, payment_type: 'cash',
+    };
+  }
+
+  function _rPreview() {
+    const fr = document.getElementById('s-r-preview');
+    if (!fr || !_rDraft) return;
+    const html = POS.buildReceiptHtml(_rSample(), { ..._rDraft, __draft: true }, _rKey === 'r58' ? '58mm' : '80mm');
+    fr.srcdoc = html.replace('</style>', 'body{zoom:.82;overflow-x:hidden}</style>');
+  }
+
+  function rTab(k) { _rKey = k === 'r58' ? 'r58' : 'r80'; _rDraft = null; renderPanel(); }
+  function rSet(k, v) { _rEnsureDraft()[k] = v; _rPreviewSoon(); }
+  function rToggle(k) {
+    const d = _rEnsureDraft();
+    d[k] = !d[k];
+    const el = document.getElementById('s-rt-' + k);
+    if (el) el.classList.toggle('on', !!d[k]);
+    _rPreview();
+  }
+  let _rPt = null;
+  function _rPreviewSoon() { clearTimeout(_rPt); _rPt = setTimeout(_rPreview, 250); }
 
   // ── Shift Panel ───────────────────────────────────────────────────────
   function shiftPanel() {
@@ -620,8 +736,9 @@ const Settings = (() => {
       items: [{ name: _t('set.test_prod', 'Test Mahsulot'), quantity: 1, price: 10000, total: 10000 }],
       total: 10000, discount: 0, paid: 10000, change: 0, payment_type: 'cash'
     };
-    const tmpl        = DB.get('receiptTemplate', { header: 'E-Code Market', footer: _t('set.receipt_footer_ph', 'Rahmat! Yana keling!') });
     const width       = DB.get('printerWidth', '76mm');
+    // Chek shabloni ochiq bo'lsa — saqlanmagan tahrir bilan (shu printer kengligidagi shablon)
+    const tmpl        = (currentTab === 'receipt' && _rDraft && _rKey === ReceiptCfg.keyFor(width)) ? { ..._rDraft, __draft: true } : null;
     const printerName = DB.get('printerName', '') || undefined;
     const html = POS.buildReceiptHtml(receipt, tmpl, width);
     if (window.electron) window.electron.print.receipt(html, width, printerName).then(res => {
@@ -674,9 +791,11 @@ const Settings = (() => {
             px.data[i] = px.data[i + 1] = px.data[i + 2] = g;
           }
           ox.putImageData(px, 0, 0);
-          DB.set('receiptLogo', out.toDataURL('image/png'));
+          const dr = _rEnsureDraft();
+          dr.logo = out.toDataURL('image/png');
+          if (!Number(dr.logo_size)) dr.logo_size = 40;
           renderPanel();
-          Toast.success(_t('set.logo_saved', 'Chek logotipi saqlandi'));
+          Toast.info(_t('set.logo_pick_save', '"Saqlash" ni bosing — logo saytga ham yoziladi'));
         } catch (e) { Toast.error(_t('set.logo_read_err', "Rasmni o'qib bo'lmadi")); }
       };
       img.onerror = () => Toast.error(_t('set.logo_read_err', "Rasmni o'qib bo'lmadi"));
@@ -686,32 +805,31 @@ const Settings = (() => {
   }
 
   function setReceiptLogoSize(v) {
-    DB.set('receiptLogoSize', ['s', 'm', 'l'].includes(v) ? v : 'm');
-    Toast.success(_t('set.logo_size_saved', "Logo o'lchami saqlandi"));
+    const px = { s: 28, m: 40, l: 60 }[v] || Number(v) || 40;
+    rSet('logo_size', px);
   }
 
   function removeReceiptLogo() {
-    DB.remove('receiptLogo');
+    _rEnsureDraft().logo = '';
+    DB.remove('receiptLogo');   // eski kassa logotipi ham qaytib chiqmasin
     renderPanel();
-    Toast.success(_t('set.logo_deleted', "Chek logotipi o'chirildi"));
   }
 
-  function saveReceipt() {
-    const t = {
-      header:  document.getElementById('s-r-header').value,
-      address: document.getElementById('s-r-address').value,
-      phone:   document.getElementById('s-r-phone').value,
-      footer:  document.getElementById('s-r-footer').value,
-    };
-    DB.set('receiptTemplate', t);
-    Toast.success(_t('set.receipt_saved', 'Chek shabloni saqlandi'));
+  async function saveReceipt() {
+    if (!_canEditReceipt()) { Toast.error(_t('set.receipt_admin_only', "Chek shablonini faqat admin yoki direktor o'zgartira oladi.")); return; }
+    const d = _rEnsureDraft();
+    const res = await ReceiptCfg.save(_rKey, d);
+    if (res.server) Toast.success(_t('set.receipt_saved_srv', 'Chek shabloni saqlandi (saytda ham)'));
+    else if (res.error && (res.error.network || res.error.retryable)) Toast.warn(_t('set.receipt_saved_local', "Kassada saqlandi. Internet yo'q — saytga keyin \"Saqlash\" bilan yuboring"));
+    else Toast.error(_t('set.receipt_save_err', 'Saytga saqlanmadi: {err}', { err: (res.error && res.error.message) || '' }));
+    _rDraft = null;
+    renderPanel();
   }
 
   async function loadServerTemplate() {
     try {
-      const data = await API.settings.receiptTemplates();
-      const t = data.receipt_templates?.r80 || data.receipt_templates?.r58 || {};
-      DB.set('receiptTemplate', t);
+      await ReceiptCfg.pull();
+      _rDraft = null;
       renderPanel();
       Toast.success(_t('set.tmpl_server_ok', 'Shablon serverdan yuklandi'));
     } catch (e) { Toast.error(e.message); }
@@ -867,6 +985,6 @@ const Settings = (() => {
     saveHippoToken, clearHippoToken,
     // Customers
     addFavById, removeFav, searchFavProducts, showDefCustSearch, searchDefCust, setDefaultCust, clearDefaultCust,
-    pickReceiptLogo, setReceiptLogoSize, removeReceiptLogo,
+    pickReceiptLogo, setReceiptLogoSize, removeReceiptLogo, rTab, rSet, rToggle,
   };
 })();

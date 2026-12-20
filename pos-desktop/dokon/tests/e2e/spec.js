@@ -584,16 +584,47 @@
   console.log("23) Chek logotipi (Sozlamalar -> Chek shabloni)");
   const rcpt = { receipt_number: 'T-1', date: new Date().toISOString(), cashier: 'A', items: [{ name: 'X', quantity: 1, price: 1000, total: 1000 }],
     total: 1000, paid: 1000, change: 0, payment_type: 'cash' };
-  DB.remove('receiptLogo');
-  ok(!/class="logo"/.test(POS.buildReceiptHtml(rcpt, { header: 'Dorixona' }, '80mm')), "logo yo'q: chekda rasm yo'q");
+  DB.remove('receiptLogo'); DB.remove('receiptTemplates'); DB.remove('receiptBranch');
+  ok(!/class="logo"/.test(POS.buildReceiptHtml(rcpt, null, '80mm')), "logo yo'q: chekda rasm yo'q");
   const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==';
-  DB.set('receiptLogo', png); DB.set('receiptLogoSize', 'l');
-  const lh = POS.buildReceiptHtml(rcpt, { header: 'Dorixona' }, '80mm');
-  ok(lh.includes(`<div class="logo"><img src="${png}" alt="" style="width:85%"/></div>`) && lh.indexOf('class="logo"') < lh.indexOf('class="hname"'),
-    'logo chek tepasida, sarlavhadan oldin, katta (85%)');
+  // Eski kassa logotipi (saytda logo yo'q) hali ham chiqadi
+  DB.set('receiptTemplate', { header: 'Dorixona' }); DB.set('receiptLogo', png); DB.set('receiptLogoSize', 'l');
+  const lh = POS.buildReceiptHtml(rcpt, null, '80mm');
+  ok(lh.includes(`<div class="logo"><img src="${png}" alt="" style="height:60px"/></div>`) && lh.indexOf('class="logo"') < lh.indexOf('class="hname"') && /Dorixona/.test(lh),
+    'eski kassa logotipi va nomi: chek tepasida, sarlavhadan oldin');
   DB.set('receiptLogo', 'javascript:alert(1)');
-  ok(!/class="logo"/.test(POS.buildReceiptHtml(rcpt, {}, '80mm')), 'faqat rasm data URL qabul qilinadi');
-  DB.remove('receiptLogo'); DB.remove('receiptLogoSize');
+  ok(!/class="logo"/.test(POS.buildReceiptHtml(rcpt, null, '80mm')), 'faqat rasm data URL qabul qilinadi');
+  DB.remove('receiptLogo'); DB.remove('receiptLogoSize'); DB.remove('receiptTemplate');
+
+  console.log("23b) Saytdagi chek sozlamalari (r58 / r80) kassa chekida");
+  const site = { company: "Sayt do'koni", address: 'Toshkent', phone: '+998901112233', inn: '305000111', header: 'Bosh satr matni',
+    footer: 'Sayt tagsozi', logo: png, logo_size: 48, show_number: false, show_employee: false, show_date: true, show_status: true,
+    show_ordering_number: true, show_unit: true, show_price_per_unit: false, show_total: true, show_total_quantity: true,
+    show_payment_type: false, show_cashier: true, show_barcode: true, show_qr: true, show_branch: true, copies: '2' };
+  DB.set('receiptTemplates', { r58: { ...site, company: '58 nomi' }, r80: site, nak: {} });
+  DB.set('receiptBranch', { id: 3, name: 'Chilonzor', phone: '+998711234567', receipt_templates: {} });
+  const r2 = { ...rcpt, items: [{ name: 'Olma', quantity: 3, unit_price: 1000, total: 3000, unit: 'kg' }], total: 3000, paid: 3000, customer_name: 'Ali' };
+  const h80 = POS.buildReceiptHtml(r2, null, '80mm');
+  ok(/Sayt do'koni|Sayt do&#39;koni/.test(h80) && /Toshkent/.test(h80) && /STIR: 305000111/.test(h80) && /Bosh satr matni/.test(h80) && /Sayt tagsozi/.test(h80),
+    'sarlavha: korxona nomi, manzil, STIR, bosh satr, tagso\'z saytdan');
+  ok(/Filial: Chilonzor/.test(h80) && /Tel: \+998711234567/.test(h80), 'filial nomi va filial telefoni (filial rekvizitlari ustun)');
+  ok(!/Chek:<\/span>/.test(h80) && !/Kassir:<\/span>/.test(h80) && /Holat:/.test(h80), "o'chirilgan: chek raqami, kassir; yoqilgan: holat");
+  ok(/1\. Olma/.test(h80) && /3 kg</.test(h80) && !/× 1/.test(h80), "tartib raqami, o'lchov birligi; birlik narxi o'chirilgan");
+  ok(/Jami miqdor:/.test(h80) && !/Naqd:/.test(h80), "jami miqdor bor, to'lov turi o'chirilgan");
+  ok(/Kassir imzosi:/.test(h80) && /<rect /.test(h80) && (h80.match(/<svg/g) || []).length >= 2, 'imzo satri, shtrix-kod va QR');
+  ok(h80.includes('style="height:48px"'), 'logo saytdagi hajmda (48px)');
+  ok(/58 nomi/.test(POS.buildReceiptHtml(r2, null, '58mm')), '58mm printerda r58 shabloni');
+  DB.set('receiptBranch', { id: 3, name: 'Chilonzor', legal_name: 'Filial MCHJ', receipt_templates: { r80: { footer: 'Filial tagsozi' } } });
+  const hb = POS.buildReceiptHtml(r2, null, '80mm');
+  ok(/Filial MCHJ/.test(hb) && /Filial tagsozi/.test(hb), "filial shabloni korxona shabloni ustidan");
+  let prints = 0;
+  const _pe = window.electron;
+  window.electron = { print: { receipt: async () => { prints++; return { success: true }; } } };
+  DB.set('printerWidth', '80mm');
+  POS.printReceipt(r2); await sleep(30);
+  window.electron = _pe;
+  ok(prints === 2, 'nusxalar soni: 2 ta chek chiqarildi');
+  DB.remove('receiptTemplates'); DB.remove('receiptBranch'); DB.remove('printerWidth');
 
   console.log("24) Kursor ochiq paytida skaner (avto qo'shish) va kiloli tovar miqdorini tahrirlash");
   const kgProd = () => ({ id: 9, name: 'Olma', unit: 'kg', sale_price: 12000, stock: 50, barcode: '4780000000999', sku: 'KG1', labels: [] });
@@ -995,6 +1026,7 @@
   // Chekdagi "Oldingi qarz": kassadagi mijoz qarzi eskirgan (0) bo'lsa ham serverdagi sotuv oldi qarzi chiqadi
   await reset(OFF, [bread()]);
   Stub.createImpl = () => ({ id: 301, receipt_number: 'S-301', before_debt_balances: { UZS: 1432470 } });
+  DB.set('receiptTemplates', { r58: { show_before_debt: true }, r80: { show_before_debt: true }, nak: {} });
   await scan('111222333');
   byId('mix-cash').value = '';
   await sellNow();
@@ -1006,6 +1038,7 @@
   window.electron = _prevEl;
   ok(Stub.calls.create.length === 1 && /Oldingi qarz/.test(rcHtml) && /1[\s,.\u00a0]?432[\s,.\u00a0]?470/.test(rcHtml),
     "chekda oldingi qarz serverdan: 1 432 470 (kassadagi eskirgan qiymat emas)");
+  DB.remove('receiptTemplates');
   // Doimiy mijoz: sotuv uchun boshqa mijozga almashtirilsa, sotuvdan keyin yana doimiy mijozga qaytadi
   await reset(OFF, [bread()], { defaultCustomerId: '7', defaultCustomer: { id: 7, name: 'Doimiy' }, activeCustId: '7',
     _customers: [{ id: 7, name: 'Doimiy' }, { id: 8, name: 'Boshqa mijoz' }] });

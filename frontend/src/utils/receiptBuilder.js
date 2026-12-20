@@ -91,6 +91,8 @@ export function saveReceiptSettings(settings) {
  * @param {string} tpl - Template size: '58', '80', or 'nak'
  * @param {Object} cfg - The specific configuration template object (e.g. settings.r58) loaded from settings
  */
+const STATUS_UZ = { completed: 'Yakunlangan', pending: 'Kutilmoqda', cancelled: 'Bekor qilingan', returned: 'Qaytarilgan', partially_returned: 'Qisman qaytarilgan', debt: 'Qarzga' };
+
 export function buildReceiptHtml(sale, tpl, cfg = {}) {
   const narrow = tpl === '58';
   const isNak = tpl === 'nak' || tpl === 'A4';
@@ -465,6 +467,7 @@ export function buildReceiptHtml(sale, tpl, cfg = {}) {
   const printFs = narrow ? '11px' : '13px';
 
   const xilMaxsulot = sale.items?.length || 0;
+  const totalQtyAll = (sale.items || []).reduce((acc, i) => acc + Number(i.quantity || i.qty_ordered || 0), 0);
   
   const paidAmount = sale.payment_types_array 
     ? sale.payment_types_array.reduce((acc, curr) => acc + Number(curr.amount), 0)
@@ -492,10 +495,16 @@ export function buildReceiptHtml(sale, tpl, cfg = {}) {
 
     const orderNum = sh('show_ordering_number') ? `${idx + 1}. ` : '';
     const unitStr = sh('show_unit', false) && (i.unit || i.measurement_name) ? ` ${esc(i.unit || i.measurement_name)}` : '';
+    // Valyuta nomi: o'chirilgan bo'lsa so'mdagi qatorlarda "so'm" yozilmaydi (boshqa valyuta belgisi qoladi)
+    const showCur = sh('show_currency', false) || itemUseCur;
     const leftSide = sh('show_price_per_unit')
-      ? `${qty}${unitStr} x ${printUp} ${itemUseCur ? displaySym : ''}`
+      ? `${qty}${unitStr} x ${printUp}${showCur ? ' ' + displaySym : ''}`
       : `${qty}${unitStr}`;
-    const rightSide = sh('show_total') ? `${printSub} ${displaySym}` : '';
+    const rightSide = sh('show_total') ? `${printSub}${showCur ? ' ' + displaySym : ''}` : '';
+    const pkg = i.package_name || i.unit_info?.unit_name || '';
+    const pkgQty = Number(i.quantity_in_package || i.unit_info?.unit_ratio || 0);
+    const priceDisc = qty > 0 ? (up * qty - disc) / qty : up;
+    const printPriceDisc = itemUseCur ? (priceDisc / itemRate).toFixed(4).replace(/\.?0+$/, '') : Math.round(priceDisc).toLocaleString('uz-UZ');
 
     return `
       <div>${orderNum}${esc(i.product_name || i.product?.name || `ID=${i.product_id}`)}</div>
@@ -503,22 +512,29 @@ export function buildReceiptHtml(sale, tpl, cfg = {}) {
         <span>${leftSide}</span>
         <span>${rightSide}</span>
       </div>
+      ${sh('show_package', false) && pkg ? `<div class="flex"><span>Qadoq:</span><span>${esc(pkg)}${pkgQty > 1 ? ` (${pkgQty})` : ''}</span></div>` : ''}
+      ${sh('show_warehouse', false) && i.warehouse_name ? `<div class="flex"><span>Ombor:</span><span>${esc(i.warehouse_name)}</span></div>` : ''}
       ${sh('show_discount') && disc > 0 ? `<div class="flex"><span>Chegirma:</span><span>-${printDisc} ${displaySym}</span></div>` : ''}
+      ${sh('show_price_with_discount', false) && disc > 0 ? `<div class="flex"><span>Chegirmali narx:</span><span>${printPriceDisc} ${displaySym}</span></div>` : ''}
       <hr class="dash"/>
     `;
   }).join('');
 
-  const debtSectionHtml = (sh2('show_before_debt', 'show_before_debts') || sh('show_contractor_debts') || sh2('show_debt', 'show_debts')) ? `
+  // "Joriy qarzdorlik" (show_debt) — shu sotuvdagi qarz va jami qarz; "Oldingi qarz" alohida
+  const showCurDebt = sh2('show_debt', 'show_contractor_debts');
+  const showLastPay = sh('show_last_payment', false) && sale.last_payment != null;
+  const debtSectionHtml = (sh2('show_before_debt', 'show_before_debts') || showCurDebt || showLastPay) ? `
   ${sh2('show_before_debt', 'show_before_debts') ? `<div class="flex">
     <span>Oldingi qarz:</span>
     <span style="text-align:right">${oldDebtStr}</span>
   </div>` : ''}
-  ${sh('show_contractor_debts') ? `<div class="flex" style="align-items:flex-start;">
+  ${showLastPay ? `<div class="flex"><span>Oxirgi to'lov:</span><span>${fmtVal(sale.last_payment)}</span></div>` : ''}
+  ${showCurDebt ? `<div class="flex" style="align-items:flex-start;">
     <span>Qarzga:</span>
     <span style="text-align:right">${currentDebtStr}</span>
   </div>` : ''}
   <hr/>
-  ${sh2('show_debt', 'show_debts') ? `<div class="flex">
+  ${showCurDebt ? `<div class="flex">
     <span>Jami qarz:</span>
     <span style="text-align:right">${finalDebtStr}</span>
   </div>` : ''}` : '';
@@ -542,19 +558,22 @@ export function buildReceiptHtml(sale, tpl, cfg = {}) {
     html, body { width:${printMm}mm; }
     body { margin:0; padding:1mm 0 2mm 1mm; font-size:${printFs}; }
   }
+  .copy-break { page-break-after: always; break-after: page; }
 </style></head><body>
+<!--COPY_START-->
   ${thermalLogoHtml}
   ${hdr.company ? `<div class="center" style="margin-bottom:8px;font-size:16px;">${esc(hdr.company)}</div>` : ''}
   ${showBranch && br.name ? `<div class="center" style="margin-bottom:4px;">Filial: ${esc(br.name)}</div>` : ''}
   ${hdr.address ? `<div class="center" style="margin-bottom:4px;">${esc(hdr.address)}</div>` : ''}
   ${hdr.phone ? `<div class="center" style="margin-bottom:4px;">Tel: ${esc(hdr.phone)}</div>` : ''}
   ${hdr.inn ? `<div class="center" style="margin-bottom:6px;">STIR: ${esc(hdr.inn)}</div>` : ''}
-  
+  ${cfg.header ? `<div class="center" style="margin-bottom:6px;">${esc(cfg.header)}</div>` : ''}
+
   ${sh('show_number') ? `<div class="flex">
     <span>Chek:</span>
     <span>${esc(sale.number || sale.id || '---')}</span>
   </div>` : ''}
-  ${sh('show_cashier') ? `<div class="flex">
+  ${sh2('show_employee', 'show_cashier') ? `<div class="flex">
     <span>Kassir:</span>
     <span>${esc(sale.cashier_name || sale.cashier?.name || 'Kassir')}</span>
   </div>` : ''}
@@ -564,7 +583,7 @@ export function buildReceiptHtml(sale, tpl, cfg = {}) {
   </div>` : ''}
   ${sh('show_status', false) && sale.status ? `<div class="flex">
     <span>Holat:</span>
-    <span>${esc(sale.status)}</span>
+    <span>${esc(STATUS_UZ[sale.status] || sale.status)}</span>
   </div>` : ''}
   <hr class="dash"/>
 
@@ -578,13 +597,17 @@ export function buildReceiptHtml(sale, tpl, cfg = {}) {
     <span>Jami:</span>
     <span>${xilMaxsulot} xil mahsulot</span>
   </div>
+  ${sh('show_total_quantity', false) ? `<div class="flex"><span>Jami miqdor:</span><span>${+totalQtyAll.toFixed(3)}</span></div>` : ''}
   <hr/>
   ${sh('show_note') && sale.note ? `<div style="text-align:center;margin-top:4px;margin-bottom:4px;font-weight:bold;">Izoh: ${esc(sale.note)}</div><hr/>` : ''}
 
+  ${sh('show_net_price', false) && Number(sale.discount_amount || 0) > 0 ? `<div class="flex"><span>Chegirmasiz:</span><span>${fmtVal(Number(sale.total_amount || 0) + Number(sale.discount_amount || 0))}</span></div>` : ''}
+  ${sh('show_discount') && Number(sale.discount_amount || 0) > 0 ? `<div class="flex"><span>Chegirma:</span><span>-${fmtVal(sale.discount_amount)}</span></div>` : ''}
   <div class="flex" style="align-items:flex-start;">
     <span>JAMI:</span>
     <span style="text-align:right;">${jamiStr}</span>
   </div>
+  ${sh('show_total_national', false) ? `<div class="flex"><span>Milliy valyutada:</span><span>${Number(sale.total_amount || 0).toLocaleString('uz-UZ')} so'm</span></div>` : ''}
   <hr class="dash"/>
 
   ${sh2('show_payment_type', 'show_payment_amounts') ? `${sale.payment_currencies && sale.payment_currencies.length > 0
@@ -599,25 +622,33 @@ export function buildReceiptHtml(sale, tpl, cfg = {}) {
 
   ${change > 0 ? `<div class="flex"><span>Qaytim:</span><span>${fmtVal(change)}</span></div><hr class="dash"/>` : ''}
 
-  ${sh('show_barcode', false) ? `<div class="center" style="margin-top:8px"><svg id="__chek_barcode"></svg></div>` : ''}
-  ${sh('show_qr', false) ? `<div class="center" style="margin-top:8px"><div id="__chek_qr" style="display:inline-block"></div></div>` : ''}
+  ${sh('show_barcode', false) ? `<div class="center" style="margin-top:8px"><svg class="__chek_barcode"></svg></div>` : ''}
+  ${sh('show_qr', false) ? `<div class="center" style="margin-top:8px"><div class="__chek_qr" style="display:inline-block"></div></div>` : ''}
 
+  ${sh('show_cashier') ? `<div style="margin-top:12px;">Kassir imzosi: ____________</div>` : ''}
     <div class="center" style="margin-top:15px;">${esc(cfg.footer || 'Xaridingiz uchun raxmat!')}</div>
+<!--COPY_END-->
   ${sh('show_barcode', false) ? `<script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"><\/script>` : ''}
   ${sh('show_qr', false) ? `<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"><\/script>` : ''}
   ${sh('show_barcode', false) || sh('show_qr', false) ? `<script>
-    try { if (window.JsBarcode && document.getElementById('__chek_barcode')) JsBarcode('#__chek_barcode', ${safeJson(String(sale.number || sale.id || ''))}, { format: 'CODE128', width: 1.5, height: 38, displayValue: true, fontSize: 12, margin: 0 }); } catch (e) {}
+    try { if (window.JsBarcode && document.querySelector('.__chek_barcode')) JsBarcode('.__chek_barcode', ${safeJson(String(sale.number || sale.id || ''))}, { format: 'CODE128', width: 1.5, height: 38, displayValue: true, fontSize: 12, margin: 0 }); } catch (e) {}
     try {
-      if (window.qrcode && document.getElementById('__chek_qr')) {
+      if (window.qrcode && document.querySelector('.__chek_qr')) {
         var __q = qrcode(0, 'M');
         __q.addData(${safeJson(`Chek: ${sale.number || sale.id || ''} | Jami: ${Number(sale.total_amount || 0).toLocaleString('uz-UZ')}`)});
         __q.make();
-        document.getElementById('__chek_qr').innerHTML = __q.createImgTag(3, 2);
+        var __img = __q.createImgTag(3, 2);
+        document.querySelectorAll('.__chek_qr').forEach(function (el) { el.innerHTML = __img; });
       }
     } catch (e) {}
   <\/script>` : ''}
 </body></html>`;
+  // Nusxalar soni (Sozlamalar -> "Nusxalar soni"): chek mazmuni takrorlanadi, har nusxadan keyin sahifa (kesish)
+  const copies = Math.min(3, Math.max(1, parseInt(cfg.copies, 10) || 1));
+  const repeated = copies > 1
+    ? html.replace(/<!--COPY_START-->([\s\S]*)<!--COPY_END-->/, (_, body) => Array.from({ length: copies }, (_x, n) => (n < copies - 1 ? `<div class="copy-break">${body}</div>` : body)).join(''))
+    : html;
   // summa va valyuta bir qatorda qolsin ("1 250 000" + "so'm" ajralib ketmasin)
-  return html.replace(/ so'm/g, () => "&nbsp;so'm").replace(/\$ /g, () => '$&nbsp;').replace(/₽ /g, () => '₽&nbsp;');
+  return repeated.replace(/ so'm/g, () => "&nbsp;so'm").replace(/\$ /g, () => '$&nbsp;').replace(/₽ /g, () => '₽&nbsp;');
 }
 

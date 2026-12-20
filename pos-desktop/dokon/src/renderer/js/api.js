@@ -253,6 +253,8 @@ const API = (() => {
     },
     settings: {
       receiptTemplates: () => req('GET', '/companies/me/receipt_templates'),
+      saveReceiptTemplates: (b) => req('PUT', '/companies/me/receipt_templates', b),
+      branchReceiptTemplates: (id) => req('GET', `/branches/${id}/receipt_templates`),
     },
     companies: {
       // Korxonada yoqilgan modullar (dorixona va h.k.) va dorixona sozlamalari

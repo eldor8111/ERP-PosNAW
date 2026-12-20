@@ -220,6 +220,13 @@ const Sync = (() => {
         console.warn('Features fetch error:', e.message);
       }
 
+      // Chek shabloni saytdagi "Chek sozlamalari" dan (oflayn yoki xato bo'lsa oxirgi nusxa qoladi)
+      try {
+        if (typeof ReceiptCfg !== 'undefined') await ReceiptCfg.pull();
+      } catch (e) {
+        console.warn('Receipt templates fetch error:', e.message);
+      }
+
       // Tovarlar — pos-list asosiy (tez)
       let products = [];
       const activeWid = DB.get('warehouseId') || null;

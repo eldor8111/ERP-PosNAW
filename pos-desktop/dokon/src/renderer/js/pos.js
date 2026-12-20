@@ -3475,8 +3475,10 @@ const POS = (() => {
         receipt_number: _receiptNum, number: _receiptNum, date: _now.toISOString(),
         cashier: DB.get('user')?.name || _t('nav.cashier_def', 'Kassir'),
         customer_name: custSnap?.name || custSnap?.full_name || custSnap?.first_name || '',
+        customer_phone: custSnap?.phone || '',
         customer_prev_debt: _prevDebt,
-        items: soldItems.map(i => ({ name: i.name, quantity: i.quantity, unit_price: i.unit_price, total: Math.round(i.quantity * i.unit_price), unit: i.unit })),
+        items: soldItems.map(i => ({ name: i.name, quantity: i.quantity, unit_price: i.unit_price, total: Math.round(i.quantity * i.unit_price), unit: i.unit,
+          warehouse_name: i.warehouse_name || '', _ratio: i._ratio, base_unit: i.base_unit })),
         total, discount, paid: paidAmount, paid_amount: paidAmount, debt: debtAmount, debt_amount: debtAmount,
         change: _change, payment_type: effectiveType,
         paid_cash: pCash, paid_card: pCard, paid_uzcard: pUzcard, paid_humo: pHumo,
@@ -3694,17 +3696,20 @@ const POS = (() => {
   }
 
   // ── PRINT ─────────────────────────────────────────────────────────────────
+  // Nusxalar soni (saytdagi "Nusxalar soni") — faqat yangi sotuv chekida; qayta chop etish 1 ta
   function printReceipt(receipt) {
-    const tmpl        = DB.get('receiptTemplate', {});
     const width       = DB.get('printerWidth', '76mm');
     const printerName = DB.get('printerName', '') || undefined;
-    const html        = buildReceiptHtml(receipt, tmpl, width);
+    const html        = buildReceiptHtml(receipt, null, width);
+    const copies      = (typeof ReceiptCfg !== 'undefined') ? ReceiptCfg.forWidth(width)._copies : 1;
     if (window.electron) {
-      window.electron.print.receipt(html, width, printerName).then(res => {
-        if (res && !res.success) {
-          Toast.error(_t('pos.receipt_err', 'Chek chiqarilmadi: {err}', { err: res.failureReason || res.error || _t('pos.printer_err', 'Printer xatosi') }));
-        }
-      }).catch(() => {});
+      for (let n = 0; n < copies; n++) {
+        window.electron.print.receipt(html, width, printerName).then(res => {
+          if (res && !res.success) {
+            Toast.error(_t('pos.receipt_err', 'Chek chiqarilmadi: {err}', { err: res.failureReason || res.error || _t('pos.printer_err', 'Printer xatosi') }));
+          }
+        }).catch(() => {});
+      }
     } else {
       // Brauzer printida chek hech qachon kesmaydi —
       // oyna balandligini juda katta qilamiz (auto scroll yo'q, sahifaga bo'linmaydi)
@@ -3718,13 +3723,21 @@ const POS = (() => {
     }
   }
 
+  // Chek ko'rinishi saytdagi "Sozlamalar -> Chek sozlamalari" (58mm / 80mm shablon) bo'yicha.
+  // tmpl — eski chaqiruvlar uchun qoldirilgan; sozlama ReceiptCfg dan olinadi (printer kengligiga qarab r58 yoki r80).
   function buildReceiptHtml(r, tmpl, width, isReturn) {
     const is58 = width === '58mm';
     const is80 = width === '80mm';
-    const mmW  = is58 ? '58mm' : is80 ? '80mm' : '76mm';
     const fs   = is58 ? '11px' : '13px';
     const fsLg = is58 ? '13px' : '15px';
     const fsSm = is58 ? '10px' : '11px';
+
+    const c = (typeof ReceiptCfg !== 'undefined')
+      ? ReceiptCfg.forWidth(width, tmpl && tmpl.__draft ? tmpl : null)
+      : { ...(tmpl || {}), _company: (tmpl && tmpl.header) || '', _address: (tmpl && tmpl.address) || '', _phone: (tmpl && tmpl.phone) || '', _inn: '', _branch_name: '',
+          show_number: true, show_date: true, show_employee: true, show_customer: true, show_price_per_unit: true, show_total: true,
+          show_discount: true, show_payment_type: true, show_debt: true, show_before_debt: true, show_note: true, header: '' };
+    const on = (k) => !!c[k];
 
     const rNum = (() => {
       const n = r.receipt_number || r.number || r.sale_number || '';
@@ -3743,30 +3756,48 @@ const POS = (() => {
       } catch { return String(d).slice(0, 16); }
     };
 
-    // Chek logotipi (Sozlamalar -> Chek shabloni): faqat rasm data URL, o'lchami chek kengligiga nisbatan
-    const logoSrc = String(DB.get('receiptLogo', '') || '');
-    const logoPct = { s: 40, m: 60, l: 85 }[DB.get('receiptLogoSize', 'm')] || 60;
-    const logoHtml = /^data:image\/(png|jpeg);base64,/.test(logoSrc)
-      ? `<div class="logo"><img src="${logoSrc}" alt="" style="width:${logoPct}%"/></div>` : '';
+    // Logotip: saytdagi "Logo" va "Hajmi" (px balandlik); faqat rasm data URL yoki https
+    const logoSrc = (typeof ReceiptCfg !== 'undefined') ? ReceiptCfg.safeImg(c.logo) : '';
+    const logoPx  = Math.min(200, Math.max(12, Number(c.logo_size) || 40));
+    const logoHtml = logoSrc ? `<div class="logo"><img src="${esc(logoSrc)}" alt="" style="height:${logoPx}px"/></div>` : '';
 
     const row    = (lbl, val) => `<div class="row"><span class="lbl">${lbl}</span><span class="val">${val}</span></div>`;
     const rowBig = (lbl, val) => `<div class="row row-big"><span class="lbl">${lbl}</span><span class="val">${val}</span></div>`;
     const rowRed = (lbl, val) => `<div class="row" style="font-weight:900"><span class="lbl">${lbl}</span><span class="val">${val}</span></div>`;
     const dsep = `<div class="dsep"></div>`;
     const ssep = `<div class="ssep"></div>`;
+    const cur  = on('show_currency') ? ' ' + _cur() : '';
 
-    // Items — har biriga tartib raqami
+    // Items
     const items = r.items || [];
+    const qtyOf = (i) => parseFloat(i.quantity ?? i.qty ?? 0) || 0;
+    const priceOf = (i) => Number(i.unit_price ?? i.price ?? 0) || 0;
+    const totOf = (i) => Number(i.total ?? i.subtotal ?? (qtyOf(i) * priceOf(i))) || 0;
+    const gross = items.reduce((s, i) => s + totOf(i), 0);
+    const discount = Number(r.discount ?? r.discount_amount ?? 0) || 0;
+    const discK = gross > 0 && discount > 0 ? Math.max(0, 1 - discount / gross) : 1;
+    const totalQty = items.reduce((s, i) => s + qtyOf(i), 0);
+    const nQty = (q) => (q % 1 === 0 ? Math.floor(q) : parseFloat(q.toFixed(3)));
     const itemsHtml = items.map((i, idx) => {
-      const qtyRaw = i.quantity ?? i.qty ?? 0;
-      const qtyNum = parseFloat(qtyRaw) || 0;
-      // Remove trailing zeros: "24.000" → 24, "1.500" → 1.5
-      const qty    = qtyNum % 1 === 0 ? Math.floor(qtyNum) : parseFloat(qtyNum.toFixed(3));
-      const price  = i.unit_price ?? i.price ?? 0;
-      const tot    = i.total ?? i.subtotal ?? (qtyNum * price);
-      const unit   = i.unit ? ' ' + i.unit : '';
-      return `<div class="iname">${idx + 1}. ${esc(i.name || '')}</div>
-<div class="row"><span class="lbl">${qty}${unit} × ${fmtNum(price)}</span><span class="val">${fmtNum(tot)}</span></div>
+      const qtyNum = qtyOf(i);
+      const qty    = nQty(qtyNum);
+      const price  = priceOf(i);
+      const tot    = totOf(i);
+      const unit   = on('show_unit') && i.unit ? ' ' + esc(i.unit) : '';
+      const left   = on('show_price_per_unit') ? `${qty}${unit} × ${fmtNum(price)}${cur}` : `${qty}${unit}`;
+      const right  = on('show_total') ? `${fmtNum(tot)}${cur}` : '';
+      const iDisc  = Number(i.discount || 0) || 0;
+      const ratio  = Number(i._ratio || i.ratio || 1) || 1;
+      let extra = '';
+      if (on('show_package') && ratio > 1 && i.base_unit) extra += row(_t('rcp.package', 'Qadoq:'), `1 ${esc(i.unit || '')} = ${nQty(ratio)} ${esc(i.base_unit)}`);
+      if (on('show_warehouse') && i.warehouse_name) extra += row(_t('rcp.warehouse', 'Ombor:'), esc(i.warehouse_name));
+      if (on('show_discount') && iDisc > 0) extra += row(_t('rcp.discount', 'Chegirma:'), '-' + fmtNum(iDisc) + cur);
+      if (on('show_price_with_discount') && (discK < 1 || iDisc > 0)) {
+        const dp = qtyNum > 0 ? ((tot - iDisc) * discK) / qtyNum : price * discK;
+        extra += row(_t('rcp.disc_price', 'Chegirmali narx:'), fmtNum(Math.round(dp)) + cur);
+      }
+      return `<div class="iname">${on('show_ordering_number') ? (idx + 1) + '. ' : ''}${esc(i.name || '')}</div>
+${row(left, right)}${extra}
 <div class="dsep"></div>`;
     }).join('');
 
@@ -3809,22 +3840,24 @@ const POS = (() => {
       const paid = r.paid ?? r.paid_amount ?? 0;
       if (paid > 0) paymentRows = row(`${payLabel(pt)}:`, fmt(paid));
     }
+    const paymentSection = on('show_payment_type') && paymentRows ? paymentRows : '';
 
-    // Qarz bo'limlari — oldingi qarz HAMISHA, yangi qarz va jami faqat > 0 da
-    const prevDebt  = r.customer_prev_debt ?? r.prev_debt ?? r.previous_debt ?? r.customer_balance ?? r.customer?.debt_balance ?? r.customer?.balance ?? 0;
-    const newDebt   = r.debt ?? r.debt_amount ?? 0;
+    // Qarz bo'limi (mijoz tanlangan bo'lsa): "Oldingi qarz" va "Joriy qarzdorlik" (qarzga + jami qarz) sozlamaga qarab
+    const prevDebt  = Number(r.customer_prev_debt ?? r.prev_debt ?? r.previous_debt ?? r.customer_balance ?? r.customer?.debt_balance ?? r.customer?.balance ?? 0) || 0;
+    const newDebt   = Number(r.debt ?? r.debt_amount ?? 0) || 0;
     const totalDebt = prevDebt + newDebt;
     const change    = r.change ?? r.change_amount ?? 0;
     const custName  = r.customer_name || r.client_name || r.buyer || '';
-
-    // Yangi qarz va jami qarz (faqat > 0 da)
-    const debtSection = custName
-      ? `${dsep}
-${row(_t('rcp.prev_debt', 'Oldingi qarz:'), fmt(prevDebt))}
-${row(_t('rcp.new_debt', 'Qarzga:'), fmt(newDebt))}
-${ssep}
-${rowRed(_t('rcp.total_debt', 'Jami qarz:'), fmt(totalDebt))}`
-      : '';
+    const custPhone = r.customer_phone || r.client_phone || '';
+    let debtSection = '';
+    if (custName) {
+      const parts = [];
+      if (on('show_before_debt')) parts.push(row(_t('rcp.prev_debt', 'Oldingi qarz:'), fmt(prevDebt)));
+      if (on('show_debt')) parts.push(row(_t('rcp.new_debt', 'Qarzga:'), fmt(newDebt)));
+      if (on('show_last_payment') && r.last_payment != null) parts.push(row(_t('rcp.last_payment', "Oxirgi to'lov:"), fmt(r.last_payment)));
+      if (on('show_debt')) parts.push(ssep + rowRed(_t('rcp.total_debt', 'Jami qarz:'), fmt(totalDebt)));
+      if (parts.length) debtSection = dsep + parts.join('\n');
+    }
 
     const printWidth = is80 ? '72mm' : is58 ? '44mm' : '72mm';
     const _jobId = `${rNum}-${Date.now()}`;
@@ -3862,6 +3895,45 @@ ${rowRed(_t('rcp.total_debt', 'Jami qarz:'), fmt(totalDebt))}`
       }
     }
 
+    // Shtrix-kod va QR (chek raqami). Fiskal QR bo'lsa, ikkinchi QR chiqarilmaydi
+    let codesHtml = '';
+    if (on('show_barcode') && typeof ReceiptCfg !== 'undefined') {
+      const bc = ReceiptCfg.barcodeSvg(rNum, 40);
+      if (bc) codesHtml += `<div style="text-align:center;margin-top:6px">${bc}<div style="font-size:${fsSm}">${esc(rNum)}</div></div>`;
+    }
+    if (on('show_qr') && !r.qr_code_url && typeof ReceiptCfg !== 'undefined') {
+      const q = ReceiptCfg.qrSvg(`Chek: ${rNum} | Jami: ${fmtNum(r.total)}`, 90);
+      if (q) codesHtml += `<div style="text-align:center;margin-top:6px">${q}</div>`;
+    }
+
+    // Sarlavha: logo, korxona nomi, filial, manzil, telefon, STIR, bosh satr
+    const hdrLines = [
+      c._company ? `<span class="hname">${esc(c._company)}</span>` : '',
+      on('show_branch') && c._branch_name ? `<span class="hsub">${esc(_t('rcp.branch', 'Filial:'))} ${esc(c._branch_name)}</span>` : '',
+      c._address ? `<span class="hsub">${esc(c._address)}</span>` : '',
+      c._phone ? `<span class="hsub">Tel: ${esc(c._phone)}</span>` : '',
+      c._inn ? `<span class="hsub">${esc(_t('rcp.stir', 'STIR:'))} ${esc(c._inn)}</span>` : '',
+      c.header ? `<span class="hsub">${esc(c.header)}</span>` : '',
+    ].filter(Boolean).join('\n  ');
+    const headerHtml = hdrLines ? `<div class="header">\n  ${hdrLines}\n</div><div class="ssep"></div>` : '';
+
+    const statusTxt = isReturn ? _t('rcp.st_return', 'Qaytarilgan') : (r.status === 'debt' || newDebt > 0 ? _t('rcp.st_debt', 'Qarzga') : _t('rcp.st_done', 'Yakunlangan'));
+    const topRows = [
+      on('show_number') ? row(_t('rcp.check', 'Chek:'), esc(rNum)) : '',
+      on('show_employee') ? row(_t('rcp.cashier', 'Kassir:'), esc(r.cashier || r.cashier_name || '—')) : '',
+      on('show_date') ? row(_t('rcp.date', 'Sana:'), shortDate(r.date || r.created_at)) : '',
+      on('show_status') ? row(_t('rcp.status', 'Holat:'), esc(statusTxt)) : '',
+    ].filter(Boolean).join('\n');
+    const custRows = [
+      on('show_customer') && custName ? row(_t('rcp.customer', 'Mijoz:'), esc(custName)) : '',
+      on('show_contractor_contact') && custPhone ? row('Tel:', esc(custPhone)) : '',
+    ].filter(Boolean).join('\n');
+
+    const totalsRows = [
+      row(_t('pos.total_colon', 'Jami:'), _t('rcp.items_count', '{n} xil mahsulot', { n: items.length })),
+      on('show_total_quantity') ? row(_t('rcp.total_qty', 'Jami miqdor:'), String(nQty(totalQty))) : '',
+    ].filter(Boolean).join('\n');
+
     return `<!DOCTYPE html>
 <html><head><meta charset="UTF-8"><title>ECodePOS-${_jobId}</title>
 <style>
@@ -3874,7 +3946,7 @@ ${rowRed(_t('rcp.total_debt', 'Jami qarz:'), fmt(totalDebt))}`
   html, body { width: 100%; background: #fff; color: #000; }
   .receipt-wrap {
     width: ${printWidth};
-    margin: 0; 
+    margin: 0;
     padding: 0 4mm 4mm 0;
     line-height: 1.3;
     font-family: 'Courier New', Courier, monospace;
@@ -3893,37 +3965,36 @@ ${rowRed(_t('rcp.total_debt', 'Jami qarz:'), fmt(totalDebt))}`
   .row-red .lbl, .row-red .val { font-weight:900; }
   .iname  { font-weight:700; padding:2px 0 0; overflow-wrap:break-word; word-break:break-word; white-space:normal; }
   .footer { text-align:center; font-size:${fsSm}; font-weight:900; margin-top:6px; overflow-wrap:break-word; word-break:break-word; }
+  .sign   { margin-top:10px; font-size:${fsSm}; }
   .return-hdr { text-align:center; font-size:${fsLg}; font-weight:900; margin-bottom:3px; border:2px solid #000; padding:2px; }
   .logo { text-align:center; margin:0 0 4px; }
-  .logo img { height:auto; max-height:40mm; object-fit:contain; }
+  .logo img { width:auto; max-width:100%; max-height:40mm; object-fit:contain; }
 </style>
 </head><body>
 <div class="receipt-wrap">
 ${logoHtml}
 ${isReturn ? `<div class="return-hdr">${_t('rcp.return_hdr', '*** QAYTARISH ***')}</div>` : ''}
-${tmpl.header ? `<div class="header">
-  <span class="hname">${esc(tmpl.header)}</span>
-  ${tmpl.address ? `<span class="hsub">${esc(tmpl.address)}</span>` : ''}
-  ${tmpl.phone   ? `<span class="hsub">${esc(tmpl.phone)}</span>`   : ''}
-</div><div class="ssep"></div>` : ''}
-${row(_t('rcp.check', 'Chek:'), esc(rNum))}
-${row(_t('rcp.cashier', 'Kassir:'), esc(r.cashier || r.cashier_name || '—'))}
-${row(_t('rcp.date', 'Sana:'), shortDate(r.date || r.created_at))}
-${custName ? dsep + row(_t('rcp.customer', 'Mijoz:'), esc(custName)) : ''}
+${headerHtml}
+${topRows}
+${custRows ? dsep + custRows : ''}
 ${dsep}
 ${itemsHtml}
 ${rxSection}
-${r.note ?`<div style="text-align:center;margin-top:4px;margin-bottom:4px;font-size:${fs};font-weight:bold;">${_t('rcp.note_prefix', 'Izoh:')} ${esc(r.note)}</div>` + dsep : ''}
-${row(_t('pos.total_colon', 'Jami:'), _t('rcp.items_count', '{n} xil mahsulot', { n: items.length }))}
+${on('show_note') && r.note ? `<div style="text-align:center;margin-top:4px;margin-bottom:4px;font-size:${fs};font-weight:bold;">${_t('rcp.note_prefix', 'Izoh:')} ${esc(r.note)}</div>` + dsep : ''}
+${totalsRows}
 ${ssep}
-${r.discount > 0 ? row(_t('rcp.discount', 'Chegirma:'), '-' + fmt(r.discount)) + dsep : ''}
+${on('show_net_price') && discount > 0 ? row(_t('rcp.gross', 'Chegirmasiz:'), fmt(gross)) + dsep : ''}
+${on('show_discount') && discount > 0 ? row(_t('rcp.discount', 'Chegirma:'), '-' + fmt(discount)) + dsep : ''}
 ${rowBig(_t('rcp.total', 'JAMI:'), fmt(r.total))}
+${on('show_total_national') ? row(_t('rcp.total_national', "Milliy valyutada:"), fmt(r.total)) : ''}
 ${dsep}
-${paymentRows}
+${paymentSection}
 ${debtSection}
 ${change > 0 ? dsep + row(_t('rcp.change', 'Qaytim:'), fmt(change)) : ''}
 ${fiscalSection}
-<div class="footer">${esc(tmpl.footer || _t('rcp.default_footer', 'Xaridingiz uchun raxmat!'))}</div>
+${codesHtml}
+${on('show_cashier') ? `<div class="sign">${_t('rcp.cashier_sign', 'Kassir imzosi:')} ____________</div>` : ''}
+<div class="footer">${esc(c.footer || _t('rcp.default_footer', 'Xaridingiz uchun raxmat!'))}</div>
 </div>
 </body></html>`;
   }
