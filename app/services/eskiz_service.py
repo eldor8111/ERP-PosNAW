@@ -15,20 +15,21 @@ class EskizService:
         self.from_whom = settings.ESKIZ_FROM
         self._token = None
         self._token_expires_at = None
-        self.prefix_list = ["20", "33", "50", "55", "77", "88", "90", "91", "93", "94", "95", "97", "98", "99"]
 
     def clean_phone(self, phone: str) -> str:
-        """O'zbekiston telefon raqamini normalizatsiya qiladi."""
+        """O'zbekiston raqami: 998 + 9 raqam (9 raqam berilsa 998 qo'shiladi).
+
+        Operator kodlari ro'yxati bilan cheklanmaydi: yangi kodlar (masalan 70) chiqqanda ro'yxatdan
+        o'tish to'xtab qolmasin; mavjud bo'lmagan raqamni Eskiz o'zi rad etadi."""
         if not phone:
             return ""
 
         digits = re.sub(r'\D', '', phone)
 
         if len(digits) == 12 and digits.startswith("998"):
-            if digits[3:5] in self.prefix_list:
-                return digits
+            return digits
 
-        if len(digits) == 9 and digits.startswith(tuple(self.prefix_list)):
+        if len(digits) == 9:
             return "998" + digits
 
         return ""
