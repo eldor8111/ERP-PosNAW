@@ -153,11 +153,14 @@ def _pharma_item_details(sale: Sale):
 
 def _build_sale_out(sale: Sale, hide_cost: bool = False) -> SaleOut:
     pharma_batches, pharma_units = _pharma_item_details(sale)
+    from app.services.sale_item_names import item_name, variant_labels
+    vlabels = variant_labels(object_session(sale), sale.items)   # o'lchamli tovar: chekda o'lcham ham chiqadi
     items = [
         SaleItemOut(
             id=i.id,
             product_id=i.product_id,
-            product_name=i.product.name if i.product else f"ID={i.product_id}",
+            variant_id=getattr(i, "variant_id", None),
+            product_name=item_name(i, vlabels),
             sku=i.product.sku if i.product else None,
             quantity=i.quantity,
             unit_price=i.unit_price,
@@ -845,12 +848,14 @@ def _sale_returns(db: Session, sale: Sale) -> list:
     docs = (db.query(Sale).options(joinedload(Sale.items).joinedload(SaleItem.product), joinedload(Sale.cashier))
             .filter(Sale.original_sale_id == sale.id, Sale.company_id == sale.company_id)
             .order_by(Sale.id).all())
+    from app.services.sale_item_names import item_name, variant_labels
+    vlabels = variant_labels(db, [i for d in docs for i in d.items])
     return [{
         "id": d.id, "number": d.number, "created_at": d.created_at.isoformat() if d.created_at else None,
         "cashier_name": d.cashier.name if d.cashier else None,
         "total_amount": float(d.total_amount or 0), "paid_amount": float(d.paid_amount or 0),
         "payment_type": d.payment_type.value if hasattr(d.payment_type, "value") else d.payment_type,
-        "items": [{"product_id": i.product_id, "product_name": i.product.name if i.product else f"ID={i.product_id}",
+        "items": [{"product_id": i.product_id, "product_name": item_name(i, vlabels),
                    "quantity": float(i.quantity or 0), "subtotal": float(i.subtotal or 0)} for i in d.items],
     } for d in docs]
 
@@ -950,13 +955,15 @@ def get_receipt(
     if not sale:
         raise HTTPException(status_code=404, detail="Sotuv topilmadi")
 
+    from app.services.sale_item_names import item_name, variant_labels
+    vlabels = variant_labels(db, sale.items)
     return {
         "receipt_number": sale.number,
         "date": sale.created_at.strftime("%d.%m.%Y %H:%M"),
         "cashier": sale.cashier.name if sale.cashier else "",
         "items": [
             {
-                "name": i.product.name if i.product else f"ID={i.product_id}",
+                "name": item_name(i, vlabels),
                 "qty": str(i.quantity),
                 "unit_price": str(i.unit_price),
                 "discount": str(i.discount),

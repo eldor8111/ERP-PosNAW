@@ -239,9 +239,15 @@ def build_sale_image(
     total_calc_sum = 0
     wh_default = getattr(getattr(sale, "warehouse", None), "name", "Do'kon") or "Do'kon"
 
+    from app.services.sale_item_names import variant_labels, with_variant
+    try:
+        vlabels = variant_labels(None, items)
+    except Exception:
+        vlabels = {}
     for idx, item in enumerate(items, 1):
         prod = getattr(item, "product", None)
         p_name = getattr(prod, "name", "") if prod else f"ID={getattr(item, 'product_id', '')}"
+        p_name = with_variant(p_name, vlabels.get(getattr(item, "variant_id", None)))   # o'lchamli tovar
         qty = float(getattr(item, "quantity", 0) or getattr(item, "qty_ordered", 0) or 0)
         price = float(getattr(item, "unit_price", 0) or 0)
         disc = float(getattr(item, "discount", 0) or getattr(item, "discount_val", 0) or 0)

@@ -82,10 +82,15 @@ def build_sale_pdf(sale, company, customer, seller=None, prev_debt=None, new_deb
     total_qty = 0
     total_sub = 0
     
+    from app.services.sale_item_names import variant_labels, with_variant
+    try:
+        vlabels = variant_labels(None, sale.items)
+    except Exception:
+        vlabels = {}
     for idx, item in enumerate(sale.items, 1):
         if not item.product:
             continue
-        p_name = str(item.product.name)
+        p_name = with_variant(str(item.product.name), vlabels.get(getattr(item, "variant_id", None)))   # o'lchamli tovar
         qty = float(item.quantity)
         price = float(item.unit_price)
         sub = float(item.subtotal)

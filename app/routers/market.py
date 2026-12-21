@@ -485,11 +485,13 @@ def market_shop_purchases(
     items = db.query(SaleItem).filter(SaleItem.sale_id.in_([x.id for x in sales])).order_by(SaleItem.id).all()
     pids = {i.product_id for i in items}
     names = {p.id: p.name for p in db.query(Product.id, Product.name).filter(Product.id.in_(pids)).all()} if pids else {}
+    from app.services.sale_item_names import variant_labels, with_variant
+    vlabels = variant_labels(db, items)
     by_sale: dict = {}
     for i in items:
         by_sale.setdefault(i.sale_id, []).append({
             "product_id": i.product_id,
-            "name": names.get(i.product_id, "—"),
+            "name": with_variant(names.get(i.product_id, "—"), vlabels.get(i.variant_id)),
             "quantity": float(i.quantity or 0),
             "unit_price": float(i.unit_price or 0),
             "total": float(i.subtotal or 0),

@@ -184,6 +184,8 @@ def _shop_sale_text(db, sale, cashier, cust_name, location) -> str:
     items = db.query(SaleItem).filter(SaleItem.sale_id == sale.id).order_by(SaleItem.id).all()
     names = {pid: n for pid, n in db.query(Product.id, Product.name).filter(
         Product.id.in_([i.product_id for i in items] or [0])).all()}
+    from app.services.sale_item_names import variant_labels, with_variant
+    vlabels = variant_labels(db, items)
     units = {u.sale_item_id: u for u in db.query(SaleItemUnit).filter(
         SaleItemUnit.sale_item_id.in_([i.id for i in items] or [0])).all()}
 
@@ -211,7 +213,8 @@ def _shop_sale_text(db, sale, cashier, cust_name, location) -> str:
         else:
             qty_txt = f"{_qty(it.quantity)} {esc(it.unit or 'dona')}"
             price_txt = _sum(it.unit_price)
-        line = f"{n}. {esc(names.get(it.product_id, '#' + str(it.product_id)))}: {qty_txt} x {price_txt}{cur_s} = " \
+        nm = with_variant(names.get(it.product_id, '#' + str(it.product_id)), vlabels.get(it.variant_id))
+        line = f"{n}. {esc(nm)}: {qty_txt} x {price_txt}{cur_s} = " \
                f"<b>{_sum(it.subtotal)}{cur_s}</b>"
         if float(it.discount or 0) > 0:
             line += f" (chegirma {_sum(it.discount)})"
@@ -278,6 +281,8 @@ def _build_return_notification(return_id: int, note=None):
         items = db.query(SaleItem).filter(SaleItem.sale_id == r.id).order_by(SaleItem.id).all()
         names = {pid: n for pid, n in db.query(Product.id, Product.name).filter(
             Product.id.in_([i.product_id for i in items] or [0])).all()}
+        from app.services.sale_item_names import variant_labels, with_variant
+        vlabels = variant_labels(db, items)
         who = db.get(User, r.cashier_id) if r.cashier_id else None
         seller = db.get(User, orig.cashier_id) if orig is not None and orig.cashier_id else None
         cust = None
@@ -299,7 +304,7 @@ def _build_return_notification(return_id: int, note=None):
         for n, it in enumerate(items[:MAX_SALE_LINES], 1):
             cur = (it.currency_code or "UZS").upper()
             cur_s = "" if cur == "UZS" else f" {esc(cur)}"
-            lines.append(f"{n}. {esc(names.get(it.product_id, '#' + str(it.product_id)))}: "
+            lines.append(f"{n}. {esc(with_variant(names.get(it.product_id, '#' + str(it.product_id)), vlabels.get(it.variant_id)))}: "
                          f"{_qty(it.quantity)} {esc(it.unit or 'dona')} x {_sum(it.unit_price)}{cur_s} = "
                          f"<b>{_sum(it.subtotal)}{cur_s}</b>")
         if len(items) > MAX_SALE_LINES:
