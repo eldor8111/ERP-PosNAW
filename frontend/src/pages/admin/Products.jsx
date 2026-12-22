@@ -1540,7 +1540,8 @@ export default function Products() {
     const hasStock = validRows.some(r => Number(r.initial_stock) > 0);
     if (hasStock && !bulkWarehouseId) { setBulkError(t('product.bulkAddWarehouseRequired')); return; }
     setBulkSaving(true); setBulkError(''); setBulkResult(null);
-    let created = 0, errors = [];
+    let created = 0, errors = [], expired = false;
+    const savedIds = new Set();
     for (const row of validRows) {
       try {
         const [primary, ...extras] = row.barcodes.filter(b => b.trim());
@@ -1592,12 +1593,30 @@ export default function Products() {
           ...(pharmacyOn && row.pk_form ? { pharma: { dosage_form: row.pk_form } } : {}),   // P.5: dori shakli
         });
         created++;
+        savedIds.add(row);
       } catch (err) {
+        // Kirish muddati tugagan: qolgan qatorlarni yubormaymiz, forma o'chmaydi — qayta kirib yana saqlanadi
+        if (err.response?.status === 401) { expired = true; break; }
         const detail = err.response?.data?.detail;
         errors.push({ name: row.name, error: typeof detail === 'string' ? detail : JSON.stringify(detail) });
       }
     }
-    setBulkResult({ created, errors });
+    // Saqlangan qatorlar ro'yxatdan olinadi: qayta "Saqlash" bosilganda ikki marta qo'shilmaydi
+    if (savedIds.size) {
+      setBulkRows(prev => {
+        const rest = prev.filter(r => !savedIds.has(r));
+        return rest.length ? rest : [emptyBulkRow()];
+      });
+    }
+    if (expired) {
+      setBulkError(
+        <span>
+          {t('product.bulkAddSessionExpired')}{' '}
+          <a href="/login" target="_blank" rel="noopener" className="underline font-semibold">{t('product.bulkAddRelogin')}</a>
+        </span>
+      );
+    }
+    setBulkResult(created > 0 || errors.length ? { created, errors } : null);
     setBulkSaving(false);
     if (created > 0) loadProducts();
   };

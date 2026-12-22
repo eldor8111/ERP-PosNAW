@@ -48,6 +48,17 @@ function _showTimeoutToast() {
   _timeoutToastTimer = setTimeout(() => { _timeoutToastShown = false }, 3000)
 }
 
+// ── Sessiya tugagani haqida xabar (bir daqiqada bir marta; login/ro'yxatdan o'tish so'rovlarida emas) ──
+let _sessionToastAt = 0
+function _showSessionExpiredToast(config) {
+  const url = config?.url || ''
+  const path = window.location.pathname
+  if (url.includes('/auth/') || path === '/login' || path === '/register' || window.location.hash.includes('/login')) return
+  if (Date.now() - _sessionToastAt < 60000) return
+  _sessionToastAt = Date.now()
+  toast.error(_t('api.error.sessionExpired'))
+}
+
 // ── Token refresh ─────────────────────────────────────────────────────────
 // 401 bo'lganda avtomatik refresh qiladi, cart yo'qolmaydi
 let _isRefreshing = false
@@ -129,9 +140,12 @@ api.interceptors.response.use(
         config.headers.Authorization = `Bearer ${newToken}`
         return api(config)
       } else {
-        // Refresh ham ishlamadi — lekin foydalanuvchini majburiy chiqarmaymiz
+        // Refresh ham ishlamadi — lekin foydalanuvchini majburiy chiqarmaymiz (ochiq formadagi ma'lumot yo'qolmasin).
+        // Faqat bir marta aniq xabar: aks holda forma to'ldirilib, saqlashda hammasi jim rad etiladi.
         _refreshQueue.forEach(q => q.reject(error))
         _refreshQueue = []
+        error.sessionExpired = true
+        _showSessionExpiredToast(config)
         return Promise.reject(error)
       }
     }
