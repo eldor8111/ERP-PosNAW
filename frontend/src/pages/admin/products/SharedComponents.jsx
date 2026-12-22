@@ -509,6 +509,137 @@ export function ImageUploadZone({ images, onAdd, onRemove, onReplace, uploading 
   );
 }
 
+/* ─── VariantImageCell ─────────────────────────────── */
+// Variant rasmi: yuklash, orqa fonni olib tashlash (asosiy rasmdagi belgi yoqilgan bo'lsa yuklashda o'zi),
+// asliga qaytarish. onChange(url | '')
+export function VariantImageCell({ url, onChange }) {
+  const { t } = useLang();
+  const [bgAvailable, setBgAvailable] = useState(false);
+  const [job, setJob] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+
+  useEffect(() => {
+    let alive = true;
+    getBgCapability().then(v => { if (alive) setBgAvailable(v); });
+    return () => { alive = false; };
+  }, []);
+
+  const active = Boolean(job);
+  useEffect(() => {
+    if (!active || !url) return undefined;
+    const started = Date.now();
+    let stopped = false;
+    let timer = null;
+    let delay = POLL_MIN;
+    async function tick() {
+      try {
+        const { data } = await api.post('/uploads/bg-jobs/status', { urls: [url] }, { _suppressToast: true });
+        if (stopped) return;
+        const it = (data.items || []).find(x => x.url === url);
+        if (it?.status === 'done' && it.result_url && it.result_url !== url) {
+          setJob(null); onChangeRef.current(it.result_url); return;
+        }
+        if (it?.status === 'failed') {
+          setJob(null); toast.error(t('product.bgRemoveFailed', { reason: it.error || '' })); return;
+        }
+        if (!it || !BG_ACTIVE.includes(it.status)) { setJob(null); return; }
+        setJob(it.status);
+      } catch { /* keyingi urinishda */ }
+      if (!stopped && Date.now() - started < POLL_WINDOW) {
+        timer = setTimeout(tick, delay);
+        delay = Math.min(Math.round(delay * 1.3), POLL_MAX);
+      }
+    }
+    timer = setTimeout(tick, POLL_MIN);
+    return () => { stopped = true; clearTimeout(timer); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, url]);
+
+  const run = async (fn) => {
+    setBusy(true);
+    try { await fn(); } catch (err) {
+      toast.error(err.response?.data?.detail || t('product.imageUploadError'));
+    } finally { setBusy(false); }
+  };
+
+  const upload = (file) => run(async () => {
+    let removeBg = false;
+    try { removeBg = bgAvailable && localStorage.getItem(REMOVE_BG_KEY) === '1'; } catch { /* yo'q */ }
+    const data = await uploadProductImage(file, removeBg);
+    onChangeRef.current(data.url);
+    if (data.bg_error) toast.error(t('product.bgRemoveFailed', { reason: data.bg_error }));
+    else if (data.bg?.status) setJob(data.bg.status); // tayyor bo'lsa ham natijani so'rov olib keladi
+  });
+
+  const removeBg = () => run(async () => {
+    const { data } = await api.post('/uploads/remove-background', { url });
+    if (data.status === 'done' && data.result_url) onChangeRef.current(data.result_url);
+    else setJob(data.status);
+  });
+
+  const restore = () => run(async () => {
+    await api.post('/uploads/bg-jobs/cancel', { url });
+    onChangeRef.current(originalImageOf(url));
+  });
+
+  const cancel = () => run(async () => {
+    await api.post('/uploads/bg-jobs/cancel', { url });
+    setJob(null);
+  });
+
+  if (!url) {
+    return (
+      <label title={t('product.variantImageAdd')} className="w-[44px] h-[34px] rounded-lg border border-dashed border-slate-300 bg-slate-50 hover:border-blue-500 text-slate-400 hover:text-blue-600 flex items-center justify-center cursor-pointer">
+        {busy
+          ? <div className="w-4 h-4 border-2 border-blue-500 border-t-transparent rounded-full animate-spin" />
+          : <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" /></svg>}
+        <input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" disabled={busy} onChange={e => {
+          const f = e.target.files?.[0]; e.target.value = '';
+          if (f) upload(f);
+        }} />
+      </label>
+    );
+  }
+
+  const noBg = isNoBgImage(url);
+  const canRemoveBg = bgAvailable && !noBg && !job && isUploadedImage(url);
+  const smallBtn = 'absolute -bottom-1.5 -left-2 bg-white border border-slate-200 rounded-full w-4 h-4 flex items-center justify-center';
+  return (
+    <div className="relative w-[44px] h-[34px]">
+      <img src={url.startsWith('/static') ? BASE_URL + url : url} alt="" className="w-[44px] h-[34px] rounded-lg object-cover border border-slate-200" />
+      {(job || busy) && (
+        <div className="absolute inset-0 rounded-lg bg-white/75 flex items-center justify-center"
+          title={job === 'processing' ? t('product.removingBg') : job ? t('product.bgQueued') : ''}>
+          <div className="w-3.5 h-3.5 border-2 border-blue-500 border-t-transparent rounded-full animate-spin" />
+        </div>
+      )}
+      <button type="button" title={t('product.variantImageRemove')} disabled={busy}
+        onClick={() => onChangeRef.current('')}
+        className="absolute -top-1.5 -right-2 bg-white border border-slate-200 text-slate-500 hover:text-red-600 rounded-full w-4 h-4 text-[10px] leading-none flex items-center justify-center">×</button>
+      {!busy && job && (
+        <button type="button" title={t('product.bgCancel')} aria-label={t('product.bgCancel')} onClick={cancel}
+          className={`${smallBtn} text-slate-600`}>
+          <svg className="w-2.5 h-2.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M6 6l12 12M18 6L6 18" /></svg>
+        </button>
+      )}
+      {!busy && noBg && (
+        <button type="button" title={t('product.restoreOriginal')} aria-label={t('product.restoreOriginal')} onClick={restore}
+          className={`${smallBtn} text-slate-600`}>
+          <svg className="w-2.5 h-2.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M3 10h10a6 6 0 016 6v2M3 10l5-5M3 10l5 5" /></svg>
+        </button>
+      )}
+      {!busy && canRemoveBg && (
+        <button type="button" title={t('product.removeBg')} aria-label={t('product.removeBg')} onClick={removeBg}
+          className={`${smallBtn} text-blue-600`}>
+          <svg className="w-2.5 h-2.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.2" d="M5 19L15 9m2-6l.8 2.2L20 6l-2.2.8L17 9l-.8-2.2L14 6l2.2-.8L17 3zM7 3l.5 1.5L9 5l-1.5.5L7 7l-.5-1.5L5 5l1.5-.5L7 3z" /></svg>
+        </button>
+      )}
+    </div>
+  );
+}
+
 /* ─── CurrencyDropdown ─────────────────────────────── */
 export function CurrencyDropdown({ value, onChange, currencies }) {
   const [open, setOpen] = useState(false);

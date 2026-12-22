@@ -22,7 +22,7 @@ import {
 } from './products/constants';
 import {
   ProdSearch, RowMenu, StatusBadge,
-  Modal, Field, ImageUploadZone, uploadProductImage,
+  Modal, Field, ImageUploadZone, VariantImageCell, uploadProductImage,
   CurrencyDropdown, BulkStockEditModal,
 } from './products/SharedComponents';
 import SizeMatrixModal from './products/SizeMatrixModal';
@@ -3700,26 +3700,8 @@ export default function Products() {
                           </div>
                           <div className="w-[64px]">
                             <label className="block text-[11px] font-semibold text-slate-500 mb-1">{t('product.variantImageLabel')}</label>
-                            {v.image_url ? (
-                              <div className="relative w-[44px] h-[34px]">
-                                <img src={imgSrc(v.image_url)} alt="" className="w-[44px] h-[34px] rounded-lg object-cover border border-slate-200" />
-                                <button type="button" title={t('product.variantImageRemove')}
-                                  onClick={() => { const nv = [...form.variants]; nv[idx] = { ...nv[idx], image_url: '' }; setForm({ ...form, variants: nv }); }}
-                                  className="absolute -top-1.5 -right-2 bg-white border border-slate-200 text-slate-500 hover:text-red-600 rounded-full w-4 h-4 text-[10px] leading-none flex items-center justify-center">×</button>
-                              </div>
-                            ) : (
-                              <label title={t('product.variantImageAdd')} className="w-[44px] h-[34px] rounded-lg border border-dashed border-slate-300 bg-slate-50 hover:border-blue-500 text-slate-400 hover:text-blue-600 flex items-center justify-center cursor-pointer">
-                                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" /></svg>
-                                <input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={async e => {
-                                  const f = e.target.files?.[0]; e.target.value = '';
-                                  if (!f) return;
-                                  try {
-                                    const data = await uploadProductImage(f, false);
-                                    setForm(prev => { const nv = [...prev.variants]; nv[idx] = { ...nv[idx], image_url: data.url }; return { ...prev, variants: nv }; });
-                                  } catch (err) { toast.error(err.response?.data?.detail || t('product.imageUploadError')); }
-                                }} />
-                              </label>
-                            )}
+                            <VariantImageCell url={v.image_url || ''}
+                              onChange={(u) => setForm(prev => { const nv = [...prev.variants]; nv[idx] = { ...nv[idx], image_url: u }; return { ...prev, variants: nv }; })} />
                           </div>
                           <div className="w-[96px]">
                             <label className="block text-[11px] font-semibold text-slate-500 mb-1">{t('product.variantStockLabel')}</label>
@@ -4590,10 +4572,10 @@ export default function Products() {
       )}
       {/* BARCODE PRINT MODAL */}
       {printProduct && (
-        <BarcodePrintModal product={printProduct} onClose={() => setPrintProduct(null)} />
+        <BarcodePrintModal product={printProduct} expandVariants onClose={() => setPrintProduct(null)} />
       )}
       {printProducts && (
-        <BarcodePrintModal products={printProducts} onClose={() => setPrintProducts(null)} />
+        <BarcodePrintModal products={printProducts} expandVariants onClose={() => setPrintProducts(null)} />
       )}
 
       {/* ════ BULK ADD MODAL ════ */}

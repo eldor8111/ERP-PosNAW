@@ -1826,13 +1826,14 @@ export default function UlgurjiSotuv() {
     // D2.6: qoldiq 0 bo'lgan dorida analoglar avtomatik taklif qilinadi
     if (pharmacy && Number(formProduct.stock_quantity) <= 0 && (formProduct.product_type || 'stock') === 'stock') openAnalogs(formProduct, true);
     setCart(prev => {
-      const ex = prev.find(i => i.product_id === formProduct.id && !i.unit_id);
+      const ex = prev.find(i => i.product_id === formProduct.id && (i.variant_id || null) === (formProduct.variant_id || null) && !i.unit_id);
       if (ex) return prev.map(i => i === ex
         ? { ...i, qty: i.qty + qty, price, currency, rate, discount_type: formDiscType, discount_val: parseFloat(formDiscVal) || 0 }
         : i);
       return [...prev, {
         ...((pharmacy || getProductPackUnits(formProduct).length > 0) ? { ...pharmaFieldsOf(formProduct, null), base_price: price } : {}),
         product_id: formProduct.id, name: formProduct.name, unit: formProduct.unit || 'dona',
+        ...(formProduct.variant_id ? { variant_id: formProduct.variant_id } : {}),   // o'lcham
         qty, price, currency, rate, discount_type: formDiscType, discount_val: parseFloat(formDiscVal) || 0,
         promo_id: formPromoId || null,
         wholesale_price: (onlySom && formProduct.sale_currency !== 'UZS') ? Number(formProduct.wholesale_price || 0) * getRate(formProduct.sale_currency) : Number(formProduct.wholesale_price || 0),
@@ -4363,13 +4364,39 @@ export default function UlgurjiSotuv() {
           parent={variantPickerProduct}
           onClose={() => setVariantPickerProduct(null)}
           onSelect={(variant) => {
+            const parent = variantPickerProduct;
             setVariantPickerProduct(null);
-            selectFormProduct(variant);
+            // Variant qatori: tovar ID — asosiy tovarniki, variant_id alohida (aks holda server variant ID'sini
+            // tovar ID deb qidirib "Mahsulot ID=7 topilmadi" derdi). Narx, qoldiq, shtrix-kod — variantniki.
+            selectFormProduct({
+              ...parent,
+              product_type: 'stock',
+              variant_id: variant.id,
+              name: `${parent.name} · ${variantShortName(parent.name, variant.name || variant.size || variant.color)}`,
+              sku: variant.sku || parent.sku,
+              barcode: variant.barcode || parent.barcode,
+              sale_price: Number(variant.sale_price) > 0 ? variant.sale_price : parent.sale_price,
+              wholesale_price: Number(variant.wholesale_price) > 0 ? variant.wholesale_price : parent.wholesale_price,
+              cost_price: Number(variant.cost_price) > 0 ? variant.cost_price : parent.cost_price,
+              stock_quantity: Number(variant.stock_quantity || 0),
+              image_url: variant.image_url || parent.image_url,
+            });
           }}
         />
       )}
     </div>
   );
+}
+
+// Sayt variant nomini "Tovar (2.4 kg QIZIL)" ko'rinishida saqlaydi -> "2.4 kg QIZIL" (kassadagidek)
+function variantShortName(parentName, variantName) {
+  const n = String(variantName || '').trim();
+  const p = String(parentName || '').trim();
+  if (p && n.startsWith(p)) {
+    const m = n.slice(p.length).trim().match(/^\((.*)\)$/);
+    if (m && m[1].trim()) return m[1].replace(/\s+/g, ' ').trim();
+  }
+  return n;
 }
 
 /* ═══════════════════════════════════════════ */

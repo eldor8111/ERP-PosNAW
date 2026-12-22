@@ -72,6 +72,10 @@ _products = table(
     column("id", Integer), column("company_id", Integer),
     column("images", Text), column("image_url", Text), column("updated_at", DateTime),
 )
+_variants = table(
+    "product_variants",
+    column("product_id", Integer), column("image_url", Text), column("updated_at", DateTime),
+)
 
 
 class QueueError(Exception):
@@ -323,7 +327,7 @@ def apply(bind, job_id) -> int:
             src, dst = nobg, orig
         else:
             return 0
-        return conn.execute(
+        changed = conn.execute(
             update(p)
             .where(p.c.company_id == row.company_id,
                    or_(p.c.images.contains(src, autoescape=True), p.c.image_url.contains(src, autoescape=True)))
@@ -331,6 +335,15 @@ def apply(bind, job_id) -> int:
                     image_url=func.replace(p.c.image_url, src, dst),
                     updated_at=_now())
         ).rowcount
+        # Variant (o'lcham) rasmlari ham shu rasmni ishlatishi mumkin
+        v = _variants
+        conn.execute(
+            update(v)
+            .where(v.c.image_url.contains(src, autoescape=True),
+                   v.c.product_id.in_(select(p.c.id).where(p.c.company_id == row.company_id)))
+            .values(image_url=func.replace(v.c.image_url, src, dst), updated_at=_now())
+        )
+        return changed
 
 
 def reconcile_product(bind, product) -> bool:
@@ -345,6 +358,10 @@ def reconcile_product(bind, product) -> bool:
             imgs = []
         if isinstance(imgs, list):
             values += imgs
+        try:
+            values += [v.image_url for v in (product.variants or []) if v.image_url]
+        except Exception:  # noqa: BLE001  variantlar yuklanmasa ham asosiy rasmlar moslanadi
+            pass
         forms = {}  # asl nom -> {False: asl rasm bor, True: natija bor}
         for v in values:
             parsed = parse_upload_url(v)

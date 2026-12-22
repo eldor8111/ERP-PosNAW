@@ -455,13 +455,62 @@ function TemplateCard({ tpl, product, selected, onSelect, isSaved }) {
 ══════════════════════════════════════════════ */
 const MAX_LABELS = 3000;   // bir martada chop etiladigan yorliqlar chegarasi (brauzer qotib qolmasin)
 
-/* product — bitta tovar; products — ommaviy amal (belgilangan tovarlar) */
-export default function BarcodePrintModal({ product, products, initialQtys, onClose }) {
+/* Variant nomi saytda "Tovar (3 kg)" ko'rinishida saqlanadi -> "3 kg" */
+function variantShortName(parentName, variantName) {
+  const n = String(variantName || '').trim();
+  const p = String(parentName || '').trim();
+  if (p && n.startsWith(p)) {
+    const m = n.slice(p.length).trim().match(/^\((.*)\)$/);
+    if (m && m[1].trim()) return m[1].replace(/\s+/g, ' ').trim();
+  }
+  return n;
+}
+
+/* O'lchamli tovarning har bir varianti alohida yorliq: o'z shtrix-kodi, nomi va narxi bilan */
+function variantLabelItem(p, v) {
+  const label = variantShortName(p.name, v.name || [v.size, v.color].filter(Boolean).join(' '));
+  return {
+    ...p,
+    id: `${p.id}:${v.id}`,
+    variants: [],
+    name: label ? `${p.name} · ${label}` : p.name,
+    barcode: v.barcode || '',
+    sku: v.sku || p.sku,
+    sale_price: Number(v.sale_price) > 0 ? v.sale_price : p.sale_price,
+  };
+}
+
+/* product — bitta tovar; products — ommaviy amal (belgilangan tovarlar);
+   expandVariants — o'lchamli tovar o'rniga uning har bir varianti chiqadi */
+export default function BarcodePrintModal({ product, products, initialQtys, expandVariants = false, onClose }) {
   const { t: tr } = useLang();
   const tf = (key, fallback) => { const v = tr(key); return v === key ? fallback : v; };
   const [selectedTpl, setSelectedTpl] = useState(BUILT_IN_TEMPLATES[3]); // 50×30 default
   const [qty, setQty] = useState(1);
-  const items = useMemo(() => (products?.length ? products : [product]).filter(Boolean), [product, products]);
+  const baseItems = useMemo(() => (products?.length ? products : [product]).filter(Boolean), [product, products]);
+  // Ro'yxatda variantlari kelmagan o'lchamli tovarlar uchun variantlar alohida olinadi
+  const [fetchedVariants, setFetchedVariants] = useState({});
+  useEffect(() => {
+    if (!expandVariants) return undefined;
+    const need = baseItems.filter(p => p.product_type === 'parent' && !p.variants?.length).slice(0, 300);
+    if (!need.length) return undefined;
+    let alive = true;
+    Promise.all(need.map(p => api.get(`/products/${p.id}/variants`, { _suppressToast: true })
+      .then(r => [p.id, Array.isArray(r.data) ? r.data : []])
+      .catch(() => [p.id, []])))
+      .then(pairs => { if (alive) setFetchedVariants(Object.fromEntries(pairs)); });
+    return () => { alive = false; };
+  }, [expandVariants, baseItems]);
+  const items = useMemo(() => {
+    if (!expandVariants) return baseItems;
+    const out = [];
+    for (const p of baseItems) {
+      const vs = p.variants?.length ? p.variants : (fetchedVariants[p.id] || []);
+      if (vs.length) vs.forEach(v => out.push(variantLabelItem(p, v)));
+      else out.push(p);
+    }
+    return out;
+  }, [expandVariants, baseItems, fetchedVariants]);
   const multi = items.length > 1;
   const printable = useMemo(() => items.filter(p => String(p.barcode || '').trim()), [items]);
   const [previewIdx, setPreviewIdx] = useState(0);

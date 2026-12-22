@@ -1115,6 +1115,7 @@ def create_product(
     db.commit()
     db.refresh(product)
     if reconcile_product(db.get_bind(), product):  # fon olib tashlash natijasi saqlashdan oldin tayyor bo'lgan
+        db.expire_all()  # variant rasmlari ham yangilangan bo'lishi mumkin
         db.refresh(product)
     return _attach_stock(product, db=db)
 
@@ -1440,6 +1441,7 @@ def update_product(
     db.commit()
     db.refresh(product)
     if reconcile_product(db.get_bind(), product):
+        db.expire_all()
         db.refresh(product)
     return _attach_stock(product, db=db)
 
