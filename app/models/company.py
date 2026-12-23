@@ -72,6 +72,10 @@ class Company(Base):
     distribution_enabled = Column(Boolean, nullable=False, default=False, server_default="false")
     marketplace_agents_enabled = Column(Boolean, nullable=False, default=False, server_default="false")
     uzum_market_enabled = Column(Boolean, nullable=False, default=False, server_default="false")
+    tg_sales_bot_enabled = Column(Boolean, nullable=False, default=False, server_default="false")
+    tg_orders_enabled = Column(Boolean, nullable=False, default=True, server_default="true")
+    tg_auto_ads_settings = Column(JSON, nullable=True)
+    wholesale_mode_enabled = Column(Boolean, nullable=False, default=False, server_default="false")
     # T0.36: Mir-maza buyurtmalari tushadigan asosiy filial (mijozda filial bo'lmasa).
     # DB darajasida FK bor (migratsiya t0_36: fk_companies_mp_default_branch, ondelete SET NULL).
     # ORM'da ForeignKey() berilmagan: companies <-> branches o'rtasida ikkinchi FK yo'li

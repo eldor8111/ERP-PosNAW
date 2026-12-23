@@ -134,6 +134,21 @@ def _group_key_expr():
     return func.coalesce(Order.order_group_id, literal("single-").concat(cast(Order.id, String)))
 
 
+@router.get("/pending-count")
+def get_pending_orders_count(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    ctx: BranchContext = Depends(get_branch_context),
+):
+    """CRM yuqori paneli uchun kutilayotgan buyurtma guruhlari soni (engil so'rov)."""
+    q = db.query(func.count(func.distinct(_group_key_expr()))).filter(
+        Order.company_id == current_user.company_id,
+        Order.status == OrderStatus.pending,
+    )
+    q = apply_branch_scope(q, ctx, Order.branch_id)
+    return {"count": int(q.scalar() or 0)}
+
+
 @router.get("", response_model=List[dict])
 def list_orders(
     response: Response,

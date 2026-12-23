@@ -66,6 +66,7 @@ class Order(Base):
     # Yetkazilganda avtomatik yaratilgan Sale (sozlama yoqilgan bolsa) -
     # ham boglanish, ham takror yaratmaslik uchun idempotent belgi.
     sale_id = Column(Integer, ForeignKey("sales.id"), nullable=True)
+    campaign_id = Column(Integer, ForeignKey("tg_campaigns.id", ondelete="SET NULL"), nullable=True, index=True)
 
     customer = relationship("Customer", back_populates="orders")
     branch = relationship("Branch", back_populates="orders")

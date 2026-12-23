@@ -1,6 +1,7 @@
 import html
 import io
 import random
+import re
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Request, BackgroundTasks, Depends  # type: ignore
@@ -68,6 +69,32 @@ async def send_telegram_message(token: str, chat_id: str, text: str, reply_marku
             await client.post(url, json=payload)
     except Exception as e:
         print("Telegram xato:", e)
+
+
+async def send_telegram_document_bytes(
+    token: str,
+    chat_id: str,
+    filename: str,
+    data: bytes,
+    caption: str = "",
+    protect_content: bool = False,
+):
+    url = f"https://api.telegram.org/bot{token}/sendDocument"
+    form = {"chat_id": chat_id}
+    if caption:
+        form["caption"] = caption
+        form["parse_mode"] = "HTML"
+    if protect_content:
+        form["protect_content"] = "true"
+    try:
+        async with httpx.AsyncClient(timeout=25) as client:
+            await client.post(
+                url,
+                data=form,
+                files={"document": (filename, data, "application/pdf")},
+            )
+    except Exception as e:
+        print("Telegram sendDocument xato:", e)
 
 
 async def answer_callback_query(token: str, callback_query_id: str, text: str = None, show_alert: bool = False):
@@ -188,7 +215,11 @@ def _generate_card_number(db: Session, company_id: int) -> str:
 
 # ── Klaviatura ────────────────────────────────────────────────────────────────
 
-SHOP_BASE_URL = "https://savdo.e-code.uz/shop"
+def _shop_base_url() -> str:
+    """Mini App manzili: `.env` dagi `SERVER_URL` dan olinadi (standart savdo.e-code.uz)."""
+    from app.config import settings
+    srv = (getattr(settings, "SERVER_URL", None) or "").strip().rstrip("/")
+    return f"{srv}/shop" if srv else "https://savdo.e-code.uz/shop"
 
 
 def _generate_shop_token(chat_id: str, bot_token: str) -> str:
@@ -200,26 +231,25 @@ def _generate_shop_token(chat_id: str, bot_token: str) -> str:
 
 
 def _build_main_keyboard(company=None, chat_id=None):
-    label = _w(company, "🍽 Menyu", "🏪 Dokon")
+    orders_on = getattr(company, "tg_orders_enabled", True) is not False if company is not None else True
+    label = _w(company, "🍽 Menyu", "🏪 Dokon" if orders_on else "📖 Katalog")
     dokon_button = {"text": label}
     if company is not None and getattr(company, "id", None) and chat_id and getattr(company, "tg_bot_token", None):
         token = _generate_shop_token(str(chat_id), company.tg_bot_token)
-        url = f"{SHOP_BASE_URL}?c={company.id}&u={chat_id}&t={token}"
+        url = f"{_shop_base_url()}?c={company.id}&u={chat_id}&t={token}"
         dokon_button = {"text": label, "web_app": {"url": url}}
     if _rest(company):
         # restoran: Mini App restoran menyusini ochadi; chek faqat matnda, shuning uchun "Sozlamalar" yo'q
-        return {"keyboard": [[dokon_button], [{"text": "🎫 Mening kartam"}, {"text": "💰 Qarzlarim"}]], "resize_keyboard": True}
+        rows = [[dokon_button], [{"text": "🎫 Mening kartam"}, {"text": "💰 Qarzlarim"}]]
+        return {"keyboard": rows, "resize_keyboard": True}
 
-    # Barcha funksiyalar (Balans, Kartam, Buyurtmalarim, Xaridlar tarixi)
-    # endi Mini App ichida (hamburger menyu) — pastki klaviaturada faqat
-    # Dokon qoladi. Eski matn buyruqlari (/balans, /karta, /yordam) hali
-    # ham ishlaydi, faqat alohida tugma sifatida ko'rsatilmaydi.
+    rows = [
+        [dokon_button],
+        [{"text": "💰 Qarzlarim"}, {"text": "📄 Prays-list"}],
+        [{"text": "🎫 Mening kartam"}, {"text": "⚙️ Sozlamalar"}],
+    ]
     return {
-        "keyboard": [
-            [dokon_button],
-            [{"text": "💰 Qarzlarim"}, {"text": "🎫 Mening kartam"}],
-            [{"text": "⚙️ Sozlamalar"}],
-        ],
+        "keyboard": rows,
         "resize_keyboard": True,
     }
 
@@ -336,6 +366,30 @@ async def _handle_qarzlarim(db: Session, token: str, chat_id: str, company, cust
             if s.debt_due_date:
                 lines.append(f"   └ {_due_text(s.debt_due_date, today)}")
     bg.add_task(send_telegram_message, token, chat_id, "\n".join(lines), _build_main_keyboard(company, chat_id))
+
+
+async def _handle_prays_list(db: Session, token: str, chat_id: str, company, customer, bg: BackgroundTasks):
+    if not customer:
+        bg.add_task(
+            send_telegram_message,
+            token,
+            chat_id,
+            "📄 Shaxsiy prays-listni olish uchun avval /start bosing.",
+            _build_main_keyboard(company, chat_id),
+        )
+        return
+    from app.services.shop_catalog import build_price_list_pdf
+    pdf_bytes = build_price_list_pdf(db, company, customer)
+    protect = bool(getattr(company, "tg_protect_content", False))
+    bg.add_task(
+        send_telegram_document_bytes,
+        token,
+        chat_id,
+        "prays-list.pdf",
+        pdf_bytes,
+        f"📄 <b>{_h(company.name)}</b> — aktual prays-list",
+        protect,
+    )
 
 
 async def _handle_sotuvlar(db: Session, token: str, chat_id: str, company, customer, bg: BackgroundTasks):
@@ -563,6 +617,10 @@ COMMAND_MAP = {
     "/settings": _handle_settings,
     "/nastroyka": _handle_settings,
     "/format": _handle_settings,
+    "📄 prays-list": _handle_prays_list,
+    "prays-list": _handle_prays_list,
+    "/prays": _handle_prays_list,
+    "/price": _handle_prays_list,
     "❓ yordam": _handle_yordam,
     "/yordam": _handle_yordam,
     "/help": _handle_yordam,
@@ -589,6 +647,12 @@ async def _process_phone_auth(db: Session, token: str, chat_id: str, phone: str,
         ).first()
 
     session = _get_session(db, chat_id, token)
+    pending_camp_id = None
+    if session and session.temp_name and session.temp_name.startswith("camp:"):
+        try:
+            pending_camp_id = int(session.temp_name.split(":", 1)[1])
+        except ValueError:
+            pending_camp_id = None
 
     if found_customer:
         # Bazada bor bo'lgan mijoz — yangilab, kartasini yuboramiz
@@ -611,7 +675,9 @@ async def _process_phone_auth(db: Session, token: str, chat_id: str, phone: str,
         background_tasks.add_task(send_telegram_message, token, chat_id, welcome, _build_main_keyboard(company, chat_id))
         background_tasks.add_task(send_loyalty_card, token, chat_id,
             str(found_customer.name), str(found_customer.card_number or ""), cashback, company)
-    elif session and session.temp_name and not session.temp_name.startswith("phone:"):
+        if pending_camp_id:
+            await _deliver_campaign_on_start(db, token, chat_id, company, found_customer, pending_camp_id, background_tasks)
+    elif session and session.temp_name and not session.temp_name.startswith(("phone:", "camp:", "prod:")):
         # Yangi mijoz — avval ism kiritgan bo'lsa
         temp_name = _clean_name(session.temp_name)
         card_number = _generate_card_number(db, company.id)
@@ -658,6 +724,31 @@ async def _process_phone_auth(db: Session, token: str, chat_id: str, phone: str,
             f"Siz tizimimizda yangisiz. Ro'yxatdan o'tish va kartangizni olish uchun <b>ismingizni</b> kiriting:",
             {"remove_keyboard": True},
         )
+
+
+async def _deliver_campaign_on_start(db: Session, token: str, chat_id: str, company, customer, campaign_id: int, bg: BackgroundTasks):
+    """SMS taklifi (`?start=c_<id>`) orqali botga kirgan mijozga o'sha reklama xabarini (rasmi bilan) yuboradi."""
+    from app.models.tg_marketing import TgCampaign, TgCampaignDelivery
+    from app.services import tg_campaign_service as camp_svc
+    camp = db.query(TgCampaign).filter(
+        TgCampaign.id == campaign_id,
+        TgCampaign.company_id == company.id,
+    ).first()
+    if not camp:
+        return
+    bg.add_task(camp_svc.send_single_campaign_message, token, chat_id, company, camp)
+    try:
+        db.add(TgCampaignDelivery(
+            campaign_id=camp.id,
+            company_id=company.id,
+            customer_id=customer.id,
+            channel="telegram",
+            status="sent",
+        ))
+        camp.sent_tg_count = int(camp.sent_tg_count or 0) + 1
+        db.commit()
+    except Exception:
+        db.rollback()
 
 
 # ── Webhook ───────────────────────────────────────────────────────────────────
@@ -725,6 +816,90 @@ async def telegram_webhook(
                         background_tasks.add_task(edit_telegram_message, token, chat_id, msg_id, updated_text, updated_kb)
                 return {"ok": True}
 
+            if cb_data.startswith("tg_order:"):
+                company, customer = _find_customer_by_chat(db, token, chat_id)
+                if not company or not customer:
+                    background_tasks.add_task(answer_callback_query, token, cb_id, "Avval /start orqali ro'yxatdan o'ting", True)
+                    return {"ok": True}
+                if getattr(company, "tg_orders_enabled", True) is False:
+                    background_tasks.add_task(answer_callback_query, token, cb_id, "Buyurtma qabul qilish vaqtincha to'xtatilgan", True)
+                    return {"ok": True}
+                from app.services import tg_sales_agent
+                parts = cb_data.split(":")
+                action = parts[1] if len(parts) > 1 else ""
+                target_id = int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else 0
+
+                if action == "confirm" and target_id:
+                    reply_txt, created_orders, admin_notify = tg_sales_agent.confirm_draft(db, company, customer, target_id)
+                    background_tasks.add_task(answer_callback_query, token, cb_id, "✅ Buyurtma tasdiqlandi" if created_orders else "ℹ️", False)
+                    if msg_id:
+                        background_tasks.add_task(edit_telegram_message, token, chat_id, msg_id, reply_txt)
+                    else:
+                        background_tasks.add_task(send_telegram_message, token, chat_id, reply_txt)
+                    if admin_notify:
+                        admin_token, admin_chats, admin_msg = admin_notify
+                        reply_markup = {
+                            "inline_keyboard": [[
+                                {"text": "✅ Tasdiqlash", "callback_data": f"ord:confirm:{created_orders[0].order_group_id}"},
+                                {"text": "❌ Bekor qilish", "callback_data": f"ord:cancel:{created_orders[0].order_group_id}"},
+                            ]]
+                        }
+                        for aid in admin_chats:
+                            background_tasks.add_task(send_telegram_message, admin_token, str(aid), admin_msg, reply_markup)
+                elif action == "cancel" and target_id:
+                    reply_txt = tg_sales_agent.cancel_draft(db, company.id, customer.id, target_id)
+                    background_tasks.add_task(answer_callback_query, token, cb_id, "Bekor qilindi", False)
+                    if msg_id:
+                        background_tasks.add_task(edit_telegram_message, token, chat_id, msg_id, reply_txt)
+                    else:
+                        background_tasks.add_task(send_telegram_message, token, chat_id, reply_txt)
+                elif action == "start_product" and target_id:
+                    camp_id = int(parts[3]) if len(parts) > 3 and parts[3].isdigit() else None
+                    session_tag = f"prod:{target_id}" + (f":camp:{camp_id}" if camp_id else "")
+                    if camp_id:
+                        from app.models.tg_marketing import TgCampaign
+                        camp_row = db.query(TgCampaign).filter(
+                            TgCampaign.id == camp_id,
+                            TgCampaign.company_id == company.id,
+                        ).first()
+                        if camp_row:
+                            camp_row.clicks_count = int(getattr(camp_row, "clicks_count", 0) or 0) + 1
+                            db.commit()
+                    _upsert_session(db, chat_id, token, step="awaiting_promo_qty", temp_name=session_tag)
+                    background_tasks.add_task(answer_callback_query, token, cb_id)
+                    background_tasks.add_task(
+                        send_telegram_message,
+                        token,
+                        chat_id,
+                        "🛒 Nechta buyurtma qilmoqchisiz? Raqam bilan yozing (masalan: <b>10</b>):",
+                    )
+                return {"ok": True}
+
+            if cb_data in ("tg_promo:opt_out", "tg_promo:opt_in"):
+                company, customer = _find_customer_by_chat(db, token, chat_id)
+                if company and customer:
+                    opt_out = cb_data == "tg_promo:opt_out"
+                    customer.tg_promo_opt_out = opt_out
+                    db.commit()
+                    if opt_out:
+                        background_tasks.add_task(answer_callback_query, token, cb_id, "Reklama xabarlari o'chirildi", False)
+                        background_tasks.add_task(
+                            send_telegram_message,
+                            token,
+                            chat_id,
+                            "🔕 Yangi mahsulot reklamalari o'chirildi (buyurtma va chek xabarlari kelishda davom etadi).",
+                            {"inline_keyboard": [[{"text": "🔔 Reklamalarni qayta yoqish", "callback_data": "tg_promo:opt_in"}]]},
+                        )
+                    else:
+                        background_tasks.add_task(answer_callback_query, token, cb_id, "Reklamalar qayta yoqildi", False)
+                        background_tasks.add_task(
+                            send_telegram_message,
+                            token,
+                            chat_id,
+                            "🔔 Yangi mahsulot va chegirmalar haqida xabarlar qayta yoqildi!",
+                        )
+                return {"ok": True}
+
         if "message" not in data:
             return {"ok": True}
 
@@ -739,6 +914,11 @@ async def telegram_webhook(
                 background_tasks.add_task(send_telegram_message, token, chat_id,
                     "❌ Bot sozlanmagan yoki kompaniya topilmadi.")
                 return {"ok": True}
+
+            start_arg = text.split(None, 1)[1].strip() if len(text.split(None, 1)) > 1 else ""
+            camp_id = None
+            if start_arg.startswith("c_") and start_arg[2:].isdigit():
+                camp_id = int(start_arg[2:])
 
             if customer:
                 # Allaqachon ro'yxatdan o'tgan — salom berib, kartasini tashab beramiz!
@@ -757,9 +937,11 @@ async def telegram_webhook(
                 )
                 background_tasks.add_task(send_telegram_message, token, chat_id, reply, _build_main_keyboard(company, chat_id))
                 background_tasks.add_task(send_loyalty_card, token, chat_id, str(customer.name), str(customer.card_number or ""), cashback, company)
+                if camp_id:
+                    await _deliver_campaign_on_start(db, token, chat_id, company, customer, camp_id, background_tasks)
             else:
                 # Yangi yoki hali chat bog'lanmagan foydalanuvchi — telefon so'raymiz
-                _upsert_session(db, chat_id, token, step="awaiting_phone")
+                _upsert_session(db, chat_id, token, step="awaiting_phone", temp_name=f"camp:{camp_id}" if camp_id else None)
                 background_tasks.add_task(
                     send_telegram_message, token, chat_id,
                     f"👋 <b>Assalomu alaykum!</b>\n\n"
@@ -818,8 +1000,26 @@ async def telegram_webhook(
                 await _process_phone_auth(db, token, chat_id, text, company, background_tasks)
                 return {"ok": True}
 
-        # ── Matn xabar — yangi mijoz ismini kiritishi holati ─────
+        # ── Reklama tugmasidan son kiritish holati ────────────────
         session = _get_session(db, chat_id, token)
+        if session and session.step == "awaiting_promo_qty" and session.temp_name and session.temp_name.startswith("prod:") and text and not text.startswith("/"):
+            m_qty = re.search(r"\d+", text)
+            if m_qty:
+                company, customer = _find_customer_by_chat(db, token, chat_id)
+                if company and customer:
+                    s_parts = session.temp_name.split(":")
+                    prod_id = int(s_parts[1])
+                    camp_id = int(s_parts[3]) if len(s_parts) >= 4 and s_parts[2] == "camp" and s_parts[3].isdigit() else None
+                    qty = int(m_qty.group(0))
+                    _delete_session(db, chat_id, token)
+                    from app.services import tg_sales_agent
+                    reply_txt, kb = tg_sales_agent.add_product_to_draft_by_id(
+                        db, company, customer, chat_id, prod_id, qty, campaign_id=camp_id
+                    )
+                    background_tasks.add_task(send_telegram_message, token, chat_id, reply_txt, kb)
+                    return {"ok": True}
+
+        # ── Matn xabar — yangi mijoz ismini kiritishi holati ─────
         if session and session.step == "awaiting_name" and text and not text.startswith("/"):
             clean_name = _clean_name(text)
             if not clean_name:
@@ -897,9 +1097,14 @@ async def telegram_webhook(
                 await handler(db, token, chat_id, company, customer, background_tasks)
             return {"ok": True}
 
-        # ── Shtrix kod orqali qidirish ────────────────────────────
+        # ── AI Savdo Agenti yoki shtrix kod orqali qidirish ───────
         company, customer = _find_customer_by_chat(db, token, chat_id)
         if company and customer and text and not text.startswith("/"):
+            if getattr(company, "tg_orders_enabled", True) is not False and getattr(company, "tg_sales_bot_enabled", False) and not (text.strip().isdigit() and len(text.strip()) >= 8):
+                from app.services import tg_sales_agent
+                reply_txt, kb = tg_sales_agent.handle_customer_message(db, company, customer, chat_id, text)
+                background_tasks.add_task(send_telegram_message, token, chat_id, reply_txt, kb or _build_main_keyboard(company, chat_id))
+                return {"ok": True}
             await _handle_barcode_search(db, token, chat_id, company, customer, background_tasks, text)
             return {"ok": True}
 

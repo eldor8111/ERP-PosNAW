@@ -88,6 +88,55 @@ body {
   }
 }
 
+@keyframes winterSnowFall {
+  0% {
+    transform: translate3d(0, -10vh, 0) rotate(0deg);
+    opacity: 0;
+  }
+  10% {
+    opacity: var(--flake-opacity, 0.75);
+  }
+  90% {
+    opacity: var(--flake-opacity, 0.75);
+  }
+  100% {
+    transform: translate3d(var(--flake-drift, 24px), 108vh, 0) rotate(220deg);
+    opacity: 0;
+  }
+}
+
+.winter-flake {
+  animation: winterSnowFall var(--flake-dur, 12s) linear infinite;
+  animation-delay: var(--flake-delay, 0s);
+  will-change: transform, opacity;
+}
+
+@keyframes fairyTwinkle {
+  0%, 100% {
+    opacity: 0.42;
+    transform: scale(0.92);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.08);
+  }
+}
+
+.fairy-bulb {
+  animation: fairyTwinkle var(--twinkle-dur, 3.6s) ease-in-out infinite;
+  animation-delay: var(--twinkle-delay, 0s);
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .winter-flake,
+  .fairy-bulb {
+    animation: none !important;
+    opacity: 0.45 !important;
+  }
+}
+
 @keyframes fadeInUp {
   0% {
     opacity: 0;

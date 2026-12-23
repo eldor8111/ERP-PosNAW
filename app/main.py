@@ -42,6 +42,7 @@ from app.models import uzum_transaction  # noqa: F401 — ensure uzum_transactio
 from app.models import uzum_market  # noqa: F401 — ensure uzum_market_* tables exist
 from app.models import order  # noqa: F401 — ensure orders table exists
 from app.models import marketplace  # noqa: F401 — ensure marketplace tables exist
+from app.models import tg_marketing  # noqa: F401 — ensure Telegram AI order draft and campaign tables exist
 from dotenv import load_dotenv
 from app.services.scheduler import start_scheduler
 from app.services.background_jobs import run_as_leader, background_jobs_enabled, env_flag
@@ -736,13 +737,17 @@ async def lifespan(app: FastAPI):
     # T3.15: scheduler va admin bot polling ko'p worker'da faqat bitta "rahbar" jarayonda ishlaydi
     # (background_leases ijarasi). RUN_BACKGROUND_JOBS=0 — web jarayon ularni ishga tushirmaydi
     # (alohida `python -m app.worker` jarayoni bajaradi).
-    scheduler_task = admin_bot_task = None
+    scheduler_task = admin_bot_task = tg_dev_poller_task = None
     # ENABLE_SCHEDULER / ENABLE_ADMIN_BOT (=0) alohida o'chirish uchun saqlangan (jamoa sozlamasi)
     if background_jobs_enabled():
         if env_flag("ENABLE_SCHEDULER") == "1":
             scheduler_task = asyncio.create_task(run_as_leader("scheduler", start_scheduler))
         if env_flag("ENABLE_ADMIN_BOT") == "1":
             admin_bot_task = asyncio.create_task(run_as_leader("admin_bot", run_admin_bot_polling))
+    from app.config import settings as _app_settings
+    if getattr(_app_settings, "TG_CUSTOMER_POLLING", False) and (getattr(_app_settings, "ENV", "") or "").lower() == "development":
+        from app.services.tg_dev_poller import run_customer_bot_polling
+        tg_dev_poller_task = asyncio.create_task(run_customer_bot_polling())
     # Qotishlarga qarshi: ishga tushishdagi ~700 ming obyekt (modullar, mapperlar, sxemalar) GC'dan chiqariladi.
     # Aks holda to'liq (gen2) GC har safar ularni aylanib ~0.3-0.7 s butun jarayonni (barcha so'rovlarni) to'xtatadi.
     import gc
@@ -753,7 +758,7 @@ async def lifespan(app: FastAPI):
     asyncio.get_running_loop().call_later(120, gc.freeze)
     yield
     # Clean shutdown
-    for task in [scheduler_task, admin_bot_task]:
+    for task in [scheduler_task, admin_bot_task, tg_dev_poller_task]:
         if task is None:
             continue
         task.cancel()
@@ -1023,6 +1028,8 @@ app.include_router(_restaurant_kiosk_router.public, prefix=API_PREFIX)  # fast-f
 app.include_router(_restaurant_kiosk_router.router, prefix=API_PREFIX)  # fast-food: raqam ekrani (xodim)
 from app.routers import uzum_market as _uzum_market_router  # noqa: E402  # Uzum Market Seller OpenAPI
 app.include_router(_uzum_market_router.router, prefix=API_PREFIX)
+from app.routers import tg_marketing as _tg_marketing_router  # noqa: E402  # Telegram AI savdo va reklama kampaniyalari
+app.include_router(_tg_marketing_router.router, prefix=API_PREFIX)
 
 # Serve uploaded static files
 import os

@@ -8,6 +8,7 @@ import pytest
 from sqlalchemy.exc import IntegrityError
 
 from app.core.security import create_access_token
+from app.models.agent import Agent
 from app.models.billing import Tariff
 from app.models.branch import Branch
 from app.models.moliya import Wallet
@@ -41,11 +42,13 @@ def _wh(db, company, branch, **kw):
 # ───────────────────────── 1. Ro'yxatdan o'tish ─────────────────────────
 
 def test_register_creates_main_branch_default_warehouse_and_wallet(db, client):
+    db.add(Agent(code="T0001", name="Test Agent", phone="998900000001", is_active=True))
+    db.flush()
     phone = "998901234567"
     token = create_access_token({"type": "otp_verified", "phone": phone})
     r = client.post("/api/auth/register", json={
         "company_name": "Yangi Savdo", "name": "Ali", "phone": phone, "region": "Toshkent",
-        "district": "Chilonzor", "password": "Parol12345", "otp_verified_token": token,
+        "district": "Chilonzor", "password": "Parol12345", "otp_verified_token": token, "agent_code": "T0001",
     })
     assert r.status_code == 201, r.text
     user = db.query(User).filter(User.phone == phone).one()

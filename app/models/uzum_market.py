@@ -43,6 +43,8 @@ class UzumMarketConnection(Base):
     auto_confirm_orders = Column(Boolean, nullable=False, default=False, server_default="false")
     auto_create_sale = Column(Boolean, nullable=False, default=False, server_default="false")
     notify_tg_orders = Column(Boolean, nullable=False, default=True, server_default="true")
+    notify_tg_defects = Column(Boolean, nullable=False, default=True, server_default="true")
+    auto_hunt_timeslots = Column(Boolean, nullable=False, default=True, server_default="true")
 
     shops_cache = Column(JSON, nullable=False, default=list)
     selected_shop_ids = Column(JSON, nullable=False, default=list)
@@ -113,6 +115,9 @@ class UzumMarketSkuMap(Base):
     uzum_blocking_reason = Column(Text, nullable=True)
     uzum_pstorage = Column(Boolean, nullable=False, default=False, server_default="false")
     uzum_paid_storage_amount = Column(Numeric(16, 2), nullable=False, default=0, server_default="0")
+    # Oxirgi Telegramga xabar qilingan brak/yo'qolish soni (takroriy spamni oldini olish)
+    last_notified_defected = Column(Integer, nullable=False, default=0, server_default="0")
+    last_notified_missing = Column(Integer, nullable=False, default=0, server_default="0")
 
     product_id = Column(Integer, ForeignKey("products.id", ondelete="SET NULL"), nullable=True, index=True)
     variant_id = Column(Integer, ForeignKey("product_variants.id", ondelete="SET NULL"), nullable=True)
@@ -203,6 +208,12 @@ class UzumMarketFbsInvoice(Base):
     accepted_price = Column(Numeric(18, 2), nullable=False, default=0, server_default="0")
     order_ids_json = Column(JSON, nullable=False, default=list)
     raw_payload = Column(JSON, nullable=False, default=dict)
+    # Avto-Taym-Slot ovchisi maydonlari
+    auto_earlier_slot = Column(Boolean, nullable=False, default=False, server_default="false")
+    target_before = Column(String(64), nullable=True)
+    slot_watch_status = Column(String(32), nullable=True)
+    slot_moved_from = Column(String(64), nullable=True)
+    slot_last_checked_at = Column(DateTime, nullable=True)
 
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
     updated_at = Column(

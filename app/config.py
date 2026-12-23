@@ -97,6 +97,7 @@ class Settings(BaseSettings):
     AI_SQL_MAX_ROWS: int = 200
     AI_SQL_TIMEOUT_SEC: int = 10
     STRICT_RLS_CHECK: bool = False
+    TG_CUSTOMER_POLLING: bool = False
 
     class Config:
         env_file = ".env"

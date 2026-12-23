@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import html
 import logging
 import threading
 import uuid
@@ -261,6 +262,7 @@ def sync_catalog_and_automap(
     now = datetime.now(timezone.utc)
     fetched = 0
     auto_mapped = 0
+    defect_alerts: List[Dict[str, Any]] = []
 
     try:
         for shop_id in shop_ids:
@@ -355,6 +357,23 @@ def sync_catalog_and_automap(
                         existing.uzum_pstorage = bool(sku.get("pstorage") or False)
                         if sku.get("paidStorageAmount") is not None:
                             existing.uzum_paid_storage_amount = Decimal(str(sku.get("paidStorageAmount") or 0))
+
+                        # Yangi brak yoki yo'qolgan tovar delta nazorati (Admin TG ogohlantirish uchun)
+                        cur_def = int(existing.uzum_qty_defected or 0)
+                        prev_def = int(getattr(existing, "last_notified_defected", 0) or 0)
+                        cur_miss = int(existing.uzum_qty_missing or 0)
+                        prev_miss = int(getattr(existing, "last_notified_missing", 0) or 0)
+                        if cur_def > prev_def or cur_miss > prev_miss:
+                            defect_alerts.append({
+                                "sku_id": uzum_sid,
+                                "title": existing.uzum_sku_title or existing.uzum_product_title or f"SKU {uzum_sid}",
+                                "defected_total": cur_def,
+                                "defected_delta": max(0, cur_def - prev_def),
+                                "missing_total": cur_miss,
+                                "missing_delta": max(0, cur_miss - prev_miss),
+                            })
+                        existing.last_notified_defected = cur_def
+                        existing.last_notified_missing = cur_miss
                         existing.last_synced_at = now
 
                         if existing.product_id is None:
@@ -379,6 +398,8 @@ def sync_catalog_and_automap(
             message=f"{fetched} ta SKU sinxronlandi, {auto_mapped} tasi avtomatik bog'landi",
         )
         db.commit()
+        if defect_alerts and getattr(conn, "notify_tg_defects", True):
+            _notify_defects_tg(db, conn, defect_alerts)
         return {"fetched": fetched, "auto_mapped": auto_mapped}
     except UzumApiError as e:
         conn.last_error = str(e)
@@ -968,6 +989,7 @@ def sync_returns(
 
     fetched = 0
     created = 0
+    new_returns: List[UzumMarketReturn] = []
     try:
         for shop_id in shop_ids:
             res = cli.get_shop_returns(shop_id, page=0, size=50)
@@ -1006,6 +1028,7 @@ def sync_returns(
                     )
                     db.add(row)
                     created += 1
+                    new_returns.append(row)
 
                 row.shop_id = shop_id
                 row.external_number = str(r.get("externalNumber") or f"RET-{ret_id}")[:64]
@@ -1022,6 +1045,8 @@ def sync_returns(
             items_count=fetched, message=f"{fetched} ta vozvrat olindi (yangi: {created})",
         )
         db.commit()
+        if new_returns and getattr(conn, "notify_tg_defects", True):
+            _notify_new_returns_tg(db, conn, new_returns)
         return {"fetched": fetched, "created": created}
     except UzumApiError as e:
         _record_log(
@@ -2618,3 +2643,193 @@ def refresh_order_detail(
         )
         db.commit()
         raise
+
+
+# ─── 5-faza: Brak/Vozvrat Telegram ogohlantirishlari & Avto-Taym-Slot Ovchisi ─
+
+
+def _send_uzum_tg_alert(db: Session, conn: UzumMarketConnection, html_text: str, notif_type: str = "sale") -> None:
+    """Faol sessiya bilan Admin Telegram botiga xavfsiz xabar yuboradi."""
+    try:
+        from app.admin_tg_bot.notifications import trigger_notification_with_db
+
+        trigger_notification_with_db(db, conn.company_id, html_text, notif_type)
+    except Exception as e:
+        logger.debug("[Uzum] TG alert yuborilmadi: %s", e)
+
+
+def _notify_defects_tg(db: Session, conn: UzumMarketConnection, alerts: List[Dict[str, Any]]) -> None:
+    lines = [f"⚠️ <b>Uzum Ombor: {len(alerts)} ta tovarda brak / yo'qolish aniqlandi!</b>"]
+    for it in alerts[:8]:
+        parts = []
+        if it.get("defected_delta"):
+            parts.append(f"Brak: <b>{it['defected_total']} dona</b> (+{it['defected_delta']})")
+        if it.get("missing_delta"):
+            parts.append(f"Yo'qolgan: <b>{it['missing_total']} dona</b> (+{it['missing_delta']})")
+        lines.append(f"• {html.escape(str(it.get('title') or ''))} — {', '.join(parts)}")
+    if len(alerts) > 8:
+        lines.append(f"... va yana {len(alerts) - 8} ta SKU.")
+    lines.append("\n<i>E-Code ERP → Uzum Market → Yo'qolish va Sverka bo'limidan tekshiring.</i>")
+    _send_uzum_tg_alert(db, conn, "\n".join(lines), "sale")
+
+
+def _notify_new_returns_tg(db: Session, conn: UzumMarketConnection, returns: List[UzumMarketReturn]) -> None:
+    lines = [f"🔄 <b>Uzum Market: {len(returns)} ta yangi qaytarish (vozvrat / brak)!</b>"]
+    for r in returns[:6]:
+        num = html.escape(str(r.external_number or f"#{r.uzum_return_id}"))
+        rtype = html.escape(str(r.return_type or "RETURN"))
+        items = r.items_json or []
+        summary = ", ".join(
+            f"{html.escape(str(x.get('productTitle') or x.get('skuTitle') or x.get('skuId') or 'Tovar'))} × {x.get('packedAmount') or x.get('amount') or 1}"
+            for x in items[:3]
+        )
+        line = f"• <b>{num}</b> ({rtype})"
+        if summary:
+            line += f": {summary}"
+        lines.append(line)
+    if len(returns) > 6:
+        lines.append(f"... va yana {len(returns) - 6} ta vozvrat.")
+    lines.append("\n<i>Omborga qayta kirim qilish uchun Uzum Market → Vozvratlar bo'limini oching.</i>")
+    _send_uzum_tg_alert(db, conn, "\n".join(lines), "sale")
+
+
+def _parse_iso_dt(val: Optional[str]) -> Optional[datetime]:
+    if not val:
+        return None
+    s = str(val).strip()
+    if not s:
+        return None
+    if s.endswith("Z"):
+        s = s[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(s)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+    except ValueError:
+        return None
+
+
+def _fmt_slot_short(time_from: Optional[str], time_to: Optional[str]) -> str:
+    if not time_from:
+        return "—"
+    start = str(time_from).replace("T", " ")[:16]
+    end = str(time_to).replace("T", " ")[11:16] if time_to and len(str(time_to)) >= 16 else ""
+    return f"{start}–{end}" if end else start
+
+
+def hunt_earlier_timeslot_for_invoice(
+    db: Session,
+    conn: UzumMarketConnection,
+    invoice_row: UzumMarketFbsInvoice,
+    client: Optional[UzumMarketClient] = None,
+) -> Dict[str, Any]:
+    """FBS nakladnoy uchun hozirgidan ertaroq bo'sh taym-slot qidiradi va topsa avtomatik ko'chiradi."""
+    cli = client or build_client(conn, db)
+    now = datetime.now(timezone.utc)
+    order_ids = [int(x) for x in (invoice_row.order_ids_json or [])]
+    if not order_ids:
+        invoice_row.slot_last_checked_at = now
+        return {"moved": False, "reason": "no_orders"}
+
+    dop_uuid = invoice_row.drop_off_uuid
+    if not dop_uuid:
+        dops = list_drop_off_points(db, conn, order_ids, client=cli)
+        if dops:
+            dop_uuid = dops[0].get("uuid")
+            invoice_row.drop_off_uuid = dop_uuid
+            if not invoice_row.drop_off_address:
+                invoice_row.drop_off_address = dops[0].get("address")
+    if not dop_uuid:
+        invoice_row.slot_last_checked_at = now
+        return {"moved": False, "reason": "no_dop"}
+
+    slots = list_time_slots(db, conn, dop_uuid, order_ids, client=cli)
+    invoice_row.slot_last_checked_at = now
+    if not slots:
+        return {"moved": False, "reason": "no_slots"}
+
+    cur_dt = _parse_iso_dt(invoice_row.time_from)
+    target_dt = _parse_iso_dt(getattr(invoice_row, "target_before", None))
+
+    candidates: List[Tuple[datetime, Dict[str, Any]]] = []
+    for sl in slots:
+        sl_dt = _parse_iso_dt(sl.get("timeFrom"))
+        if sl_dt is None:
+            continue
+        if sl_dt < now - timedelta(minutes=5):
+            continue
+        if cur_dt is not None and sl_dt >= cur_dt:
+            continue
+        if cur_dt is None and target_dt is not None and sl_dt > target_dt:
+            continue
+        candidates.append((sl_dt, sl))
+
+    if not candidates:
+        return {"moved": False, "reason": "no_earlier_slot"}
+
+    candidates.sort(key=lambda x: x[0])
+    best_dt, best_slot = candidates[0]
+    old_from = invoice_row.time_from
+    old_to = invoice_row.time_to
+    new_from = best_slot.get("timeFrom")
+    new_to = best_slot.get("timeTo")
+    new_uuid = best_slot.get("uuid")
+
+    cli.update_fbs_invoice_timeslot(order_ids, dop_uuid, time_slot_uuid=new_uuid)
+    invoice_row.slot_moved_from = _fmt_slot_short(old_from, old_to) if old_from else None
+    invoice_row.time_from = new_from
+    invoice_row.time_to = new_to
+    invoice_row.slot_watch_status = "moved"
+
+    old_label = _fmt_slot_short(old_from, old_to)
+    new_label = _fmt_slot_short(new_from, new_to)
+    _record_log(
+        db, conn, "auto_hunt_timeslot",
+        items_count=len(order_ids),
+        message=f"Nakladnoy #{invoice_row.invoice_number} vaqti oldinroqqa ko'chirildi: {old_label} -> {new_label}",
+    )
+
+    msg = (
+        f"🎯 <b>Uzum Avto-Slot: Vaqt oldinroqqa ko'chirildi!</b>\n"
+        f"Nakladnoy: <b>#{html.escape(str(invoice_row.invoice_number or invoice_row.uzum_invoice_id))}</b>\n"
+        f"Punkti: {html.escape(str(invoice_row.drop_off_address or dop_uuid))}\n"
+        f"Eski vaqt: <s>{html.escape(old_label)}</s>\n"
+        f"Yangi vaqt: <b>{html.escape(new_label)}</b>"
+    )
+    _send_uzum_tg_alert(db, conn, msg, "sale")
+    return {"moved": True, "old": old_label, "new": new_label}
+
+
+def hunt_earlier_timeslots_for_connection(
+    db: Session,
+    conn: UzumMarketConnection,
+    client: Optional[UzumMarketClient] = None,
+) -> Dict[str, Any]:
+    """Ulanishdagi kuzatuvda turgan barcha FBS nakladnoylar uchun ertaroq taym-slot qidiradi."""
+    cli = client or build_client(conn, db)
+    rows = (
+        db.query(UzumMarketFbsInvoice)
+        .filter(
+            UzumMarketFbsInvoice.connection_id == conn.id,
+            UzumMarketFbsInvoice.auto_earlier_slot.is_(True),
+            UzumMarketFbsInvoice.status.notin_(["CANCELED", "CANCELLED", "ACCEPTED"]),
+        )
+        .order_by(UzumMarketFbsInvoice.id.desc())
+        .all()
+    )
+    checked = 0
+    moved = 0
+    details: List[Dict[str, Any]] = []
+    for inv in rows:
+        checked += 1
+        try:
+            res = hunt_earlier_timeslot_for_invoice(db, conn, inv, client=cli)
+            if res.get("moved"):
+                moved += 1
+            details.append({"invoice_id": inv.id, "invoice_number": inv.invoice_number, **res})
+        except UzumApiError as e:
+            logger.warning("[Uzum Avto-Slot] Nakladnoy #%s xatosi: %s", inv.invoice_number, e)
+            details.append({"invoice_id": inv.id, "invoice_number": inv.invoice_number, "moved": False, "error": str(e)})
+    db.commit()
+    return {"checked": checked, "moved": moved, "details": details}

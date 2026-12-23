@@ -2,12 +2,13 @@ import hashlib
 import hmac
 import json
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Optional, List
 from decimal import Decimal
 from urllib.parse import parse_qsl
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Header  # type: ignore
+from sqlalchemy import func  # type: ignore
 from sqlalchemy.orm import Session  # type: ignore
 from pydantic import BaseModel  # type: ignore
 
@@ -118,12 +119,22 @@ def _resolve_shop_context(
 class ProductOut(BaseModel):
     id: int
     name: str
+    unit: Optional[str] = "dona"
+    barcode: Optional[str] = None
     price: float
+    original_price: Optional[float] = None
+    promo_discount_label: Optional[str] = None
+    promo_name: Optional[str] = None
+    is_hit: bool = False
+    sold_qty_30d: float = 0.0
+    is_new: bool = False
+    is_promo: bool = False
     available: int
     category: Optional[str] = None
     image_url: Optional[str] = None
     # O'lchamli tovar: [{id, name, price, available, image_url}]; `price` — eng arzon o'lcham, `available` — yig'indi
     variants: Optional[List[dict]] = None
+    units: Optional[List[dict]] = None
 
 
 class CartItemIn(BaseModel):
@@ -149,6 +160,7 @@ class OrderIn(BaseModel):
     delivery_lng: Optional[float] = None
     # T3.13: olib ketish filiali (ixtiyoriy; yuborilmasa server zanjiri: mijoz -> standart -> birinchi filial)
     branch_id: Optional[int] = None
+    campaign_id: Optional[int] = None
 
 
 @router.get("/{company_id}/info")
@@ -175,6 +187,8 @@ def shop_info(company_id: int, db: Session = Depends(get_db)):
         # Qoldiqsiz mahsulotlarga buyurtma ruxsati (CRM sozlamasi) —
         # frontend savat cheklovini shu bayroqqa qarab qo'llaydi.
         "allow_out_of_stock": company.shop_allow_out_of_stock_orders is not False,
+        "orders_enabled": getattr(company, "tg_orders_enabled", True) is not False,
+        "wholesale_mode": bool(getattr(company, "wholesale_mode_enabled", False)),
         # R8.2: restoran korxonasida Mini App restoran menyusini ko'rsatadi
         **_restaurant_info(db, company),
     }
@@ -196,87 +210,46 @@ def _restaurant_info(db: Session, company) -> dict:
     }
 
 
+def _shop_catalog_signals(db: Session, company_id: int, branch_id: Optional[int]):
+    from app.services.shop_catalog import shop_catalog_signals
+    return shop_catalog_signals(db, company_id, branch_id)
+
+
+def _apply_promo_price(base_price: float, promos: list) -> tuple[float, Optional[float], Optional[str], Optional[str]]:
+    from app.services.shop_catalog import apply_promo_price
+    return apply_promo_price(base_price, promos)
+
+
 @router.get("/{company_id}/products", response_model=List[ProductOut])
 def shop_products(
     company_id: int,
     q: Optional[str] = None,
     category_id: Optional[int] = None,
     branch_id: Optional[int] = None,
+    camp: Optional[int] = None,
     u: Optional[str] = None,
     t: Optional[str] = None,
     db: Session = Depends(get_db),
     x_init_data: Optional[str] = Header(None, alias="X-Init-Data"),
 ):
+    from app.services.shop_catalog import build_customer_catalog
     company, customer = _resolve_shop_context(db, company_id, x_init_data, u, t)
-
-    # T3.13: qoldiq tanlangan filial (yoki mijoz/standart filial) omborlaridan; ikkalasi ham yo'q bo'lsa
-    # eski xatti-harakat — barcha do'kon omborlari yig'indisi
-    wh_ids = _shop_warehouse_ids(db, company.id, catalog_branch_id(db, company, customer, branch_id))
-    if not wh_ids:
-        return []
-
-    # Qoldiq: do'kon omborlari (faol, xom ashyosiz) bo'yicha yig'indi, NULL-ombor qatorlarisiz
-    stock_query = db.query(StockLevel).join(
-        Warehouse, Warehouse.id == StockLevel.warehouse_id,
-    ).filter(
-        StockLevel.warehouse_id.in_(wh_ids),
-        Warehouse.is_active == True,  # noqa: E712
-        Warehouse.type.notin_(NON_SELLABLE_TYPES),
+    if camp and not q and not category_id:
+        try:
+            from app.models.tg_marketing import TgCampaign
+            camp_row = db.query(TgCampaign).filter(
+                TgCampaign.id == int(camp),
+                TgCampaign.company_id == company.id,
+            ).first()
+            if camp_row:
+                camp_row.clicks_count = int(getattr(camp_row, "clicks_count", 0) or 0) + 1
+                db.commit()
+        except Exception:
+            db.rollback()
+    rows = build_customer_catalog(
+        db, company, customer, branch_id=branch_id, category_id=category_id, q=q
     )
-    stock_by_product = {}
-    stock_by_variant = {}
-    for stock in stock_query.all():
-        stock_by_product[stock.product_id] = stock_by_product.get(stock.product_id, 0) + float(stock.quantity or 0)
-        if stock.variant_id:
-            key = (stock.product_id, stock.variant_id)
-            stock_by_variant[key] = stock_by_variant.get(key, 0) + float(stock.quantity or 0)
-
-    products_query = db.query(Product).filter(
-        Product.company_id == company.id,
-        Product.is_deleted == False,  # noqa: E712
-        Product.status == ProductStatus.active,
-    )
-    if category_id:
-        products_query = products_query.filter(Product.category_id == category_id)
-    if q:
-        products_query = products_query.filter(Product.name.ilike(f"%{q}%"))
-
-    products = products_query.all()
-    category_ids = {p.category_id for p in products if p.category_id}
-    categories_by_id = {}
-    if category_ids:
-        for cat in db.query(Category).filter(Category.id.in_(category_ids)).all():
-            categories_by_id[cat.id] = cat.name
-
-    allow_out_of_stock = company.shop_allow_out_of_stock_orders is not False
-    from app.services.shop_variants import shop_variants
-    sizes_by_product = shop_variants(db, products, stock_by_variant)
-
-    result = []
-    for prod in products:
-        sizes = sizes_by_product.get(prod.id)
-        if sizes:
-            # Qoldiq faqat o'lchamlar bo'yicha (o'lchamsiz yozilgan qoldiq sotilmaydi)
-            if not allow_out_of_stock:
-                sizes = [v for v in sizes if v["available"] > 0]
-            available = sum(v["available"] for v in sizes)
-            price = min((v["price"] for v in sizes), default=float(prod.sale_price or 0))
-        else:
-            available = max(0, int(stock_by_product.get(prod.id, 0)))
-            price = float(prod.sale_price or 0)
-        if available <= 0 and not allow_out_of_stock:
-            continue
-        result.append(ProductOut(
-            id=prod.id,
-            name=prod.name,
-            price=price,
-            available=available,
-            category=categories_by_id.get(prod.category_id),
-            image_url=getattr(prod, "image_url", None),
-            variants=sizes or None,
-        ))
-
-    return result
+    return [ProductOut(**r) for r in rows]
 
 
 @router.get("/{company_id}/categories")
@@ -330,6 +303,8 @@ def shop_my_orders(
         result.append({
             "id": order.id,
             "order_group_id": order.order_group_id,
+            "product_id": order.product_id,
+            "variant_id": getattr(order, "variant_id", None),
             "branch_name": order_branch.name if order_branch else None,
             "pickup_address": order_branch.address if (order_branch and is_pickup) else None,
             "product_name": product_names.get(order.product_id, "—") + size_of.get(order.id, ""),
@@ -520,12 +495,16 @@ def shop_purchases(
 def shop_create_order(
     company_id: int,
     data: OrderIn,
+    bg: BackgroundTasks,
     u: Optional[str] = None,
     t: Optional[str] = None,
     db: Session = Depends(get_db),
     x_init_data: Optional[str] = Header(None, alias="X-Init-Data"),
 ):
     company, customer = _resolve_shop_context(db, company_id, x_init_data, u, t)
+
+    if getattr(company, "tg_orders_enabled", True) is False:
+        raise HTTPException(status_code=403, detail="Buyurtma qabul qilish vaqtincha to'xtatilgan")
 
     if not data.items:
         raise HTTPException(status_code=400, detail="Savat bo'sh")
@@ -541,6 +520,16 @@ def shop_create_order(
         raise HTTPException(status_code=400, detail="Tanlangan filial topilmadi yoki do'kon ombori yo'q")
     # Qoldiq tekshiruvi faqat tanlangan filialning do'kon omborlari bo'yicha
     wh_ids = _shop_warehouse_ids(db, company.id, default_branch_id)
+
+    valid_campaign_id = None
+    if getattr(data, "campaign_id", None):
+        from app.models.tg_marketing import TgCampaign
+        c_row = db.query(TgCampaign).filter(
+            TgCampaign.id == int(data.campaign_id),
+            TgCampaign.company_id == company.id,
+        ).first()
+        if c_row:
+            valid_campaign_id = c_row.id
 
     # Bitta checkout'dagi barcha mahsulotlarni bitta buyurtma sifatida
     # guruhlash uchun — CRM'da alohida qatorlarga bo'linib ketmasin.
@@ -566,6 +555,12 @@ def shop_create_order(
             for key in ((stock.product_id, stock.variant_id), stock.product_id):
                 stock_by_product[key] = stock_by_product.get(key, 0) + float(stock.quantity or 0)
     from app.models.product_variant import ProductVariant
+    _, _, _, global_promos, prod_promos = _shop_catalog_signals(db, company.id, default_branch_id)
+    is_wholesale = (
+        getattr(customer, "price_type", "sale") == "wholesale"
+        or getattr(customer, "customer_type", "retail") == "distributor"
+        or bool(getattr(company, "wholesale_mode_enabled", False))
+    )
 
     created_orders = []
     for item in data.items:
@@ -598,8 +593,14 @@ def shop_create_order(
 
         # Sozlama yoqilgan bo'lsa: qoldiq yetarli bo'lmasa ham qabul qilinadi,
         # do'kon xodimi keyinroq tasdiqlash/rad etish orqali hal qiladi.
-        unit_price = Decimal(str(variant.sale_price if variant is not None and variant.sale_price is not None
-                                 else (product.sale_price or 0)))
+        if variant is not None and variant.sale_price is not None:
+            raw_price = float(variant.sale_price)
+        elif is_wholesale and getattr(product, "wholesale_price", None) not in (None, 0):
+            raw_price = float(product.wholesale_price or 0)
+        else:
+            raw_price = float(product.sale_price or 0)
+        final_p, _, _, _ = _apply_promo_price(raw_price, list(prod_promos.get(product.id, [])) + list(global_promos))
+        unit_price = Decimal(str(final_p))
         total_amount = unit_price * item.quantity
 
         order = Order(
@@ -622,6 +623,7 @@ def shop_create_order(
             delivery_lng=data.delivery_lng,
             contact_phone=contact_phone,
             delivery_fee=delivery_fee,
+            campaign_id=valid_campaign_id,
         )
         db.add(order)
         created_orders.append(order)
@@ -641,6 +643,9 @@ def shop_create_order(
 
     for order in created_orders:
         db.refresh(order)
+
+    from app.admin_tg_bot.notifications import notify_shop_order_group
+    bg.add_task(notify_shop_order_group, order_group_id, "Yangi Mini App buyurtma")
 
     return {
         "message": "Buyurtma qabul qilindi",

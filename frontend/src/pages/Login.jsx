@@ -4,9 +4,17 @@ import { useAuth } from '../context/AuthContext'
 import { useLang } from '../context/LangContext'
 import api from '../api/axios'
 import ECodeLogo, { ECodeLogoPrimary, ECodeIcon } from '../components/ECodeLogo'
+import {
+  WinterSnowOverlay,
+  SnowCapBanner,
+  SnowHillsFooter,
+  FairyLightsGarland,
+  FestivePineIcon,
+} from '../components/WinterFestiveEffects'
 import { LANGUAGES } from '../i18n/index.js'
 import { 
-  Phone, 
+  Phone,
+  Snowflake, 
   Lock, 
   Eye, 
   EyeOff, 
@@ -718,7 +726,15 @@ export default function Login() {
   }
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] relative overflow-hidden flex flex-col justify-between">
+    <div className="min-h-screen bg-gradient-to-b from-[#E3EEFF] via-[#F2F7FF] to-[#E5EFFF] relative overflow-hidden flex flex-col justify-between">
+      <FairyLightsGarland />
+      <WinterSnowOverlay count={68} />
+      <SnowHillsFooter />
+      {/* Atmospheric soft sunlit sky glow */}
+      <div className="pointer-events-none fixed inset-0 z-0">
+        <div className="absolute -top-32 left-1/4 w-[640px] h-[420px] bg-white/60 rounded-full blur-3xl" />
+        <div className="absolute top-1/3 right-1/6 w-[460px] h-[460px] bg-sky-200/35 rounded-full blur-3xl" />
+      </div>
       
       {/* ── Background Subtle Tech Grid & Ambient Blue Glows ── */}
       <div className="absolute inset-0 pointer-events-none overflow-hidden">
@@ -751,49 +767,63 @@ export default function Login() {
           {/* ── Left Side: E-Code Enterprise Hero & Live Badges (Desktop) ── */}
           <div className="hidden lg:flex lg:col-span-6 flex-col justify-center space-y-8 pr-4">
             
-            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-blue-50 border border-blue-200/80 text-blue-700 text-xs font-bold w-fit shadow-xs">
-              <Sparkles className="w-3.5 h-3.5 text-blue-600 animate-pulse" />
-              <span>E-Code ERP Ecosystem 2.0</span>
+            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white/95 backdrop-blur border border-blue-200/80 text-slate-800 text-xs font-bold w-fit shadow-xs">
+              <FestivePineIcon className="w-4 h-4 shrink-0" />
+              <span>
+                {lang === 'ru'
+                  ? 'С наступающим Новым годом! · Зимний сезон'
+                  : lang === 'en'
+                  ? 'Happy New Year! · Winter Edition'
+                  : 'Yangi yil muborak! · Qishki mavsum'}
+              </span>
             </div>
 
             <div>
               <h1 className="text-4xl xl:text-5xl font-black text-slate-900 tracking-tight leading-[1.15]">
-                {lang === 'ru' ? 'Управляйте' : lang === 'en' ? 'Manage your' : 'Biznesingizni'}{' '}
+                {lang === 'ru' ? 'Управляйте бизнесом' : lang === 'en' ? 'Manage your business' : 'Biznesingizni'}{' '}
                 <span className="bg-gradient-to-r from-blue-600 via-blue-700 to-indigo-600 bg-clip-text text-transparent">
-                  {lang === 'ru' ? 'бизнесом с легкостью' : lang === 'en' ? 'enterprise smarter' : 'yangi bosqichga olib chiqing'}
+                  {lang === 'ru' ? 'этой зимой легко' : lang === 'en' ? 'effortlessly this winter' : 'bu qishda oson boshqaring'}
                 </span>
               </h1>
               <p className="mt-4 text-slate-600 text-base leading-relaxed max-w-lg">
-                {lang === 'ru' 
-                  ? 'Единая платформа для автоматизации торговли, оптовых продаж, склада, финансов и мобильных агентов.' 
+                {lang === 'ru'
+                  ? 'Торговля, склад и финансы — всё готово к новогоднему сезону.'
                   : lang === 'en'
-                  ? 'A single unified platform to automate sales, wholesale, warehouse, financials, and mobile teams.'
-                  : 'Savdo, ombor, ulgurji kassa, moliya va mobil agentlarni yagona aqlli tizimda to\'liq nazorat qiling.'}
+                  ? 'Sales, warehouse and finance — all ready for the New Year season.'
+                  : "Savdo, ombor va moliya — barchasi Yangi yil mavsumiga tayyor."}
               </p>
             </div>
 
-            {/* Live Floating Metric Cards (Mockup matching) */}
+            {/* Live Floating Metric Cards */}
             <div className="grid grid-cols-2 gap-4 max-w-lg">
-              <div className="p-4 rounded-2xl bg-white/90 backdrop-blur-xl border border-blue-100 shadow-[0_8px_30px_rgb(0,0,0,0.04)] hover:shadow-md hover:border-blue-200 transition-all">
+              <div className="p-4 rounded-2xl bg-white/90 backdrop-blur-xl border border-white shadow-[0_10px_35px_rgba(37,99,235,0.07)] hover:shadow-md transition-all">
                 <div className="flex items-center justify-between mb-2">
-                  <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">Savdo o'sishi</span>
+                  <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">
+                    {lang === 'ru' ? 'Рост продаж' : lang === 'en' ? 'Sales growth' : "Savdo o'sishi"}
+                  </span>
                   <div className="p-1.5 rounded-xl bg-blue-50 text-blue-600">
                     <TrendingUp className="w-4 h-4" />
                   </div>
                 </div>
                 <div className="text-2xl font-black text-slate-900">+38.6%</div>
-                <div className="text-[11px] text-blue-600 font-semibold mt-1">Real-vaqt analitikasi</div>
+                <div className="text-[11px] text-blue-600 font-semibold mt-1">
+                  {lang === 'ru' ? 'Аналитика в реальном времени' : lang === 'en' ? 'Real-time analytics' : 'Real-vaqt analitikasi'}
+                </div>
               </div>
 
-              <div className="p-4 rounded-2xl bg-white/90 backdrop-blur-xl border border-blue-100 shadow-[0_8px_30px_rgb(0,0,0,0.04)] hover:shadow-md hover:border-blue-200 transition-all">
+              <div className="p-4 rounded-2xl bg-white/90 backdrop-blur-xl border border-white shadow-[0_10px_35px_rgba(37,99,235,0.07)] hover:shadow-md transition-all">
                 <div className="flex items-center justify-between mb-2">
-                  <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">Tizim barqarorligi</span>
+                  <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">
+                    {lang === 'ru' ? 'Надёжность системы' : lang === 'en' ? 'System uptime' : 'Tizim barqarorligi'}
+                  </span>
                   <div className="p-1.5 rounded-xl bg-emerald-50 text-emerald-600">
                     <ShieldCheck className="w-4 h-4" />
                   </div>
                 </div>
                 <div className="text-2xl font-black text-slate-900">99.98%</div>
-                <div className="text-[11px] text-emerald-600 font-semibold mt-1">256-bit xavfsizlik kafolati</div>
+                <div className="text-[11px] text-emerald-600 font-semibold mt-1">
+                  {lang === 'ru' ? '256-битная защита данных' : lang === 'en' ? '256-bit security guarantee' : '256-bit xavfsizlik kafolati'}
+                </div>
               </div>
             </div>
 
@@ -801,11 +831,11 @@ export default function Login() {
             <div className="flex items-center gap-6 text-xs font-bold text-slate-600 pt-2">
               <div className="flex items-center gap-2">
                 <CheckCircle2 className="w-4 h-4 text-blue-600" />
-                <span>14 kunlik bepul sinov</span>
+                <span>{lang === 'ru' ? '14 дней бесплатно' : lang === 'en' ? '14-day free trial' : '14 kunlik bepul sinov'}</span>
               </div>
               <div className="flex items-center gap-2">
                 <CheckCircle2 className="w-4 h-4 text-blue-600" />
-                <span>Tezkor 24/7 qo'llab-quvvatlash</span>
+                <span>{lang === 'ru' ? 'Поддержка 24/7' : lang === 'en' ? '24/7 support' : "Tezkor 24/7 qo'llab-quvvatlash"}</span>
               </div>
             </div>
 
@@ -813,15 +843,16 @@ export default function Login() {
 
           {/* ── Right Side: Crystal Glass Login Card ── */}
           <div className="lg:col-span-6 flex justify-center">
-            <div className="w-full max-w-md bg-white/95 backdrop-blur-2xl border border-blue-100/90 rounded-3xl shadow-[0_20px_60px_-15px_rgba(37,99,235,0.12)] p-8 sm:p-10 relative">
+            <div className="w-full max-w-md bg-white/92 backdrop-blur-2xl border border-white/95 ring-1 ring-blue-200/60 rounded-3xl shadow-[0_24px_70px_-15px_rgba(37,99,235,0.16)] p-8 sm:p-10 relative mt-4">
+              <SnowCapBanner />
 
               {/* Card Header */}
               <div className="text-center mb-8">
-                <div className="inline-flex justify-center items-center mb-4">
-                  <ECodeIcon size={48} />
+                <div className="inline-flex justify-center items-center mb-3">
+                  <ECodeIcon size={50} />
                 </div>
                 <h2 className="text-2xl font-black text-slate-900 tracking-tight">
-                  {t('login.welcome')}
+                  {lang === 'ru' ? 'С наступающим Новым годом!' : lang === 'en' ? 'Happy New Year!' : 'Yangi yil muborak!'}
                 </h2>
                 <p className="text-slate-500 text-xs sm:text-sm mt-1">
                   {t('login.subtitle')}

@@ -13,6 +13,8 @@ class UzumConnectionCreateIn(BaseModel):
     auto_confirm_orders: bool = False
     auto_create_sale: bool = False
     notify_tg_orders: bool = True
+    notify_tg_defects: bool = True
+    auto_hunt_timeslots: bool = True
     selected_shop_ids: List[int] = Field(default_factory=list)
 
 
@@ -28,6 +30,8 @@ class UzumConnectionUpdateIn(BaseModel):
     auto_confirm_orders: Optional[bool] = None
     auto_create_sale: Optional[bool] = None
     notify_tg_orders: Optional[bool] = None
+    notify_tg_defects: Optional[bool] = None
+    auto_hunt_timeslots: Optional[bool] = None
     selected_shop_ids: Optional[List[int]] = None
 
 
@@ -101,3 +105,8 @@ class UzumUpdateInvoiceTimeSlotIn(BaseModel):
     time_from: Optional[str] = None
     time_to: Optional[str] = None
     drop_off_address: Optional[str] = None
+
+
+class UzumAutoSlotIn(BaseModel):
+    enabled: bool
+    target_before: Optional[str] = Field(None, max_length=64)

@@ -143,7 +143,8 @@ class AgentCodeCheck(BaseModel):
 
 
 @router.post("/check-agent-code")
-def check_agent_code(data: AgentCodeCheck, db: Session = Depends(get_db)):
+@limiter.limit("20/minute")
+def check_agent_code(request: Request, data: AgentCodeCheck, db: Session = Depends(get_db)):
     agent = db.query(Agent).filter(
         Agent.code == data.code.strip().upper(),
         Agent.is_active == True
@@ -158,6 +159,7 @@ def check_agent_code(data: AgentCodeCheck, db: Session = Depends(get_db)):
 class SendOtpRequest(BaseModel):
     phone: str
     purpose: str = "register"  # "register" yoki "reset"
+    agent_code: Optional[str] = None
 
 
 class VerifyOtpRequest(BaseModel):
@@ -196,6 +198,10 @@ async def send_otp(request: Request, data: SendOtpRequest, db: Session = Depends
     elif data.purpose == "register":
         if user:
             raise HTTPException(status_code=400, detail="Bu telefon raqam allaqachon ro'yxatdan o'tgan")
+        if data.agent_code is not None:
+            ac = str(data.agent_code).strip().upper()
+            if not ac or not db.query(Agent).filter(Agent.code == ac, Agent.is_active == True).first():
+                raise HTTPException(status_code=400, detail="Agent kodi topilmadi yoki faol emas")
 
         otp = _generate_otp()
 
@@ -290,16 +296,16 @@ def register_company(request: Request, data: CompanyRegisterRequest, db: Session
     if existing_company:
         raise HTTPException(status_code=400, detail="Bu korxona nomi allaqachon mavjud")
 
-    agent_id = None
-    if data.agent_code:
-        code_val = str(data.agent_code).strip().upper()
-        agent = db.query(Agent).filter(
-            Agent.code == code_val,
-            Agent.is_active == True
-        ).first()
-        if not agent:
-            raise HTTPException(status_code=400, detail="Agent kodi topilmadi yoki faol emas")
-        agent_id = agent.id
+    if not data.agent_code or not str(data.agent_code).strip():
+        raise HTTPException(status_code=400, detail="Agent kodi kiritilishi shart")
+    code_val = str(data.agent_code).strip().upper()
+    agent = db.query(Agent).filter(
+        Agent.code == code_val,
+        Agent.is_active == True
+    ).first()
+    if not agent:
+        raise HTTPException(status_code=400, detail="Agent kodi topilmadi yoki faol emas")
+    agent_id = agent.id
 
     # R0.1: biznes turi (xato qiymat 400); restoranda format ham tekshiriladi
     from app.services.restaurant import RESTAURANT, normalize_business_type, normalize_format, settings_for_format

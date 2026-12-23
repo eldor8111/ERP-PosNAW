@@ -29,11 +29,14 @@ import {
   ListChecks,
   Download,
   ExternalLink,
+  Target,
+  GraduationCap,
 } from 'lucide-react';
 import api from '../../api/axios';
 import { useLang } from '../../context/LangContext';
 import UzumAnalyticsTab from './uzum/UzumAnalyticsTab';
 import UzumDiscrepancyTab from './uzum/UzumDiscrepancyTab';
+import UzumAcademyTab from './uzum/UzumAcademyTab';
 
 const fmt = (v) => Number(v || 0).toLocaleString('uz-UZ', { maximumFractionDigits: 2 });
 
@@ -899,6 +902,52 @@ export default function UzumMarket() {
     }
   };
 
+  const handleToggleAutoSlot = async (inv) => {
+    const nextEnabled = !inv.auto_earlier_slot;
+    setBusyAction(`auto-ts-${inv.id}`);
+    try {
+      await api.post(
+        `/uzum-market/invoices/${inv.id}/auto-slot`,
+        { enabled: nextEnabled },
+        { _suppressToast: true }
+      );
+      toast.success(
+        nextEnabled
+          ? `#${inv.invoice_number} uchun Avto-Slot ovchisi yoqildi`
+          : `#${inv.invoice_number} uchun Avto-Slot to'xtatildi`
+      );
+      await loadOrders();
+    } catch (err) {
+      toast.error(err.response?.data?.detail || "Avto-Slot sozlanmadi");
+    } finally {
+      setBusyAction('');
+    }
+  };
+
+  const handleHuntTimeslots = async () => {
+    if (!activeConnId) return;
+    setBusyAction('hunt-timeslots');
+    try {
+      const { data } = await api.post(
+        `/uzum-market/connections/${activeConnId}/hunt-timeslots`,
+        {},
+        { _suppressToast: true }
+      );
+      if (data.moved > 0) {
+        toast.success(`${data.moved} ta nakladnoy oldinroq taym-slotga ko'chirildi!`);
+      } else if (data.checked === 0) {
+        toast("Avto-Slot kuzatuvida faol nakladnoy yo'q");
+      } else {
+        toast(`${data.checked} ta nakladnoy tekshirildi, hozircha ertaroq slot ochilmagan`);
+      }
+      await loadOrders();
+    } catch (err) {
+      toast.error(err.response?.data?.detail || "Taym-slot tekshiruvda xatolik");
+    } finally {
+      setBusyAction('');
+    }
+  };
+
   const loadCardPrep = async (productId) => {
     try {
       const { data } = await api.get(`/uzum-market/products/${productId}/card-prep`, { _suppressToast: true });
@@ -1065,6 +1114,7 @@ export default function UzumMarket() {
               { id: 'fbo', label: t('uzum.tab.fbo') || 'FBO Nakladnoylar', icon: Warehouse },
               { id: 'discrepancy', label: t('uzum.tab.discrepancy') || "Yo'qolish va Sverka", icon: AlertTriangle },
               { id: 'analytics', label: t('uzum.tab.analytics') || 'Analitika va Sof Foyda', icon: TrendingUp },
+              { id: 'academy', label: t('uzum.tab.academy') || 'Darsliklar (7)', icon: GraduationCap },
               { id: 'settings', label: t('uzum.tab.settings') || 'Sozlamalar', icon: Settings },
               { id: 'logs', label: t('uzum.tab.logs') || 'Jurnal', icon: FileText },
             ].map((item) => {
@@ -1541,15 +1591,30 @@ export default function UzumMarket() {
               {/* Yaratilgan FBS Nakladnoylar */}
               <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="text-sm font-bold text-slate-900">Topshirish nakladnoylari (FBS Aktlar)</h3>
-                  <button
-                    disabled={!!busyAction}
-                    onClick={handleSyncInvoices}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-50"
-                  >
-                    <RefreshCw className={`w-3.5 h-3.5 ${busyAction === 'sync-invoices' ? 'animate-spin' : ''}`} />
-                    Nakladnoylarni sinxronlash
-                  </button>
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900">Topshirish nakladnoylari (FBS Aktlar)</h3>
+                    <p className="text-[11px] text-slate-500">
+                      Avto-Slot yoqilgan nakladnoylar uchun tizim har 3 daqiqada ertaroq bo&apos;sh vaqt qidiradi
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      disabled={!!busyAction}
+                      onClick={handleHuntTimeslots}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 disabled:opacity-50"
+                    >
+                      <Target className={`w-3.5 h-3.5 ${busyAction === 'hunt-timeslots' ? 'animate-pulse' : ''}`} />
+                      Avto-Slot tekshirish
+                    </button>
+                    <button
+                      disabled={!!busyAction}
+                      onClick={handleSyncInvoices}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-50"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${busyAction === 'sync-invoices' ? 'animate-spin' : ''}`} />
+                      Nakladnoylarni sinxronlash
+                    </button>
+                  </div>
                 </div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-sm">
@@ -1581,6 +1646,14 @@ export default function UzumMarket() {
                                 {inv.time_from && (
                                   <div className="text-slate-400">
                                     {inv.time_from.slice(0, 16)} → {(inv.time_to || '').slice(11, 16)}
+                                  </div>
+                                )}
+                                {inv.auto_earlier_slot && (
+                                  <div className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] bg-emerald-50 text-emerald-700 font-medium">
+                                    <Target className="w-3 h-3" />
+                                    {inv.slot_watch_status === 'moved' && inv.slot_moved_from
+                                      ? `Ko'chirildi (${inv.slot_moved_from} →)`
+                                      : 'Ertaroq vaqt qidirilmoqda'}
                                   </div>
                                 )}
                               </td>
@@ -1640,13 +1713,30 @@ export default function UzumMarket() {
                                 {inv.status !== 'CANCELED' && (
                                   <>
                                     {(inv.order_ids || []).length > 0 && (
-                                      <button
-                                        disabled={!!busyAction}
-                                        onClick={() => openTimeSlotModal(inv)}
-                                        className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium border border-indigo-200 text-indigo-700 hover:bg-indigo-50 rounded-lg"
-                                      >
-                                        <Clock className="w-3.5 h-3.5" /> Vaqt
-                                      </button>
+                                      <>
+                                        <button
+                                          disabled={!!busyAction}
+                                          onClick={() => openTimeSlotModal(inv)}
+                                          className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium border border-indigo-200 text-indigo-700 hover:bg-indigo-50 rounded-lg"
+                                        >
+                                          <Clock className="w-3.5 h-3.5" /> Vaqt
+                                        </button>
+                                        {inv.status !== 'ACCEPTED' && (
+                                          <button
+                                            disabled={!!busyAction}
+                                            onClick={() => handleToggleAutoSlot(inv)}
+                                            title="Hozirgidan ertaroq bo'sh taym-slot chiqsa avtomatik ko'chirish"
+                                            className={`inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded-lg border ${
+                                              inv.auto_earlier_slot
+                                                ? 'border-emerald-300 bg-emerald-50 text-emerald-700'
+                                                : 'border-slate-200 text-slate-600 hover:bg-slate-50'
+                                            }`}
+                                          >
+                                            <Target className="w-3.5 h-3.5" />
+                                            {inv.auto_earlier_slot ? 'Avto: Yoqilgan' : 'Avto-Slot'}
+                                          </button>
+                                        )}
+                                      </>
                                     )}
                                     <button
                                       disabled={!!busyAction}
@@ -1776,6 +1866,9 @@ export default function UzumMarket() {
                   <RefreshCw className="w-3.5 h-3.5" /> Yangilash
                 </button>
               </div>
+              <div className="bg-amber-50/70 border border-amber-200 rounded-xl px-3.5 py-2.5 text-xs text-amber-900">
+                <b>Eslatma:</b> Uzum Seller OpenAPI orqali FBO nakladnoy qoldig&apos;i va qabul kamomadi avtomatik kuzatiladi (brak/kamomad chiqsa Telegramga xabar boradi). Avtomatik taym-slot ko&apos;chirish esa rasmiy OpenAPI orqali hozircha <b>Buyurtmalar → FBS Aktlar</b> bo&apos;limida ishlaydi.
+              </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead>
@@ -1855,6 +1948,11 @@ export default function UzumMarket() {
             />
           )}
 
+          {/* TAB 4B: UZUM DARSLIKLAR */}
+          {tab === 'academy' && (
+            <UzumAcademyTab connId={activeConnId} onNavigateTab={setTab} />
+          )}
+
           {/* TAB 5: SOZLAMALAR */}
           {tab === 'settings' && (
             <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4 max-w-2xl">
@@ -1927,6 +2025,22 @@ export default function UzumMarket() {
                     onChange={(e) => handleUpdateConn({ notify_tg_orders: e.target.checked })}
                   />
                   Yangi buyurtma tushganda Telegram botdan tezkor xabar yuborish
+                </label>
+                <label className="flex items-center gap-2 text-sm text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={activeConn.notify_tg_defects !== false}
+                    onChange={(e) => handleUpdateConn({ notify_tg_defects: e.target.checked })}
+                  />
+                  Brak, yo&apos;qolish yoki yangi vozvrat chiqsa Admin Telegramga ogohlantirish yuborish
+                </label>
+                <label className="flex items-center gap-2 text-sm text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={activeConn.auto_hunt_timeslots !== false}
+                    onChange={(e) => handleUpdateConn({ auto_hunt_timeslots: e.target.checked })}
+                  />
+                  Avto-Taym-Slot ovchisi (har 3 daqiqada ertaroq FBS taym-slot qidirish)
                 </label>
                 <label className="flex items-center gap-2 text-sm text-slate-700">
                   <input

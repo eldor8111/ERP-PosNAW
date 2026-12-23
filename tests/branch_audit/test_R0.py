@@ -21,6 +21,7 @@ import pytest
 
 from app.core.limiter import limiter
 from app.core.security import create_access_token
+from app.models.agent import Agent
 from app.models.audit_log import AuditLog
 from app.models.billing import Tariff
 from app.models.branch import Branch
@@ -37,9 +38,14 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 
 
 @pytest.fixture(autouse=True)
-def _no_rate_limit():
+def _no_rate_limit(request):
     old = limiter.enabled
     limiter.enabled = False
+    if "db" in request.fixturenames:
+        db = request.getfixturevalue("db")
+        if not db.query(Agent).filter(Agent.code == "T0001").first():
+            db.add(Agent(code="T0001", name="Test Agent", phone="998900000001", is_active=True))
+            db.flush()
     yield
     limiter.enabled = old
 
@@ -52,7 +58,7 @@ def _read(rel):
 def _register(client, phone, **extra):
     token = create_access_token({"type": "otp_verified", "phone": phone})
     body = {"company_name": f"Korxona {phone}", "name": "Ali", "phone": phone, "region": "Toshkent",
-            "district": "Chilonzor", "password": "Parol12345", "otp_verified_token": token}
+            "district": "Chilonzor", "password": "Parol12345", "otp_verified_token": token, "agent_code": "T0001"}
     body.update(extra)
     return client.post("/api/auth/register", json=body)
 
@@ -131,6 +137,16 @@ def test_register_rejects_bad_type_or_format(db, client, extra):
     r = _register(client, phone, **extra)
     assert r.status_code == 400, r.text
     assert db.query(User).filter(User.phone == phone).count() == 0
+
+
+def test_register_requires_valid_agent_code(db, client):
+    r_empty = _register(client, "998901110098", agent_code="")
+    assert r_empty.status_code == 400
+    r_none = _register(client, "998901110098", agent_code=None)
+    assert r_none.status_code == 400
+    r_bad = _register(client, "998901110099", agent_code="NO999")
+    assert r_bad.status_code == 400
+    assert db.query(User).filter(User.phone.in_(["998901110098", "998901110099"])).count() == 0
 
 
 # ───────────────────────── 2. Sinov tarifi ─────────────────────────
