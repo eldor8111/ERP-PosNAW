@@ -658,7 +658,7 @@ export default function AdminLayout() {
         .catch(() => {});
     };
     loadWeather();
-    const timer = setInterval(loadWeather, 15 * 60 * 1000);
+    const timer = setInterval(loadWeather, 10 * 60 * 1000);
     return () => {
       alive = false;
       clearInterval(timer);
@@ -1227,7 +1227,7 @@ export default function AdminLayout() {
               className="hidden sm:inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-gradient-to-r from-white via-sky-50/80 to-blue-50/90 border border-sky-200/80 text-xs shadow-2xs"
               title={
                 weather
-                  ? `${weather.location_label}: ${lang === 'ru' ? weather.label_ru : lang === 'en' ? weather.label_en : weather.label_uz}`
+                  ? `${weather.location_label}: ${lang === 'ru' ? weather.label_ru : lang === 'en' ? weather.label_en : weather.label_uz}${weather.temp_exact !== null && weather.temp_exact !== undefined ? ` (${weather.temp_exact > 0 ? `+${weather.temp_exact}` : weather.temp_exact}°C)` : ''}`
                   : undefined
               }
             >
