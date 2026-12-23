@@ -1,4 +1,4 @@
-import { useId, useMemo } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 
 function DetailedSnowflake({ size = 18, color = '#7EB6FA', glow = false }) {
   return (
@@ -402,4 +402,30 @@ export function WeatherVectorIcon({ code, className = 'w-4 h-4' }) {
       <path d="M7.5 18h10a3.5 3.5 0 0 0 .4-6.98A4.8 4.8 0 0 0 8.6 10.4 3.5 3.5 0 0 0 7.5 18z" fill="#94A3B8" fillOpacity="0.4" stroke="#64748B" strokeWidth="1.3" />
     </svg>
   );
+}
+
+/**
+ * Sana asosida dinamik Yangi yil tabrigi:
+ * - Dekabrda: "Kirib kelayotgan Yangi yil muborak!"
+ * - 1-yanvardan (masalan 2027-yilda): "Yangi 2027 yil muborak!"
+ */
+export function getNewYearGreeting(lang = 'uz', now = new Date()) {
+  const year = now.getFullYear();
+  if (now.getMonth() === 11) {
+    if (lang === 'ru') return 'С наступающим Новым годом!';
+    if (lang === 'en') return 'Happy Upcoming New Year!';
+    return 'Kirib kelayotgan Yangi yil muborak!';
+  }
+  if (lang === 'ru') return `С Новым ${year} годом!`;
+  if (lang === 'en') return `Happy New Year ${year}!`;
+  return `Yangi ${year} yil muborak!`;
+}
+
+export function NewYearGreetingText({ lang = 'uz' }) {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const id = setInterval(() => setNow(new Date()), 60 * 1000);
+    return () => clearInterval(id);
+  }, []);
+  return <>{getNewYearGreeting(lang, now)}</>;
 }

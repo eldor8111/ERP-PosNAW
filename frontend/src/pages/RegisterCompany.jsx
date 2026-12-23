@@ -9,6 +9,7 @@ import {
   SnowHillsFooter,
   FairyLightsGarland,
   FestivePineIcon,
+  NewYearGreetingText,
 } from '../components/WinterFestiveEffects'
 import { REGIONS } from '../constants/regions'
 import { LANGUAGES } from '../i18n/index.js'
@@ -399,11 +400,8 @@ export default function RegisterCompany() {
             <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white/95 border border-blue-200/80 text-slate-800 text-xs font-bold w-fit shadow-xs">
               <FestivePineIcon className="w-4 h-4 shrink-0" />
               <span>
-                {lang === 'ru'
-                  ? 'С наступающим Новым годом! · 14 дней бесплатно'
-                  : lang === 'en'
-                  ? 'Happy New Year! · 14-day free trial'
-                  : 'Yangi yil muborak! · 14 kunlik bepul sinov'}
+                <NewYearGreetingText lang={lang} /> ·{' '}
+                {lang === 'ru' ? '14 дней бесплатно' : lang === 'en' ? '14-day free trial' : '14 kunlik bepul sinov'}
               </span>
             </div>
 

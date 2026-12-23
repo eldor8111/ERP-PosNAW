@@ -14,6 +14,7 @@ import {
   FairyLightsGarland,
   FestivePineIcon,
   WeatherVectorIcon,
+  NewYearGreetingText,
 } from './WinterFestiveEffects';
 import toast from 'react-hot-toast';
 import {
@@ -1234,7 +1235,7 @@ export default function AdminLayout() {
               <span className="inline-flex items-center gap-1.5 font-bold text-slate-800 whitespace-nowrap">
                 <FestivePineIcon className="w-4 h-4 shrink-0" />
                 <span>
-                  {lang === 'ru' ? 'С наступающим!' : lang === 'en' ? 'Happy Holidays!' : 'Bayram muborak!'}
+                  <NewYearGreetingText lang={lang} />
                 </span>
               </span>
               {weather && (

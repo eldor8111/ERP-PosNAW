@@ -10,6 +10,7 @@ import {
   SnowHillsFooter,
   FairyLightsGarland,
   FestivePineIcon,
+  NewYearGreetingText,
 } from '../components/WinterFestiveEffects'
 import { LANGUAGES } from '../i18n/index.js'
 import { 
@@ -770,11 +771,8 @@ export default function Login() {
             <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white/95 backdrop-blur border border-blue-200/80 text-slate-800 text-xs font-bold w-fit shadow-xs">
               <FestivePineIcon className="w-4 h-4 shrink-0" />
               <span>
-                {lang === 'ru'
-                  ? 'С наступающим Новым годом! · Зимний сезон'
-                  : lang === 'en'
-                  ? 'Happy New Year! · Winter Edition'
-                  : 'Yangi yil muborak! · Qishki mavsum'}
+                <NewYearGreetingText lang={lang} /> ·{' '}
+                {lang === 'ru' ? 'Зимний сезон' : lang === 'en' ? 'Winter Edition' : 'Qishki mavsum'}
               </span>
             </div>
 
@@ -852,7 +850,7 @@ export default function Login() {
                   <ECodeIcon size={50} />
                 </div>
                 <h2 className="text-2xl font-black text-slate-900 tracking-tight">
-                  {lang === 'ru' ? 'С наступающим Новым годом!' : lang === 'en' ? 'Happy New Year!' : 'Yangi yil muborak!'}
+                  <NewYearGreetingText lang={lang} />
                 </h2>
                 <p className="text-slate-500 text-xs sm:text-sm mt-1">
                   {t('login.subtitle')}
