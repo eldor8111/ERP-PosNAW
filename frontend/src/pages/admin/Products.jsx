@@ -1554,7 +1554,11 @@ export default function Products() {
           continue;
         }
         const rowUnitPrice = rowL?.top && row.pk_price ? packPrices(rowPk, row.pk_price, packRound).unit : null;
-        const rowEffectiveSale = rowUnitPrice != null ? rowUnitPrice : (Number(row.sale_price) || 0);
+        // Chakana narx — maydondagi qiymat: quti narxidan avto chiqqanini qo'lda o'zgartirsa, o'zgartirilgani saqlanadi
+        // (avval quti narxidan qayta hisoblanib qo'lda yozilgan narx yo'qolardi). Dorixonada qadoq narxi asosiy.
+        const rowEffectiveSale = pharmacyOn && rowUnitPrice != null
+          ? rowUnitPrice
+          : (Number(row.sale_price) || rowUnitPrice || 0);
         const rowBoxAttr = buildBoxConfigAttr(
           { sale_price: row.pk_price, cost_price: row.pk_cost_price, big_qty: row.pk_big_qty, mid_qty: row.pk_mid_qty },
           rowEffectiveSale,
@@ -5140,8 +5144,8 @@ export default function Products() {
                                       : `1 quti = ${rL.topRatio} ${row.unit || 'dona'}`}
                                   </div>
                                   {rPr?.mid != null && <div>{tf('boxCalc.innerBoxShort', 'ichki quti')}: {fmt(rPr.mid)}</div>}
-                                  {rPr?.unit != null && <div>{tf('boxCalc.unitShort', '1 dona')}: {fmt(rPr.unit)}</div>}
-                                  {rCostUnit != null && <div>{tf('boxCalc.costShort', 'tan narx')}: {fmt(rCostUnit)}</div>}
+                                  {rPr?.unit != null && <div>{tf('boxCalc.unitShort', '1 dona')}: {fmt(Number(row.sale_price) || rPr.unit)}</div>}
+                                  {rCostUnit != null && <div>{tf('boxCalc.costShort', 'tan narx')}: {fmt(Number(row.cost_price) || rCostUnit)}</div>}
                                   {Number(row.initial_stock) > 0 && <div>{tf('boxCalc.totalShort', 'jami')}: {Number(row.initial_stock)} {row.unit || 'dona'}</div>}
                                 </>
                               ) : null}
