@@ -2,12 +2,13 @@ import hashlib
 import hmac
 import json
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Optional, List
 from decimal import Decimal
 from urllib.parse import parse_qsl
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Header  # type: ignore
+from sqlalchemy import func  # type: ignore
 from sqlalchemy.orm import Session  # type: ignore
 from pydantic import BaseModel  # type: ignore
 
@@ -116,14 +117,23 @@ def _resolve_shop_context(
 class ProductOut(BaseModel):
     id: int
     name: str
+    unit: Optional[str] = "dona"
+    barcode: Optional[str] = None
     price: float
-    available: float
+    original_price: Optional[float] = None
+    promo_discount_label: Optional[str] = None
+    promo_name: Optional[str] = None
+    is_hit: bool = False
+    sold_qty_30d: float = 0.0
+    is_new: bool = False
+    is_promo: bool = False
+    available: float   # kg/metr tovarda kasr qoldiq (0.4)
     category: Optional[str] = None
     image_url: Optional[str] = None
     # O'lchamli tovar: [{id, name, price, available, image_url}]; `price` — eng arzon o'lcham, `available` — yig'indi
     variants: Optional[List[dict]] = None
-    unit: str = "dona"
     fractional: bool = False   # kg/metr/litr: kasr miqdor yoki summa bo'yicha buyurtma
+    units: Optional[List[dict]] = None
 
 
 class CartItemIn(BaseModel):
@@ -149,6 +159,7 @@ class OrderIn(BaseModel):
     delivery_lng: Optional[float] = None
     # T3.13: olib ketish filiali (ixtiyoriy; yuborilmasa server zanjiri: mijoz -> standart -> birinchi filial)
     branch_id: Optional[int] = None
+    campaign_id: Optional[int] = None
 
 
 @router.get("/{company_id}/info")
@@ -175,7 +186,19 @@ def shop_info(company_id: int, db: Session = Depends(get_db)):
         # Qoldiqsiz mahsulotlarga buyurtma ruxsati (CRM sozlamasi) —
         # frontend savat cheklovini shu bayroqqa qarab qo'llaydi.
         "allow_out_of_stock": company.shop_allow_out_of_stock_orders is not False,
+        "orders_enabled": getattr(company, "tg_orders_enabled", True) is not False,
+        "wholesale_mode": bool(getattr(company, "wholesale_mode_enabled", False)),
     }
+
+
+def _shop_catalog_signals(db: Session, company_id: int, branch_id: Optional[int]):
+    from app.services.shop_catalog import shop_catalog_signals
+    return shop_catalog_signals(db, company_id, branch_id)
+
+
+def _apply_promo_price(base_price: float, promos: list) -> tuple[float, Optional[float], Optional[str], Optional[str]]:
+    from app.services.shop_catalog import apply_promo_price
+    return apply_promo_price(base_price, promos)
 
 
 @router.get("/{company_id}/products", response_model=List[ProductOut])
@@ -184,12 +207,25 @@ def shop_products(
     q: Optional[str] = None,
     category_id: Optional[int] = None,
     branch_id: Optional[int] = None,
+    camp: Optional[int] = None,
     u: Optional[str] = None,
     t: Optional[str] = None,
     db: Session = Depends(get_db),
     x_init_data: Optional[str] = Header(None, alias="X-Init-Data"),
 ):
     company, customer = _resolve_shop_context(db, company_id, x_init_data, u, t)
+    if camp and not q and not category_id:
+        try:
+            from app.models.tg_marketing import TgCampaign
+            camp_row = db.query(TgCampaign).filter(
+                TgCampaign.id == int(camp),
+                TgCampaign.company_id == company.id,
+            ).first()
+            if camp_row:
+                camp_row.clicks_count = int(getattr(camp_row, "clicks_count", 0) or 0) + 1
+                db.commit()
+        except Exception:
+            db.rollback()
     # Mantiq app/services/shop_catalog.py da (E-code Market ilovasi bilan umumiy)
     return [ProductOut(**row) for row in list_shop_products(db, company, customer, branch_id, q, category_id)]
 
@@ -247,6 +283,8 @@ def shop_my_orders(
         result.append({
             "id": order.id,
             "order_group_id": order.order_group_id,
+            "product_id": order.product_id,
+            "variant_id": getattr(order, "variant_id", None),
             "branch_name": order_branch.name if order_branch else None,
             "pickup_address": order_branch.address if (order_branch and is_pickup) else None,
             "product_name": product_names.get(order.product_id, "—") + size_of.get(order.id, ""),
@@ -445,14 +483,34 @@ def shop_purchases(
 def shop_create_order(
     company_id: int,
     data: OrderIn,
+    bg: BackgroundTasks,
     u: Optional[str] = None,
     t: Optional[str] = None,
     db: Session = Depends(get_db),
     x_init_data: Optional[str] = Header(None, alias="X-Init-Data"),
 ):
     company, customer = _resolve_shop_context(db, company_id, x_init_data, u, t)
+
+    if getattr(company, "tg_orders_enabled", True) is False:
+        raise HTTPException(status_code=403, detail="Buyurtma qabul qilish vaqtincha to'xtatilgan")
+
+    # Telegram reklama kampaniyasidan kelgan buyurtma (ROI hisobi): faqat shu korxona kampaniyasi
+    valid_campaign_id = None
+    if getattr(data, "campaign_id", None):
+        from app.models.tg_marketing import TgCampaign
+        c_row = db.query(TgCampaign.id).filter(
+            TgCampaign.id == int(data.campaign_id),
+            TgCampaign.company_id == company.id,
+        ).first()
+        if c_row:
+            valid_campaign_id = c_row.id
+
     # Mantiq app/services/shop_catalog.py da (E-code Market ilovasi bilan umumiy)
-    created_orders = create_shop_order(db, company, customer, data)
+    created_orders = create_shop_order(db, company, customer, data, campaign_id=valid_campaign_id)
+    order_group_id = created_orders[0].order_group_id
+
+    from app.admin_tg_bot.notifications import notify_shop_order_group
+    bg.add_task(notify_shop_order_group, order_group_id, "Yangi Mini App buyurtma")
 
     return {
         "message": "Buyurtma qabul qilindi",

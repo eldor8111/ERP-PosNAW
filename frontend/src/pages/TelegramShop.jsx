@@ -1,11 +1,17 @@
 import { useState, useEffect, useMemo, useCallback } from 'react'
 import axios from 'axios'
-import { ShoppingCart, Search, Plus, Minus, X, Package, CheckCircle2, Loader2, ClipboardList, Clock, Truck, AlertCircle, Wallet, CreditCard, Copy, Receipt, Menu, Store, ChevronRight, Download, Banknote } from 'lucide-react'
+import { ShoppingCart, Search, Plus, Minus, X, Package, CheckCircle2, Loader2, ClipboardList, Clock, Truck, AlertCircle, Wallet, CreditCard, Copy, Receipt, Menu, Store, ChevronRight, Download, Banknote, Flame, Sparkles, Tag, RotateCcw, Star, FileSpreadsheet } from 'lucide-react'
 import { ECodeIconLight } from '../components/ECodeLogo'
 import { loadXLSX } from '../utils/excelLazy'
 import QtyAmountSheet from '../components/shop/QtyAmountSheet'
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8010/api'
+const API_ORIGIN = API_URL.replace(/\/api\/?$/, '')
+const resolveMediaUrl = (url) => {
+  if (!url) return null
+  if (/^https?:\/\//i.test(url)) return url
+  return `${API_ORIGIN}${url.startsWith('/') ? '' : '/'}${url}`
+}
 const fmt = (v) => Number(v || 0).toLocaleString('uz-UZ')
 // Bitta valyuta: so'm yoki "12.5 USD"
 const fmtCur = (amt, code) => (!code || code === 'UZS')
@@ -52,6 +58,121 @@ function MenuItem({ icon: Icon, color, label, sub, onClick }) {
       </div>
       <ChevronRight className="w-4 h-4 text-slate-300 group-hover:text-slate-400 group-hover:translate-x-0.5 transition-all shrink-0" />
     </button>
+  )
+}
+
+function ShopProductCard({ product, qty, ordersEnabled, compact = false, isFav = false, onToggleFav, onOpenDetail, onOpenSize, onAdd, onRemove }) {
+  const sized = (product.variants || []).length > 0
+  const imgSrc = resolveMediaUrl(product.image_url)
+  const hasDiscount = Number(product.original_price || 0) > Number(product.price || 0)
+  const frac = !!product.fractional && !sized   // kg/metr: miqdor oynasi (onOpenDetail) orqali
+  return (
+    <div className={`${compact ? 'w-[148px] shrink-0' : ''} bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden flex flex-col`}>
+      <div
+        onClick={onOpenDetail}
+        className="relative aspect-square bg-slate-50 flex items-center justify-center overflow-hidden cursor-pointer"
+      >
+        {imgSrc ? (
+          <img src={imgSrc} alt={product.name} className="w-full h-full object-cover" />
+        ) : (
+          <Package className="w-8 h-8 text-slate-300" />
+        )}
+        <div className="absolute top-1.5 left-1.5 flex flex-wrap gap-1">
+          {product.is_promo && product.promo_discount_label && (
+            <span className="px-1.5 py-0.5 rounded-md bg-rose-500 text-white text-[10px] font-bold shadow-sm">
+              {product.promo_discount_label}
+            </span>
+          )}
+          {product.is_hit && (
+            <span className="px-1.5 py-0.5 rounded-md bg-amber-500 text-white text-[10px] font-bold shadow-sm">
+              Xit
+            </span>
+          )}
+          {product.is_new && (
+            <span className="px-1.5 py-0.5 rounded-md bg-emerald-500 text-white text-[10px] font-bold shadow-sm">
+              Yangi
+            </span>
+          )}
+        </div>
+        {onToggleFav && (
+          <button
+            type="button"
+            onClick={(e) => { e.stopPropagation(); onToggleFav(product.id) }}
+            className={`absolute top-1.5 right-1.5 w-7 h-7 rounded-full flex items-center justify-center backdrop-blur-sm transition-transform active:scale-90 ${
+              isFav ? 'bg-amber-400 text-white shadow-sm' : 'bg-white/85 text-slate-400'
+            }`}
+            title="Sevimli"
+          >
+            <Star className={`w-3.5 h-3.5 ${isFav ? 'fill-current' : ''}`} />
+          </button>
+        )}
+      </div>
+      <div className="p-2.5 flex-1 flex flex-col gap-1">
+        <p onClick={onOpenDetail} className="text-xs font-medium text-slate-700 line-clamp-2 min-h-[32px] cursor-pointer">{product.name}</p>
+        <div className="flex items-baseline gap-1.5 flex-wrap">
+          <p className="text-sm font-bold text-blue-600 tabular-nums">
+            {sized && new Set(product.variants.map(v => v.price)).size > 1 ? `${fmt(product.price)} so'mdan` : `${fmt(product.price)} so'm`}
+            {frac ? <span className="text-[10px] font-medium text-slate-400"> / {product.unit}</span> : null}
+          </p>
+          {hasDiscount && (
+            <span className="text-[10px] text-slate-400 line-through tabular-nums">{fmt(product.original_price)}</span>
+          )}
+        </div>
+        {product.available > 0 ? (
+          <p className="text-[10px] text-slate-400">
+            Qoldiq: {fmt(product.available)} {frac ? product.unit : 'ta'}{sized ? ` · ${product.variants.length} o'lcham` : ''}
+          </p>
+        ) : (
+          <p className="text-[10px] text-orange-500 font-medium">
+            {ordersEnabled ? "Tugagan — buyurtma berish mumkin" : "Omborda tugagan"}
+          </p>
+        )}
+
+        {ordersEnabled ? (
+          sized ? (
+            <button
+              onClick={onOpenSize}
+              className={`mt-auto pt-1.5 pb-1.5 w-full rounded-lg text-xs font-semibold flex items-center justify-center gap-1 active:scale-95 transition-transform ${qty > 0 ? 'bg-blue-50 text-blue-700' : 'bg-blue-500 hover:bg-blue-600 text-white'}`}
+            >
+              {qty > 0 ? `Savatda ${qty} ta · o'zgartirish` : "O'lchamni tanlash"}
+            </button>
+          ) : frac ? (
+            <button
+              onClick={onOpenDetail}
+              className={`mt-auto w-full py-1.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1 active:scale-95 transition-transform ${qty > 0 ? 'bg-blue-50 text-blue-700' : 'bg-blue-500 hover:bg-blue-600 text-white'}`}
+            >
+              {qty > 0 ? `${fmt(qty)} ${product.unit} · o'zgartirish` : <><Plus className="w-3.5 h-3.5" /> Savatga</>}
+            </button>
+          ) : qty === 0 ? (
+            <button
+              onClick={onAdd}
+              className="mt-auto w-full py-1.5 bg-blue-500 hover:bg-blue-600 text-white rounded-lg text-xs font-semibold flex items-center justify-center gap-1 active:scale-95 transition-transform"
+            >
+              <Plus className="w-3.5 h-3.5" /> Savatga
+            </button>
+          ) : (
+            <div className="mt-auto flex items-center justify-between bg-blue-50 rounded-lg px-1 py-1">
+              <button onClick={onRemove} className="w-6 h-6 flex items-center justify-center text-blue-600 active:scale-90">
+                <Minus className="w-3.5 h-3.5" />
+              </button>
+              <span className="text-xs font-bold text-blue-700">{qty}</span>
+              <button onClick={onAdd} className="w-6 h-6 flex items-center justify-center text-blue-600 active:scale-90">
+                <Plus className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )
+        ) : (
+          sized && (
+            <button
+              onClick={onOpenSize}
+              className="mt-auto w-full py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 transition-colors"
+            >
+              O'lchamlar ({product.variants.length})
+            </button>
+          )
+        )}
+      </div>
+    </div>
   )
 }
 
@@ -111,6 +232,7 @@ export default function TelegramShop() {
   const companyId = params.get('c')
   const urlUser = params.get('u')
   const urlToken = params.get('t')
+  const urlCampaignId = params.get('camp') ? Number(params.get('camp')) : null
   const hasUrlAuth = !!(urlUser && urlToken)
 
   const [tgReady, setTgReady] = useState(false)
@@ -192,8 +314,20 @@ export default function TelegramShop() {
   const [geoLoc, setGeoLoc] = useState(null) // {lat, lng}
   const [geoBusy, setGeoBusy] = useState(false)
   const [deliveryFee, setDeliveryFee] = useState(0)
-  // CRM sozlamasi: qoldiqsiz mahsulotlarga buyurtma ruxsati
+  // CRM sozlamasi: qoldiqsiz mahsulotlarga buyurtma va umumiy buyurtma ruxsati
   const [allowOutOfStock, setAllowOutOfStock] = useState(true)
+  const [ordersEnabled, setOrdersEnabled] = useState(true)
+  const [wholesaleMode, setWholesaleMode] = useState(false)
+  const [activeShowcase, setActiveShowcase] = useState('all')
+  const [detailProduct, setDetailProduct] = useState(null)
+  const [detailQty, setDetailQty] = useState('1')
+  const [favorites, setFavorites] = useState(() => {
+    try {
+      const raw = window.localStorage.getItem(`shop_fav_${companyId}`)
+      const arr = raw ? JSON.parse(raw) : []
+      return Array.isArray(arr) ? arr : []
+    } catch { return [] }
+  })
   // T3.13: olib ketish filiallari (faqat bir nechta bo'lsa tanlov ko'rsatiladi) va tanlangani
   const [branches, setBranches] = useState([])
   const [branchId, setBranchId] = useState(null)
@@ -223,8 +357,10 @@ export default function TelegramShop() {
       axios.get(`${API_URL}/shop/${companyId}/info`).then(r => r.data).catch(() => null),
       api.get(`/shop/${companyId}/me`).then(r => r.data).catch(() => null),
       api.get(`/shop/${companyId}/categories`).then(r => r.data).catch(() => []),
-    ]).then(([info, me, cats]) => {
+      api.get(`/shop/${companyId}/my-orders`).then(r => r.data).catch(() => []),
+    ]).then(([info, me, cats, pastOrders]) => {
       if (cancelled) return undefined
+      if (Array.isArray(pastOrders)) setMyOrders(pastOrders)
       // T3.13: filial tanlovi — saqlangan tanlov -> mijoz filiali -> korxona standart filiali
       const list = Array.isArray(info?.branches) ? info.branches : []
       const valid = (id) => list.some(b => b.id === id)
@@ -236,10 +372,14 @@ export default function TelegramShop() {
       setShopName(info?.name || 'Do\'kon')
       setDeliveryFee(Number(info?.delivery_fee || 0))
       setAllowOutOfStock(info?.allow_out_of_stock !== false)
+      setOrdersEnabled(info?.orders_enabled !== false)
+      setWholesaleMode(Boolean(info?.wholesale_mode))
       setCategories(cats || [])
       // Bir filialli korxonada branch_id yuborilmaydi — hech narsa o'zgarmaydi
-      const productParams = list.length > 1 && picked ? { branch_id: picked } : undefined
-      return api.get(`/shop/${companyId}/products`, { params: productParams }).then(r => r.data).catch(() => null)
+      const productParams = {}
+      if (list.length > 1 && picked) productParams.branch_id = picked
+      if (urlCampaignId) productParams.camp = urlCampaignId
+      return api.get(`/shop/${companyId}/products`, { params: Object.keys(productParams).length ? productParams : undefined }).then(r => r.data).catch(() => null)
     }).then((prods) => {
       if (cancelled || prods === undefined) return
       if (!prods) {
@@ -265,15 +405,64 @@ export default function TelegramShop() {
       .finally(() => setProductsLoading(false))
   }, [api, companyId, branchId])
 
+  const toggleFavorite = useCallback((pid) => {
+    safeTg(tg => tg?.HapticFeedback?.impactOccurred?.('light'))
+    setFavorites(prev => {
+      const next = prev.includes(pid) ? prev.filter(id => id !== pid) : [...prev, pid]
+      try { window.localStorage.setItem(`shop_fav_${companyId}`, JSON.stringify(next)) } catch { /* ignore */ }
+      return next
+    })
+  }, [companyId])
+
+  const openDetail = useCallback((product) => {
+    if ((product.variants || []).length > 0) {
+      setSizeProduct(product)
+      return
+    }
+    if (product.fractional) {
+      // kg/metr: butun son emas, miqdor yoki summa oynasi
+      setQtyProduct({ ...product, key: String(product.id) })
+      return
+    }
+    const cur = cart[String(product.id)] || 1
+    setDetailQty(String(cur))
+    setDetailProduct(product)
+  }, [cart])
+
+  const setProductExactQty = useCallback((product, rawQty) => {
+    const qty = Math.max(0, Math.min(allowOutOfStock ? 9999 : Number(product.available || 0), parseInt(rawQty, 10) || 0))
+    const key = String(product.id)
+    safeTg(tg => tg?.HapticFeedback?.impactOccurred?.('medium'))
+    setCart(prev => {
+      if (qty <= 0) {
+        const { [key]: _, ...rest } = prev
+        return rest
+      }
+      return { ...prev, [key]: qty }
+    })
+    setDetailProduct(null)
+  }, [allowOutOfStock])
+
+  const showcaseGroups = useMemo(() => ({
+    promos: products.filter(p => p.is_promo),
+    hits: products.filter(p => p.is_hit).sort((a, b) => (b.sold_qty_30d || 0) - (a.sold_qty_30d || 0)),
+    news: products.filter(p => p.is_new),
+    favs: products.filter(p => favorites.includes(p.id)),
+  }), [products, favorites])
+
   const filteredProducts = useMemo(() => {
     let list = products
+    if (activeShowcase === 'promo') list = list.filter(p => p.is_promo)
+    else if (activeShowcase === 'hit') list = [...list.filter(p => p.is_hit)].sort((a, b) => (b.sold_qty_30d || 0) - (a.sold_qty_30d || 0))
+    else if (activeShowcase === 'new') list = list.filter(p => p.is_new)
+    else if (activeShowcase === 'fav') list = list.filter(p => favorites.includes(p.id))
     if (activeCategory) list = list.filter(p => p.category === activeCategory)
     if (search.trim()) {
       const q = search.trim().toLowerCase()
       list = list.filter(p => p.name.toLowerCase().includes(q))
     }
     return list
-  }, [products, activeCategory, search])
+  }, [products, activeCategory, search, activeShowcase, favorites])
 
   const cartItems = useMemo(() => {
     return Object.entries(cart)
@@ -298,7 +487,7 @@ export default function TelegramShop() {
   const cartCount = useMemo(() => cartItems.reduce((sum, i) => sum + (i.fractional ? 1 : i.qty), 0), [cartItems])
 
   // item: tovar ({id, available}) yoki savat/o'lcham qatori ({key, available})
-  const addToCart = useCallback((item) => {
+  const addToCart = useCallback((item, delta = 1) => {
     safeTg(tg => tg?.HapticFeedback?.impactOccurred?.('light'))
     const key = item.key ?? String(item.id)
     setCart(prev => {
@@ -306,7 +495,7 @@ export default function TelegramShop() {
       // Qoldiqsiz buyurtma ruxsat etilgan bo'lsa qoldiq bilan cheklamaymiz —
       // do'kon xodimi keyin tasdiqlaydi/rad etadi (CRM sozlamasi).
       const cap = allowOutOfStock ? 9999 : item.available
-      const next = Math.min(current + 1, cap)
+      const next = Math.min(current + delta, cap)
       return next > 0 ? { ...prev, [key]: next } : prev
     })
   }, [allowOutOfStock])
@@ -322,6 +511,38 @@ export default function TelegramShop() {
       return { ...prev, [key]: qty }
     })
   }, [])
+
+  // Oxirgi guruh buyurtmani 1 bosishda savatga tiklash ("Takroriy buyurtma")
+  const lastOrderGroup = useMemo(() => {
+    if (!ordersEnabled || !myOrders.length || !products.length) return null
+    const prodMap = new Map(products.map(p => [p.id, p]))
+    const firstValid = myOrders.find(o => o.status !== 'cancelled' && prodMap.has(o.product_id))
+    if (!firstValid) return null
+    const grpKey = firstValid.order_group_id || `single-${firstValid.id}`
+    const rows = myOrders.filter(o => (o.order_group_id || `single-${o.id}`) === grpKey && prodMap.has(o.product_id))
+    if (!rows.length) return null
+    const total = rows.reduce((s, r) => s + Number(r.total_amount || 0), 0)
+    return { key: grpKey, rows, total }
+  }, [ordersEnabled, myOrders, products])
+
+  const repeatOrderRows = useCallback((rows) => {
+    const prodMap = new Map(products.map(p => [p.id, p]))
+    const nextCart = {}
+    rows.forEach(r => {
+      const p = prodMap.get(r.product_id)
+      if (!p) return
+      const key = r.variant_id ? `${p.id}:${r.variant_id}` : String(p.id)
+      const cap = allowOutOfStock ? 9999 : Number(p.available || 0)
+      const qty = Math.min(Number(r.quantity || 1), cap)
+      if (qty > 0) nextCart[key] = (nextCart[key] || 0) + qty
+    })
+    if (Object.keys(nextCart).length > 0) {
+      safeTg(tg => tg?.HapticFeedback?.notificationOccurred?.('success'))
+      setCart(nextCart)
+      setShowOrders(false)
+      setShowCart(true)
+    }
+  }, [products, allowOutOfStock])
 
   const removeFromCart = useCallback((key) => {
     key = String(key)
@@ -442,6 +663,37 @@ export default function TelegramShop() {
     }
   }, [purchases, api, companyId])
 
+  const exportPriceListExcel = useCallback(async () => {
+    if (!products.length) return
+    setShowMenu(false)
+    const XLSX = await loadXLSX()
+    const rows = products.map((p, idx) => ({
+      '№': idx + 1,
+      'Mahsulot': p.name,
+      'Kategoriya': p.category || '',
+      'Narx (so\'m)': Number(p.price || 0),
+      'Eski narx': p.original_price ? Number(p.original_price) : '',
+      'Aksiya': p.promo_discount_label || '',
+      'Qoldiq': Number(p.available || 0),
+      'Birlik': p.unit || 'dona',
+    }))
+    const ws = XLSX.utils.json_to_sheet(rows)
+    const wb = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(wb, ws, 'Prays-list')
+    const today = new Date().toISOString().slice(0, 10)
+    const fname = `prays_list_${today}.xlsx`
+    if (getTg()?.initData) {
+      try {
+        const b64 = XLSX.write(wb, { type: 'base64', bookType: 'xlsx' })
+        await api.post(`/shop/${companyId}/send-file`, { filename: fname, content_base64: b64 })
+        safeTg(tg => tg?.HapticFeedback?.notificationOccurred?.('success'))
+        safeTg(tg => tg?.showAlert?.('📄 Prays-list Excel fayli bot chatiga yuborildi!'))
+        return
+      } catch { /* fallback browser download */ }
+    }
+    XLSX.writeFile(wb, fname)
+  }, [products, api, companyId])
+
   const copyCardNumber = useCallback(() => {
     if (!meData?.card_number) return
     navigator.clipboard?.writeText(meData.card_number).then(() => {
@@ -483,6 +735,7 @@ export default function TelegramShop() {
         delivery_lat: deliveryType === 'delivery' ? (geoLoc?.lat ?? null) : null,
         delivery_lng: deliveryType === 'delivery' ? (geoLoc?.lng ?? null) : null,
         branch_id: multiBranch ? branchId : null,
+        campaign_id: urlCampaignId || null,
       })
       safeTg(tg => tg?.HapticFeedback?.notificationOccurred?.('success'))
       setSuccess(true)
@@ -553,19 +806,31 @@ export default function TelegramShop() {
               <p className="text-[11px] text-slate-400">{products.length} ta mahsulot</p>
             </div>
           </div>
-          <button
-            onClick={() => setShowCart(true)}
-            className="relative w-9 h-9 shrink-0 rounded-xl bg-blue-500 flex items-center justify-center active:scale-95 transition-transform shadow-sm shadow-blue-200"
-            title="Savat"
-          >
-            <ShoppingCart className="w-4 h-4 text-white" />
-            {cartCount > 0 && (
-              <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-red-500 text-white text-[10px] font-bold flex items-center justify-center ring-2 ring-white">
-                {cartCount}
-              </span>
-            )}
-          </button>
+          {ordersEnabled ? (
+            <button
+              onClick={() => setShowCart(true)}
+              className="relative w-9 h-9 shrink-0 rounded-xl bg-blue-500 flex items-center justify-center active:scale-95 transition-transform shadow-sm shadow-blue-200"
+              title="Savat"
+            >
+              <ShoppingCart className="w-4 h-4 text-white" />
+              {cartCount > 0 && (
+                <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-red-500 text-white text-[10px] font-bold flex items-center justify-center ring-2 ring-white">
+                  {cartCount}
+                </span>
+              )}
+            </button>
+          ) : (
+            <span className="shrink-0 px-2.5 py-1 rounded-full bg-slate-100 text-slate-600 text-[11px] font-semibold">
+              Katalog
+            </span>
+          )}
         </div>
+
+        {!ordersEnabled && (
+          <div className="mb-3 px-3 py-2 rounded-xl bg-amber-50 border border-amber-200/70 text-[11px] text-amber-800 leading-snug">
+            Hozirda buyurtma qabul qilish vaqtincha to'xtatilgan. Yangi katalog va narxlar bilan tanishishingiz mumkin.
+          </div>
+        )}
 
         {/* T3.13: olib ketish filiali (faqat bir nechta filial bo'lsa) */}
         {multiBranch && (
@@ -591,6 +856,37 @@ export default function TelegramShop() {
             className="w-full pl-9 pr-3 py-2.5 bg-slate-100 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-400"
           />
         </div>
+
+        {/* Vitrine filter pills */}
+        {(showcaseGroups.promos.length > 0 || showcaseGroups.hits.length > 0 || showcaseGroups.news.length > 0 || showcaseGroups.favs.length > 0) && (
+          <div className="flex gap-1.5 overflow-x-auto no-scrollbar -mx-1 px-1 mb-2.5">
+            {[
+              { id: 'all', label: 'Katalog', count: products.length },
+              ...(showcaseGroups.favs.length > 0 ? [{ id: 'fav', label: 'Sevimlilar', count: showcaseGroups.favs.length, Icon: Star, cls: 'bg-amber-50 text-amber-700 border-amber-200' }] : []),
+              ...(showcaseGroups.promos.length > 0 ? [{ id: 'promo', label: 'Aksiyada', count: showcaseGroups.promos.length, Icon: Tag, cls: 'bg-rose-50 text-rose-700 border-rose-200' }] : []),
+              ...(showcaseGroups.hits.length > 0 ? [{ id: 'hit', label: 'Xadavoy', count: showcaseGroups.hits.length, Icon: Flame, cls: 'bg-amber-50 text-amber-700 border-amber-200' }] : []),
+              ...(showcaseGroups.news.length > 0 ? [{ id: 'new', label: 'Yangi kelgan', count: showcaseGroups.news.length, Icon: Sparkles, cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' }] : []),
+            ].map(tab => {
+              const active = activeShowcase === tab.id
+              const IconComp = tab.Icon
+              return (
+                <button
+                  key={tab.id}
+                  onClick={() => setActiveShowcase(tab.id)}
+                  className={`shrink-0 inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors ${
+                    active
+                      ? 'bg-slate-900 text-white border-slate-900'
+                      : (tab.cls || 'bg-slate-100 text-slate-600 border-transparent')
+                  }`}
+                >
+                  {IconComp && <IconComp className="w-3 h-3" />}
+                  <span>{tab.label}</span>
+                  <span className={`text-[10px] ${active ? 'text-slate-300' : 'opacity-70'}`}>{tab.count}</span>
+                </button>
+              )
+            })}
+          </div>
+        )}
 
         {/* Categories */}
         {categories.length > 0 && (
@@ -618,8 +914,82 @@ export default function TelegramShop() {
         )}
       </div>
 
+      {/* Repeat Last Order Quick Card (Wholesale convenience) */}
+      {ordersEnabled && lastOrderGroup && cartCount === 0 && !search.trim() && (
+        <div className="px-4 pt-3">
+          <div className="bg-white rounded-xl border border-blue-200/80 shadow-sm p-3 flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-xs font-bold text-slate-800 truncate">Oxirgi buyurtmani takrorlash</p>
+              <p className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+                {lastOrderGroup.rows.length} xil mahsulot · {fmt(lastOrderGroup.total)} so'm
+              </p>
+            </div>
+            <button
+              onClick={() => repeatOrderRows(lastOrderGroup.rows)}
+              className="shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold active:scale-95 transition-transform"
+            >
+              <RotateCcw className="w-3.5 h-3.5" /> Qayta savatga
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Showcase horizontal strips on main catalog view */}
+      {activeShowcase === 'all' && !activeCategory && !search.trim() && (
+        <div className="space-y-4 pt-3">
+          {[
+            { id: 'promo', title: 'Aksiyadagi tovarlar', Icon: Tag, badgeCls: 'text-rose-600 bg-rose-50', items: showcaseGroups.promos },
+            { id: 'hit', title: 'Xadavoy tovarlar', Icon: Flame, badgeCls: 'text-amber-600 bg-amber-50', items: showcaseGroups.hits },
+            { id: 'new', title: 'Yangi kelganlar', Icon: Sparkles, badgeCls: 'text-emerald-600 bg-emerald-50', items: showcaseGroups.news },
+          ].filter(sec => sec.items.length > 0).map(sec => {
+            const SecIcon = sec.Icon
+            return (
+              <section key={sec.id}>
+                <div className="px-4 flex items-center justify-between mb-2">
+                  <div className="flex items-center gap-1.5">
+                    <span className={`w-6 h-6 rounded-lg flex items-center justify-center ${sec.badgeCls}`}>
+                      <SecIcon className="w-3.5 h-3.5" />
+                    </span>
+                    <h2 className="text-sm font-bold text-slate-800">{sec.title}</h2>
+                  </div>
+                  <button
+                    onClick={() => setActiveShowcase(sec.id)}
+                    className="text-xs font-semibold text-blue-600 flex items-center gap-0.5"
+                  >
+                    Barchasi <ChevronRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <div className="flex gap-2.5 overflow-x-auto no-scrollbar px-4 pb-1">
+                  {sec.items.slice(0, 8).map(product => (
+                    <ShopProductCard
+                      key={`${sec.id}-${product.id}`}
+                      product={product}
+                      compact
+                      qty={(product.variants || []).length > 0 ? sizedQty(product) : (cart[String(product.id)] || 0)}
+                      ordersEnabled={ordersEnabled}
+                      isFav={favorites.includes(product.id)}
+                      onToggleFav={toggleFavorite}
+                      onOpenDetail={() => openDetail(product)}
+                      onOpenSize={() => setSizeProduct(product)}
+                      onAdd={() => addToCart(product)}
+                      onRemove={() => removeFromCart(String(product.id))}
+                    />
+                  ))}
+                </div>
+              </section>
+            )
+          })}
+        </div>
+      )}
+
       {/* Products grid */}
       <div className={`px-4 pt-4 transition-opacity ${productsLoading ? 'opacity-50 pointer-events-none' : ''}`}>
+        {activeShowcase === 'all' && !activeCategory && !search.trim() && filteredProducts.length > 0 && (
+          <div className="flex items-center justify-between mb-2.5">
+            <h2 className="text-sm font-bold text-slate-800">{wholesaleMode ? 'Ulgurji katalog' : 'Yangi katalog'}</h2>
+            <span className="text-[11px] text-slate-400">{filteredProducts.length} ta</span>
+          </div>
+        )}
         {filteredProducts.length === 0 ? (
           <div className="flex flex-col items-center justify-center gap-2 py-16 text-slate-400">
             <Package className="w-10 h-10" />
@@ -627,63 +997,20 @@ export default function TelegramShop() {
           </div>
         ) : (
           <div className="grid grid-cols-2 gap-3">
-            {filteredProducts.map(product => {
-              const sized = (product.variants || []).length > 0
-              const qty = sized ? sizedQty(product) : (cart[String(product.id)] || 0)
-              return (
-                <div key={product.id} className="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden flex flex-col">
-                  <div className="aspect-square bg-slate-50 flex items-center justify-center overflow-hidden">
-                    {product.image_url ? (
-                      <img src={product.image_url} alt={product.name} className="w-full h-full object-cover" />
-                    ) : (
-                      <Package className="w-8 h-8 text-slate-300" />
-                    )}
-                  </div>
-                  <div className="p-2.5 flex-1 flex flex-col gap-1.5">
-                    <p className="text-xs font-medium text-slate-700 line-clamp-2 min-h-[32px]">{product.name}</p>
-                    <p className="text-sm font-bold text-blue-600">{sized && new Set(product.variants.map(v => v.price)).size > 1 ? `${fmt(product.price)} so'mdan` : `${fmt(product.price)} so'm`}{product.fractional && !sized ? <span className="text-[10px] font-medium text-slate-400"> / {product.unit}</span> : null}</p>
-                    {product.available > 0 ? (
-                      <p className="text-[10px] text-slate-400">Qoldiq: {fmt(product.available)} {product.fractional ? product.unit : 'ta'}{sized ? ` · ${product.variants.length} o'lcham` : ''}</p>
-                    ) : (
-                      <p className="text-[10px] text-orange-500 font-medium">Tugagan — buyurtma berish mumkin</p>
-                    )}
-
-                    {sized ? (
-                      <button
-                        onClick={() => setSizeProduct(product)}
-                        className={`mt-1 w-full py-1.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1 active:scale-95 transition-transform ${qty > 0 ? 'bg-blue-50 text-blue-700' : 'bg-blue-500 hover:bg-blue-600 text-white'}`}
-                      >
-                        {qty > 0 ? `Savatda ${qty} ta · o'zgartirish` : "O'lchamni tanlash"}
-                      </button>
-                    ) : product.fractional ? (
-                      <button
-                        onClick={() => setQtyProduct({ ...product, key: String(product.id) })}
-                        className={`mt-1 w-full py-1.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1 active:scale-95 transition-transform ${qty > 0 ? 'bg-blue-50 text-blue-700' : 'bg-blue-500 hover:bg-blue-600 text-white'}`}
-                      >
-                        {qty > 0 ? `${fmt(qty)} ${product.unit} · o'zgartirish` : <><Plus className="w-3.5 h-3.5" /> Savatga</>}
-                      </button>
-                    ) : qty === 0 ? (
-                      <button
-                        onClick={() => addToCart(product)}
-                        className="mt-1 w-full py-1.5 bg-blue-500 hover:bg-blue-600 text-white rounded-lg text-xs font-semibold flex items-center justify-center gap-1 active:scale-95 transition-transform"
-                      >
-                        <Plus className="w-3.5 h-3.5" /> Savatga
-                      </button>
-                    ) : (
-                      <div className="mt-1 flex items-center justify-between bg-blue-50 rounded-lg px-1 py-1">
-                        <button onClick={() => removeFromCart(String(product.id))} className="w-6 h-6 flex items-center justify-center text-blue-600 active:scale-90">
-                          <Minus className="w-3.5 h-3.5" />
-                        </button>
-                        <span className="text-xs font-bold text-blue-700">{qty}</span>
-                        <button onClick={() => addToCart(product)} className="w-6 h-6 flex items-center justify-center text-blue-600 active:scale-90">
-                          <Plus className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )
-            })}
+            {filteredProducts.map(product => (
+              <ShopProductCard
+                key={product.id}
+                product={product}
+                qty={(product.variants || []).length > 0 ? sizedQty(product) : (cart[String(product.id)] || 0)}
+                ordersEnabled={ordersEnabled}
+                isFav={favorites.includes(product.id)}
+                onToggleFav={toggleFavorite}
+                onOpenDetail={() => openDetail(product)}
+                onOpenSize={() => setSizeProduct(product)}
+                onAdd={() => addToCart(product)}
+                onRemove={() => removeFromCart(String(product.id))}
+              />
+            ))}
           </div>
         )}
       </div>
@@ -752,6 +1079,7 @@ export default function TelegramShop() {
               <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider px-3 mb-1.5">Xarid qilish</p>
               <div className="space-y-0.5 mb-4">
                 <MenuItem icon={Store} color="blue" label="Katalog" sub="Barcha mahsulotlar" onClick={() => setShowMenu(false)} />
+                <MenuItem icon={FileSpreadsheet} color="green" label="Prays-list (Excel)" sub="Aktual narxlar jadvali" onClick={exportPriceListExcel} />
                 <MenuItem icon={ClipboardList} color="amber" label="Buyurtmalarim" sub="Holat va tafsilotlar" onClick={openMyOrders} />
                 <MenuItem icon={Receipt} color="rose" label="Xaridlar tarixi" sub="Oldingi to'lovlar" onClick={openPurchases} />
               </div>
@@ -781,6 +1109,131 @@ export default function TelegramShop() {
         />
       )}
 
+      {/* Mahsulot tafsiloti + qo'lda son kiritish oynasi */}
+      {detailProduct && (
+        <div className="fixed inset-0 z-50 flex items-end">
+          <div className="absolute inset-0 bg-black/40" onClick={() => setDetailProduct(null)} />
+          <div className="relative w-full bg-white rounded-t-3xl max-h-[88vh] flex flex-col animate-[slideUp_0.25s_ease-out] overflow-hidden">
+            <div className="relative h-56 bg-slate-100 flex items-center justify-center shrink-0">
+              {detailProduct.image_url ? (
+                <img src={resolveMediaUrl(detailProduct.image_url)} alt={detailProduct.name} className="w-full h-full object-cover" />
+              ) : (
+                <Package className="w-12 h-12 text-slate-300" />
+              )}
+              <button
+                onClick={() => toggleFavorite(detailProduct.id)}
+                className={`absolute top-3 left-3 px-3 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1 shadow-sm ${
+                  favorites.includes(detailProduct.id) ? 'bg-amber-400 text-white' : 'bg-white/90 text-slate-700'
+                }`}
+              >
+                <Star className={`w-3.5 h-3.5 ${favorites.includes(detailProduct.id) ? 'fill-current' : ''}`} />
+                {favorites.includes(detailProduct.id) ? 'Sevimlida' : 'Sevimliga'}
+              </button>
+              <button
+                onClick={() => setDetailProduct(null)}
+                className="absolute top-3 right-3 w-8 h-8 rounded-full bg-white/90 flex items-center justify-center shadow-sm"
+              >
+                <X className="w-4 h-4 text-slate-600" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-3 overflow-y-auto">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  {detailProduct.category && (
+                    <span className="text-[11px] font-semibold text-blue-600 uppercase tracking-wide">{detailProduct.category}</span>
+                  )}
+                  <h2 className="text-base font-bold text-slate-800">{detailProduct.name}</h2>
+                  {detailProduct.barcode && (
+                    <p className="text-[11px] text-slate-400 font-mono mt-0.5">{detailProduct.barcode}</p>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex items-baseline gap-2 flex-wrap">
+                <span className="text-xl font-extrabold text-blue-600 tabular-nums">{fmt(detailProduct.price)} so'm</span>
+                {Number(detailProduct.original_price || 0) > Number(detailProduct.price || 0) && (
+                  <span className="text-sm text-slate-400 line-through tabular-nums">{fmt(detailProduct.original_price)} so'm</span>
+                )}
+                {detailProduct.promo_discount_label && (
+                  <span className="px-2 py-0.5 rounded bg-rose-50 text-rose-600 text-xs font-bold">{detailProduct.promo_discount_label}</span>
+                )}
+              </div>
+
+              <p className="text-xs text-slate-500">
+                Omborda: <strong>{fmt(detailProduct.available)} {detailProduct.unit || 'dona'}</strong>
+              </p>
+
+              {ordersEnabled && (
+                <div className="pt-2 space-y-3 border-t border-slate-100">
+                  {Array.isArray(detailProduct.units) && detailProduct.units.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {detailProduct.units.map(u => (
+                        <button
+                          key={u.id}
+                          type="button"
+                          onClick={() => setDetailQty(String((parseInt(detailQty, 10) || 0) + Number(u.ratio || 1)))}
+                          className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-blue-50 text-slate-700 hover:text-blue-700 text-xs font-semibold"
+                        >
+                          +{u.name} ({u.ratio} {detailProduct.unit || 'dona'})
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setDetailQty(String(Math.max(0, (parseInt(detailQty, 10) || 0) - 1)))}
+                      className="w-10 h-10 rounded-xl bg-slate-100 flex items-center justify-center text-slate-700 active:scale-95"
+                    >
+                      <Minus className="w-4 h-4" />
+                    </button>
+                    <input
+                      type="number"
+                      min={0}
+                      max={allowOutOfStock ? 9999 : detailProduct.available}
+                      value={detailQty}
+                      onChange={e => setDetailQty(e.target.value)}
+                      className="flex-1 h-10 px-3 rounded-xl border border-slate-200 text-center text-base font-bold text-slate-900 tabular-nums focus:outline-none focus:border-blue-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setDetailQty(String((parseInt(detailQty, 10) || 0) + 1))}
+                      className="w-10 h-10 rounded-xl bg-slate-100 flex items-center justify-center text-slate-700 active:scale-95"
+                    >
+                      <Plus className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  <div className="flex flex-wrap gap-1.5">
+                    {[5, 10, 20, 50].map(step => (
+                      <button
+                        key={step}
+                        type="button"
+                        onClick={() => setDetailQty(String((parseInt(detailQty, 10) || 0) + step))}
+                        className="flex-1 py-1.5 rounded-lg bg-blue-50 text-blue-700 text-xs font-bold active:scale-95"
+                      >
+                        +{step}
+                      </button>
+                    ))}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setProductExactQty(detailProduct, detailQty)}
+                    className="w-full py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold flex items-center justify-between px-4 active:scale-[0.98]"
+                  >
+                    <span>Savatga saqlash</span>
+                    <span className="tabular-nums">{fmt((parseInt(detailQty, 10) || 0) * Number(detailProduct.price || 0))} so'm</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* O'lcham tanlash: har o'lcham narxi, qoldig'i va savatdagi soni */}
       {sizeProduct && (
         <div className="fixed inset-0 z-50 flex items-end">
@@ -804,7 +1257,7 @@ export default function TelegramShop() {
                   <div key={v.id} className="flex items-center gap-3 py-3 border-b border-slate-50 last:border-0">
                     <div className="w-12 h-12 rounded-xl bg-slate-50 flex items-center justify-center shrink-0 overflow-hidden">
                       {(v.image_url || sizeProduct.image_url) ? (
-                        <img src={v.image_url || sizeProduct.image_url} alt={v.name} className="w-full h-full object-cover" />
+                        <img src={resolveMediaUrl(v.image_url || sizeProduct.image_url)} alt={v.name} className="w-full h-full object-cover" />
                       ) : (
                         <Package className="w-5 h-5 text-slate-300" />
                       )}
@@ -816,7 +1269,7 @@ export default function TelegramShop() {
                         {v.available > 0 ? `Qoldiq: ${fmt(v.available)} ta` : 'Tugagan'}
                       </p>
                     </div>
-                    {q === 0 ? (
+                    {ordersEnabled && (q === 0 ? (
                       <button
                         disabled={!canAdd}
                         onClick={() => addToCart({ key, available: v.available })}
@@ -834,7 +1287,7 @@ export default function TelegramShop() {
                           <Plus className="w-3.5 h-3.5" />
                         </button>
                       </div>
-                    )}
+                    ))}
                   </div>
                 )
               })}
@@ -878,7 +1331,7 @@ export default function TelegramShop() {
                     <div key={item.key} className="flex items-center gap-3 py-2 border-b border-slate-50 last:border-0">
                       <div className="w-12 h-12 rounded-xl bg-slate-50 flex items-center justify-center shrink-0 overflow-hidden">
                         {item.image_url ? (
-                          <img src={item.image_url} alt={item.name} className="w-full h-full object-cover" />
+                          <img src={resolveMediaUrl(item.image_url)} alt={item.name} className="w-full h-full object-cover" />
                         ) : (
                           <Package className="w-5 h-5 text-slate-300" />
                         )}
@@ -892,14 +1345,32 @@ export default function TelegramShop() {
                           {fmt(item.qty)} {item.unit}
                         </button>
                       ) : (
-                      <div className="flex items-center gap-2 bg-slate-100 rounded-lg px-1.5 py-1">
-                        <button onClick={() => removeFromCart(item.key)} className="w-6 h-6 flex items-center justify-center text-slate-600 active:scale-90">
-                          <Minus className="w-3.5 h-3.5" />
-                        </button>
-                        <span className="text-xs font-bold w-4 text-center">{item.qty}</span>
-                        <button onClick={() => addToCart(item)} className="w-6 h-6 flex items-center justify-center text-slate-600 active:scale-90">
-                          <Plus className="w-3.5 h-3.5" />
-                        </button>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {wholesaleMode && (
+                          <>
+                            <button
+                              onClick={() => addToCart(item, 5)}
+                              className="px-2 py-1 rounded-md bg-blue-50 text-blue-700 text-[11px] font-bold active:scale-95"
+                            >
+                              +5
+                            </button>
+                            <button
+                              onClick={() => addToCart(item, 10)}
+                              className="px-2 py-1 rounded-md bg-blue-50 text-blue-700 text-[11px] font-bold active:scale-95"
+                            >
+                              +10
+                            </button>
+                          </>
+                        )}
+                        <div className="flex items-center gap-2 bg-slate-100 rounded-lg px-1.5 py-1">
+                          <button onClick={() => removeFromCart(item.key)} className="w-6 h-6 flex items-center justify-center text-slate-600 active:scale-90">
+                            <Minus className="w-3.5 h-3.5" />
+                          </button>
+                          <span className="text-xs font-bold w-6 text-center tabular-nums">{item.qty}</span>
+                          <button onClick={() => addToCart(item)} className="w-6 h-6 flex items-center justify-center text-slate-600 active:scale-90">
+                            <Plus className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </div>
                       )}
                     </div>
@@ -1040,6 +1511,14 @@ export default function TelegramShop() {
                             {fmt(order.quantity)} {order.unit && order.unit !== 'dona' ? order.unit : 'ta'} × {fmt(order.unit_price)} so'm
                           </p>
                           <p className="text-[11px] text-slate-400 mt-1">{fmtDate(order.created_at)}</p>
+                          {ordersEnabled && order.product_id && (
+                            <button
+                              onClick={() => repeatOrderRows([order])}
+                              className="mt-2 inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-blue-50 text-blue-700 text-[11px] font-semibold active:scale-95"
+                            >
+                              <RotateCcw className="w-3 h-3" /> Qayta buyurtma
+                            </button>
+                          )}
                         </div>
                         <div className="text-right shrink-0">
                           <p className="text-sm font-bold text-slate-800">{fmt(order.total_amount)} so'm</p>

@@ -469,3 +469,126 @@ def test_margn_style_analytics_and_sku_detail(mem_db):
     assert detail["sku"]["uzum_sku_id"] == top0["uzum_sku_id"]
     assert len(detail["daily_series"]) >= 1
     assert "est_stock" in detail["daily_series"][0]
+
+
+def test_defect_and_return_telegram_alerts_dedup(mem_db, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    comp, wh, user, prod, conn = _seed(mem_db)
+    conn.is_sandbox = True
+    conn.notify_tg_defects = True
+    mem_db.commit()
+
+    sent_msgs = []
+    monkeypatch.setattr(svc, "_send_uzum_tg_alert", lambda db, c, text, kind="sale": sent_msgs.append((c.id, text, kind)))
+
+    cli = SandboxUzumMarketClient(
+        sample_products=[
+            {
+                "productId": 5001,
+                "title": "Bolalar kurtkasi",
+                "skuList": [
+                    {
+                        "skuId": 6001,
+                        "skuTitle": "Bolalar kurtkasi Qora",
+                        "barcode": "4780012345678",
+                        "price": 180000,
+                        "quantityFbs": 10,
+                        "quantityActive": 12,
+                        "quantityDefected": 2,
+                        "quantityMissing": 1,
+                    }
+                ],
+            }
+        ]
+    )
+
+    svc.sync_catalog_and_automap(mem_db, conn, client=cli)
+    assert len(sent_msgs) == 1
+    assert "Brak: <b>2 dona</b> (+2)" in sent_msgs[0][1]
+    assert "Yo'qolgan: <b>1 dona</b> (+1)" in sent_msgs[0][1]
+
+    # Xuddi shu brak soni qayta kelganda takroriy TG spam ketmasligi kerak
+    svc.sync_catalog_and_automap(mem_db, conn, client=cli)
+    assert len(sent_msgs) == 1
+
+    # Yangi vozvratlar birinchi marta TG ga chiqadi, ikkinchi safar takrorlanmaydi
+    r_res1 = svc.sync_returns(mem_db, conn, client=SandboxUzumMarketClient())
+    assert r_res1["created"] >= 1
+    assert len(sent_msgs) == 2
+    assert "qaytarish (vozvrat / brak)" in sent_msgs[1][1]
+
+    r_res2 = svc.sync_returns(mem_db, conn, client=SandboxUzumMarketClient())
+    assert r_res2["created"] == 0
+    assert len(sent_msgs) == 2
+
+
+def test_auto_hunt_earlier_fbs_timeslot(mem_db, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    comp, wh, user, prod, conn = _seed(mem_db)
+    conn.is_sandbox = True
+    conn.auto_hunt_timeslots = True
+    mem_db.commit()
+
+    sent_msgs = []
+    monkeypatch.setattr(svc, "_send_uzum_tg_alert", lambda db, c, text, kind="sale": sent_msgs.append((c.id, text, kind)))
+
+    later_day = (datetime.now(timezone.utc) + timedelta(days=3)).strftime("%Y-%m-%d")
+    earlier_day = (datetime.now(timezone.utc) + timedelta(days=1)).strftime("%Y-%m-%d")
+
+    inv = UzumMarketFbsInvoice(
+        company_id=comp.id,
+        connection_id=conn.id,
+        uzum_invoice_id=48213,
+        invoice_number="48213",
+        status="CREATED",
+        drop_off_uuid="dop-tashkent-chilonzor-01",
+        drop_off_address="Toshkent, Chilonzor DOP",
+        time_from=f"{later_day}T14:00:00+05:00",
+        time_to=f"{later_day}T18:00:00+05:00",
+        orders_count=1,
+        order_ids_json=[90001],
+        auto_earlier_slot=True,
+        slot_watch_status="hunting",
+    )
+    mem_db.add(inv)
+    mem_db.commit()
+
+    class _SlotStubClient:
+        def __init__(self, slots):
+            self._slots = slots
+            self.updated = []
+
+        def get_time_slots(self, dop_uuid, order_ids):
+            return {"request_id": "req-1", "status_code": 200, "data": {"payload": {"timeSlots": self._slots}}}
+
+        def update_fbs_invoice_timeslot(self, order_ids, dop_uuid, *, time_slot_uuid=None):
+            self.updated.append((order_ids, dop_uuid, time_slot_uuid))
+            return {"request_id": "req-2", "status_code": 200, "data": {"payload": {"ok": True}}}
+
+    stub1 = _SlotStubClient([
+        {"uuid": "ts-late", "timeFrom": f"{later_day}T16:00:00+05:00", "timeTo": f"{later_day}T20:00:00+05:00"},
+        {"uuid": "ts-early", "timeFrom": f"{earlier_day}T09:00:00+05:00", "timeTo": f"{earlier_day}T13:00:00+05:00"},
+    ])
+    res = svc.hunt_earlier_timeslots_for_connection(mem_db, conn, client=stub1)
+    assert res["checked"] == 1
+    assert res["moved"] == 1
+    assert len(stub1.updated) == 1
+    assert stub1.updated[0][2] == "ts-early"
+
+    mem_db.refresh(inv)
+    assert inv.slot_watch_status == "moved"
+    assert inv.time_from.startswith(earlier_day)
+    assert inv.slot_moved_from is not None and later_day in inv.slot_moved_from
+    assert len(sent_msgs) == 1
+    assert "48213" in sent_msgs[0][1]
+
+    # Endi undan ertaroq slot bo'lmasa ko'chirmasligi kerak
+    stub2 = _SlotStubClient([
+        {"uuid": "ts-same-later", "timeFrom": f"{earlier_day}T11:00:00+05:00", "timeTo": f"{earlier_day}T15:00:00+05:00"},
+    ])
+    res2 = svc.hunt_earlier_timeslots_for_connection(mem_db, conn, client=stub2)
+    assert res2["checked"] == 1
+    assert res2["moved"] == 0
+    assert len(stub2.updated) == 0

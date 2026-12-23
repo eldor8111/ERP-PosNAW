@@ -51,6 +51,7 @@ const Tariflar        = lazy(() => import('./pages/admin/Tariflar'))
 const MarketplaceAgents = lazy(() => import('./pages/admin/MarketplaceAgents'))
 const UzumMarket        = lazy(() => import('./pages/admin/UzumMarket'))
 const AICopilot       = lazy(() => import('./pages/admin/EcodeAI'))
+const TgMarketing     = lazy(() => import('./pages/admin/TgMarketing'))
 const Register        = lazy(() => import('./pages/Register'))
 // Tezlik: kam ochiladigan sahifalar asosiy bundle'dan chiqarildi
 const PosLogin        = lazy(() => import('./pages/PosLogin'))
@@ -147,6 +148,7 @@ export default function App() {
             <Route path="distributors" element={<FeatureGate feature="distribution"><Suspense fallback={<PageLoader />}><Customers key="distributors" initialTab="distributors" /></Suspense></FeatureGate>} />
             <Route path="orders" element={<Navigate to="/admin/customers" replace />} />
             <Route path="promotions" element={<Suspense fallback={<PageLoader />}><Promotions /></Suspense>} />
+            <Route path="tg-marketing" element={<PrivateRoute roles={MANAGEMENT_ROUTE_ROLES}><Suspense fallback={<PageLoader />}><TgMarketing /></Suspense></PrivateRoute>} />
             <Route path="sotuv" element={<Suspense fallback={<PageLoader />}><UlgurjiSotuv /></Suspense>} />
             <Route path="pos-kassa" element={<Suspense fallback={<PageLoader />}><PosKassa /></Suspense>} />
             <Route path="pos-return" element={<Suspense fallback={<PageLoader />}><PosReturn /></Suspense>} />

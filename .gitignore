@@ -73,6 +73,7 @@ node_modules/
 *.xlsx
 *.xls
 ~$*.xlsx
+~$*.pptx
 check_db.py
 
 # Mijoz rasmlari va shaxsiy hujjatlar (pasport, shartnoma) — repoga tushmasin

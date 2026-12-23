@@ -263,8 +263,8 @@ def _returns_lines(report: dict) -> str:
 def main_menu_keyboard() -> ReplyKeyboardMarkup:
     return ReplyKeyboardMarkup(
         keyboard=[
-            [KeyboardButton(text="📊 Kunlik hisobot")],
-            [KeyboardButton(text="📈 Oylik hisobot")],
+            [KeyboardButton(text="📊 Kunlik hisobot"), KeyboardButton(text="📈 Oylik hisobot")],
+            [KeyboardButton(text="🤖 AI Yordamchi")],
         ],
         resize_keyboard=True,
     )
@@ -540,6 +540,103 @@ async def handle_approval_callback(callback: CallbackQuery, company_id: int) -> 
                 pass
 
 
+def _decide_shop_order_sync(group_id: str, user_id: int, company_id: int, action: str, role, own_branch) -> tuple:
+    """Admin botdan onlayn buyurtmani 1 bosishda tasdiqlash yoki bekor qilish."""
+    from datetime import datetime, timezone
+    from app.models.order import Order, OrderStatus
+    from app.routers.orders import _notify_customer_status
+
+    db = SessionLocal()
+    try:
+        q = db.query(Order).filter(Order.company_id == company_id, Order.order_group_id == group_id)
+        if role == UserRole.manager and own_branch is not None:
+            q = q.filter(Order.branch_id == own_branch)
+        orders = q.all()
+        if not orders:
+            return False, "⚠️ Buyurtma topilmadi yoki ruxsat yo'q."
+        target_status = OrderStatus.confirmed if action == "confirm" else OrderStatus.cancelled
+        changed = [o for o in orders if o.status == OrderStatus.pending]
+        if not changed:
+            return False, "ℹ️ Bu buyurtma allaqachon ko'rib chiqilgan."
+        now = datetime.now(timezone.utc)
+        for o in changed:
+            o.status = target_status
+            if target_status == OrderStatus.confirmed:
+                o.confirmed_at = now
+        db.commit()
+        _notify_customer_status(db, orders, target_status)
+        return True, "✅ Buyurtma tasdiqlandi" if target_status == OrderStatus.confirmed else "❌ Buyurtma bekor qilindi"
+    except Exception as e:
+        db.rollback()
+        print(f"[Admin Bot] Buyurtma status xatosi ({group_id}): {e}")
+        return False, "⚠️ Xatolik yuz berdi."
+    finally:
+        db.close()
+
+
+async def handle_order_callback(callback: CallbackQuery, company_id: int) -> None:
+    """Buyurtma tugmalari (`ord:confirm:<group_id>` / `ord:cancel:<group_id>`)."""
+    parts = (callback.data or "").split(":", 2)
+    if len(parts) != 3 or parts[0] != "ord" or parts[1] not in ("confirm", "cancel") or not parts[2]:
+        await callback.answer()
+        return
+    member = await asyncio.to_thread(fetch_member_by_tg_id, str(callback.from_user.id), company_id)
+    if not member:
+        await callback.answer("❌ Siz bu korxona boti uchun ro'yxatdan o'tmagansiz.", show_alert=True)
+        return
+    user, role, own_branch = member
+    ok, text = await asyncio.to_thread(
+        _decide_shop_order_sync, parts[2], user.id, company_id, parts[1], role, own_branch
+    )
+    await callback.answer(text, show_alert=True)
+    if ok and callback.message is not None:
+        try:
+            await callback.message.edit_text(f"{callback.message.html_text}\n\n{text} — {esc(user.name)}", reply_markup=None)
+        except Exception:
+            try:
+                await callback.message.edit_reply_markup(reply_markup=None)
+            except Exception:
+                pass
+
+
+async def handle_ai_help(message: Message) -> None:
+    await message.answer(
+        "🤖 <b>AI Biznes Yordamchi</b>\n\n"
+        "Menga istalgan savolni oddiy matnda yozing:\n"
+        "• <i>Bugun savdo qancha bo'ldi?</i>\n"
+        "• <i>Eng ko'p qarzdor mijoz kim?</i>\n"
+        "• <i>Omborda qaysi tovar kam qoldi?</i>\n"
+        "• <i>Telegram reklama natijalari qanday?</i>\n"
+        "• <i>Kutilayotgan buyurtmalar nechta?</i>",
+        reply_markup=main_menu_keyboard(),
+    )
+
+
+def _answer_owner_ai_sync(tg_id: str, company_id: int, question: str) -> tuple:
+    from app.admin_tg_bot.ai_qa import answer_owner_question
+    db = SessionLocal()
+    try:
+        member = get_bot_member(db, tg_id, company_id)
+        if not member:
+            return False, ""
+        _user, role, own_branch = member
+        scoped_branch = own_branch if (role == UserRole.manager and own_branch) else None
+        return True, answer_owner_question(db, company_id, question, branch_id=scoped_branch)
+    finally:
+        db.close()
+
+
+async def handle_owner_ai_question(message: Message, company_id: int) -> None:
+    question = (message.text or "").strip()
+    if not question or question.startswith("/"):
+        return
+    ok, reply = await asyncio.to_thread(_answer_owner_ai_sync, str(message.from_user.id), company_id, question)
+    if not ok:
+        await message.answer("❌ Siz bu korxona botiga ulanmagansiz. /start bosing.")
+        return
+    await message.answer(reply, reply_markup=main_menu_keyboard())
+
+
 async def process_contact(message: Message, state: FSMContext, company_id: int) -> None:
     contact = message.contact
     if contact.user_id != message.from_user.id:
@@ -663,9 +760,16 @@ def register_handlers(dp: Dispatcher, company_id: int):
         await handle_approval_callback(callback, company_id)
 
     dp.callback_query(F.data.startswith("appr:"))(_approval_callback)
+
+    async def _order_callback(callback: CallbackQuery) -> None:
+        await handle_order_callback(callback, company_id)
+
+    dp.callback_query(F.data.startswith("ord:"))(_order_callback)
+    dp.message(F.text == "🤖 AI Yordamchi")(handle_ai_help)
     dp.message(RegisterStates.waiting_for_phone, F.contact)(process_contact)
     dp.message(RegisterStates.waiting_for_phone, F.text)(process_phone_text)
     dp.message(RegisterStates.waiting_for_phone)(waiting_for_phone_fallback)
+    dp.message(F.text)(handle_owner_ai_question)
 
 
 async def start_bot(bot_token: str, company_id: int):

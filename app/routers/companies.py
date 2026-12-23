@@ -32,10 +32,13 @@ def _telegram_setup_bot(token: str, webhook_url: str) -> str:
             if not data.get("ok"):
                 raise HTTPException(status_code=400, detail="Bot tokeni noto'g'ri yoki bot mavjud emas!")
             bot_username = data["result"].get("username", "")
-            client.post(
-                f"https://api.telegram.org/bot{token}/setWebhook",
-                json={"url": webhook_url, "allowed_updates": ["message", "callback_query"]},
-            )
+            if getattr(settings, "TG_CUSTOMER_POLLING", False) and (getattr(settings, "ENV", "") or "").lower() == "development":
+                client.post(f"https://api.telegram.org/bot{token}/deleteWebhook")
+            else:
+                client.post(
+                    f"https://api.telegram.org/bot{token}/setWebhook",
+                    json={"url": webhook_url, "allowed_updates": ["message", "callback_query"]},
+                )
             return bot_username
     except HTTPException:
         raise
@@ -100,6 +103,10 @@ class CompanyUpdate(BaseModel):
     pharmacy_settings: Optional[dict] = None
     uzum_market_enabled: Optional[bool] = None
     market_enabled: Optional[bool] = None   # E-code Market ilovasida ko'rinish
+    tg_sales_bot_enabled: Optional[bool] = None
+    tg_orders_enabled: Optional[bool] = None
+    tg_auto_ads_settings: Optional[dict] = None
+    wholesale_mode_enabled: Optional[bool] = None
 
 
 # Chek shabloni (XSS himoyasi): faqat ma'lum kalitlar va cheklangan qiymatlar
@@ -219,6 +226,10 @@ class CompanyOut(BaseModel):
     pharmacy_settings: dict = {}
     uzum_market_enabled: bool = False
     market_enabled: bool = False
+    tg_sales_bot_enabled: bool = False
+    tg_orders_enabled: bool = True
+    tg_auto_ads_settings: dict = {}
+    wholesale_mode_enabled: bool = False
 
     class Config:
         from_attributes = True
@@ -274,6 +285,10 @@ def list_companies(
         pharmacy_settings=pharmacy_settings_of(c),
         uzum_market_enabled=bool(getattr(c, 'uzum_market_enabled', False)),
         market_enabled=bool(getattr(c, 'market_enabled', False)),
+        tg_sales_bot_enabled=bool(getattr(c, 'tg_sales_bot_enabled', False)),
+        tg_orders_enabled=getattr(c, 'tg_orders_enabled', True) is not False,
+        tg_auto_ads_settings=getattr(c, 'tg_auto_ads_settings', None) or {},
+        wholesale_mode_enabled=bool(getattr(c, 'wholesale_mode_enabled', False)),
         ))  # type: ignore[call-arg]
     return result
 
@@ -292,6 +307,7 @@ def get_my_company_features(
             "require_shift": False, "credit_limit_scope": "distributor",
             "pharmacy": False, "pharmacy_settings": {}, "ai_assistant": False,
             "business_type": "retail",
+            "tg_sales_bot": False, "tg_orders_enabled": True, "wholesale_mode": False,
         }
     c = db.query(Company).filter(Company.id == cid).first()
     from app.services.ai_packages import access_for as ai_access_for
@@ -306,7 +322,21 @@ def get_my_company_features(
         "require_shift": bool(c and c.pos_require_shift),
         "credit_limit_scope": (getattr(c, "credit_limit_scope", None) or "distributor") if c else "distributor",
         "business_type": "retail",   # eski ilovalar uchun; restoran alohida loyihada
+        "tg_sales_bot": bool(getattr(c, "tg_sales_bot_enabled", False)),
+        "tg_orders_enabled": getattr(c, "tg_orders_enabled", True) is not False,
+        "wholesale_mode": bool(getattr(c, "wholesale_mode_enabled", False)),
     }
+
+
+@router.get("/me/weather")
+async def get_my_company_weather(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Kompaniyaning hududi (viloyat/tuman) bo'yicha jonli ob-havo haroratini qaytaradi."""
+    from app.services.weather_service import get_region_weather
+    c = db.query(Company).filter(Company.id == current_user.company_id).first() if current_user.company_id else None
+    return await get_region_weather(getattr(c, "region", None), getattr(c, "district", None))
 
 
 @router.get("/me/receipt_templates")
@@ -389,6 +419,10 @@ def create_company(
         pharmacy_settings=pharmacy_settings_of(c),
         uzum_market_enabled=bool(getattr(c, 'uzum_market_enabled', False)),
         market_enabled=bool(getattr(c, 'market_enabled', False)),
+        tg_sales_bot_enabled=bool(getattr(c, 'tg_sales_bot_enabled', False)),
+        tg_orders_enabled=getattr(c, 'tg_orders_enabled', True) is not False,
+        tg_auto_ads_settings=getattr(c, 'tg_auto_ads_settings', None) or {},
+        wholesale_mode_enabled=bool(getattr(c, 'wholesale_mode_enabled', False)),
     )  # type: ignore[call-arg]
 
 
@@ -563,6 +597,10 @@ def update_company(
         pharmacy_settings=pharmacy_settings_of(c),
         uzum_market_enabled=bool(getattr(c, 'uzum_market_enabled', False)),
         market_enabled=bool(getattr(c, 'market_enabled', False)),
+        tg_sales_bot_enabled=bool(getattr(c, 'tg_sales_bot_enabled', False)),
+        tg_orders_enabled=getattr(c, 'tg_orders_enabled', True) is not False,
+        tg_auto_ads_settings=getattr(c, 'tg_auto_ads_settings', None) or {},
+        wholesale_mode_enabled=bool(getattr(c, 'wholesale_mode_enabled', False)),
     )  # type: ignore[call-arg]
 
 

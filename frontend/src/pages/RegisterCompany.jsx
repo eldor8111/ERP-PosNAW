@@ -4,6 +4,13 @@ import { Link, useNavigate } from 'react-router-dom'
 import api from '../api/axios'
 import { useAuth } from '../context/AuthContext'
 import ECodeLogo, { ECodeIcon } from '../components/ECodeLogo'
+import {
+  WinterSnowOverlay,
+  SnowCapBanner,
+  SnowHillsFooter,
+  FairyLightsGarland,
+  FestivePineIcon,
+} from '../components/WinterFestiveEffects'
 import { REGIONS } from '../constants/regions'
 import { LANGUAGES } from '../i18n/index.js'
 import { 
@@ -178,7 +185,7 @@ export default function RegisterCompany() {
   const [form, setForm] = useState({
 
     company_name: '', region: '', district: '',
-    name: '', phone: '', agent_code: 'A0001',
+    name: '', phone: '', agent_code: '',
     password: '', confirm_password: '', oferta: false,
   })
   const [errors, setErrors] = useState({})
@@ -216,9 +223,10 @@ export default function RegisterCompany() {
     const e = {}
     if (!form.name.trim()) e.name = t('auth.errNameReq') || "Ism familiya kiritilishi shart"
     if (!form.phone.trim()) e.phone = t('auth.errPhoneReq') || "Telefon raqam kiritilishi shart"
+    if (!form.agent_code.trim()) e.agent_code = t('auth.errAgentReq') || "Agent kodi kiritilishi shart"
+    else if (agentStatus === 'invalid') e.agent_code = t('auth.errAgentNotFound') || "Agent kodi topilmadi"
     if (form.password.length < 6) e.password = t('auth.errPassLen') || "Kamida 6 ta belgi"
     if (form.password !== form.confirm_password) e.confirm_password = t('auth.errPassMatch') || "Parollar mos kelmadi"
-    if (agentStatus === 'invalid') e.agent_code = t('auth.errAgentNotFound') || "Agent kodi topilmadi"
     if (!form.oferta) e.oferta = t('auth.errOfertaReq') || "Ommaviy oferta shartlariga rozi bo'lishingiz shart"
     setErrors(e)
     return !Object.keys(e).length
@@ -231,9 +239,23 @@ export default function RegisterCompany() {
     setLoading(true)
     setErrors({})
     try {
+      const { data: agentRes } = await api.post('/auth/check-agent-code', {
+        code: form.agent_code.trim().toUpperCase(),
+      })
+      if (!agentRes?.valid) {
+        setAgentStatus('invalid')
+        setAgentName('')
+        setErrors({ agent_code: t('auth.errAgentNotFound') || "Agent kodi topilmadi yoki faol emas" })
+        setLoading(false)
+        return
+      }
+      setAgentStatus('valid')
+      setAgentName(agentRes.agent_name || '')
+
       const { data } = await api.post('/auth/send-otp', {
         phone: form.phone.replace(/[^0-9]/g, ''),
-        purpose: 'register'
+        purpose: 'register',
+        agent_code: form.agent_code.trim().toUpperCase(),
       })
       if (data.sent || data.dev_mode) {
         setOtpSession(data.otp_session)
@@ -336,7 +358,10 @@ export default function RegisterCompany() {
   }
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] relative overflow-hidden flex flex-col justify-between">
+    <div className="min-h-screen bg-gradient-to-b from-[#E3EEFF] via-[#F2F7FF] to-[#E5EFFF] relative overflow-hidden flex flex-col justify-between">
+      <FairyLightsGarland />
+      <WinterSnowOverlay count={56} />
+      <SnowHillsFooter />
       
       {/* Background Tech Grid & Glows */}
       <div className="absolute inset-0 pointer-events-none overflow-hidden">
@@ -366,9 +391,15 @@ export default function RegisterCompany() {
           {/* Left Side: Enterprise Perks & Mockup matching */}
           <div className="hidden lg:flex lg:col-span-5 flex-col justify-center space-y-8 pr-4">
             
-            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-blue-50 border border-blue-200/80 text-blue-700 text-xs font-bold w-fit shadow-xs">
-              <Sparkles className="w-3.5 h-3.5 text-blue-600 animate-pulse" />
-              <span>7 kunlik bepul sinov davri</span>
+            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white/95 border border-blue-200/80 text-slate-800 text-xs font-bold w-fit shadow-xs">
+              <FestivePineIcon className="w-4 h-4 shrink-0" />
+              <span>
+                {lang === 'ru'
+                  ? 'С наступающим Новым годом! · 7 дней бесплатно'
+                  : lang === 'en'
+                  ? 'Happy New Year! · 7-day free trial'
+                  : 'Yangi yil muborak! · 7 kunlik bepul sinov'}
+              </span>
             </div>
 
             <div>
@@ -414,7 +445,8 @@ export default function RegisterCompany() {
 
           {/* Right Side: Registration Form Card */}
           <div className="lg:col-span-7 flex justify-center">
-            <div className="w-full max-w-xl bg-white/95 backdrop-blur-2xl border border-blue-100/90 rounded-3xl shadow-[0_20px_60px_-15px_rgba(37,99,235,0.12)] p-8 sm:p-10 relative">
+            <div className="w-full max-w-xl bg-white/92 backdrop-blur-2xl border border-white/95 ring-1 ring-blue-200/60 rounded-3xl shadow-[0_24px_70px_-15px_rgba(37,99,235,0.16)] p-8 sm:p-10 relative mt-4">
+              <SnowCapBanner />
 
               <div className="mb-6">
                 <h2 className="text-2xl font-black text-slate-900 tracking-tight">
@@ -547,14 +579,16 @@ export default function RegisterCompany() {
                       <label className="text-xs font-bold uppercase tracking-wider text-slate-700">
                         {t('auth.agentCode') || "Agent kodi"}
                       </label>
-                      <span className="text-[10px] text-slate-400 font-medium">Ixtiyoriy</span>
+                      <span className="text-[10px] text-rose-600 font-semibold">Majburiy</span>
                     </div>
                     <div className="relative">
                       <div className="absolute inset-y-0 left-3.5 flex items-center pointer-events-none text-slate-400">
                         <Tag className="w-4 h-4" />
                       </div>
                       <input
-                        type="password"
+                        type="text"
+                        autoComplete="off"
+                        name="agent_invite_code"
                         value={form.agent_code}
                         onChange={e => {
                           const v = e.target.value.toUpperCase()
@@ -562,7 +596,7 @@ export default function RegisterCompany() {
                           if (v.length >= 3) checkAgentCode(v)
                           else { setAgentStatus(null); setAgentName('') }
                         }}
-                        placeholder="••••••"
+                        placeholder="Masalan: A1024"
                         className={`w-full pl-10 pr-10 py-3 border rounded-2xl bg-white text-xs font-mono tracking-widest text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-4 focus:ring-blue-100 focus:border-blue-600 transition-all shadow-xs ${
                           errors.agent_code || agentStatus === 'invalid' ? 'border-rose-300 bg-rose-50/20' : 'border-slate-200'
                         }`}

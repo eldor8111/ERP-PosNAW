@@ -5,7 +5,9 @@ import { useAuth } from '../../context/AuthContext';
 import toast from 'react-hot-toast';
 import { saveReceiptSettings, buildReceiptHtml } from '../../utils/receiptBuilder';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Search, Zap, Lock, ArrowRight, Check, AlertTriangle } from 'lucide-react';
+import { Search, Zap, Lock, ArrowRight, Check, AlertTriangle, Bot, Megaphone, Sparkles, Sliders, ShoppingBag, Boxes, Clock, Send, FileText, Image as ImageIcon, FileCheck2, QrCode, Download, Copy, Printer } from 'lucide-react';
+import qrcode from 'qrcode-generator';
+import TelegramCampaignStudio from '../../components/TelegramCampaignStudio';
 import axios from 'axios';
 import { getFiscalModules } from '../../api/hippoLocal';
 import RolesTab from './Settings/Roles';
@@ -956,6 +958,76 @@ function PremiumToggle({ checked, onChange, color = 'blue' }) {
   );
 }
 
+function Time24Box({ hour = 10, minute = 0, disabled = false, onChange }) {
+  const pad = (v) => String(v).padStart(2, '0');
+  const [hh, setHh] = useState(pad(hour));
+  const [mm, setMm] = useState(pad(minute));
+
+  useEffect(() => { setHh(pad(hour)); }, [hour]);
+  useEffect(() => { setMm(pad(minute)); }, [minute]);
+
+  const commit = (rawH, rawM) => {
+    const h = Math.max(0, Math.min(23, parseInt(rawH, 10) || 0));
+    const m = Math.max(0, Math.min(59, parseInt(rawM, 10) || 0));
+    setHh(pad(h));
+    setMm(pad(m));
+    if (h !== Number(hour) || m !== Number(minute)) {
+      onChange?.(h, m);
+    }
+  };
+
+  const stepVal = (which, delta, e) => {
+    e.preventDefault();
+    if (which === 'h') {
+      const nextH = (Number(hour) + delta + 24) % 24;
+      commit(nextH, mm);
+    } else {
+      const nextM = (Number(minute) + delta + 60) % 60;
+      commit(hh, nextM);
+    }
+  };
+
+  return (
+    <div className={`inline-flex items-center bg-white border border-slate-300 rounded-md focus-within:border-blue-500 focus-within:ring-2 focus-within:ring-blue-500/15 overflow-hidden ${disabled ? 'opacity-60' : ''}`}>
+      <input
+        type="text"
+        inputMode="numeric"
+        maxLength={2}
+        disabled={disabled}
+        aria-label="Soat"
+        value={hh}
+        onFocus={e => e.target.select()}
+        onChange={e => setHh(e.target.value.replace(/\D/g, '').slice(0, 2))}
+        onBlur={() => commit(hh, mm)}
+        onKeyDown={e => {
+          if (e.key === 'Enter') { e.currentTarget.blur(); }
+          else if (e.key === 'ArrowUp') { stepVal('h', 1, e); }
+          else if (e.key === 'ArrowDown') { stepVal('h', -1, e); }
+        }}
+        className="w-9 py-1.5 text-center text-xs font-semibold text-slate-900 tabular-nums focus:outline-none bg-transparent"
+      />
+      <span className="text-xs font-bold text-slate-400 select-none">:</span>
+      <input
+        type="text"
+        inputMode="numeric"
+        maxLength={2}
+        disabled={disabled}
+        aria-label="Daqiqa"
+        value={mm}
+        onFocus={e => e.target.select()}
+        onChange={e => setMm(e.target.value.replace(/\D/g, '').slice(0, 2))}
+        onBlur={() => commit(hh, mm)}
+        onKeyDown={e => {
+          if (e.key === 'Enter') { e.currentTarget.blur(); }
+          else if (e.key === 'ArrowUp') { stepVal('m', 1, e); }
+          else if (e.key === 'ArrowDown') { stepVal('m', -1, e); }
+        }}
+        className="w-9 py-1.5 text-center text-xs font-semibold text-slate-900 tabular-nums focus:outline-none bg-transparent"
+      />
+    </div>
+  );
+}
+
 function TelegramBotTab({ companyId }) {
   const { t } = useLang();
   const tf = (key, fallback) => { const s = t(key); return s === key ? fallback : s; };
@@ -971,6 +1043,27 @@ function TelegramBotTab({ companyId }) {
   const [shopAllowOutOfStock, setShopAllowOutOfStock] = useState(true);
   const [shopReceiptFormat, setShopReceiptFormat] = useState('text');
   const [tgProtectContent, setTgProtectContent] = useState(false);
+  const [tgSalesBotEnabled, setTgSalesBotEnabled] = useState(false);
+  const [tgOrdersEnabled, setTgOrdersEnabled] = useState(true);
+  const [wholesaleModeEnabled, setWholesaleModeEnabled] = useState(false);
+  const [companyName, setCompanyName] = useState('');
+  const [tgSubTab, setTgSubTab] = useState('orders');
+  const [autoAds, setAutoAds] = useState({
+    new_product_enabled: false,
+    new_product_hour: 10,
+    new_product_minute: 0,
+    high_demand_enabled: false,
+    high_demand_days: [0, 3],
+    high_demand_hour: 11,
+    high_demand_minute: 0,
+    high_demand_min_stock: 20,
+    inactive_enabled: false,
+    inactive_days: 14,
+    inactive_hour: 12,
+    inactive_minute: 0,
+    daily_cap: 1,
+  });
+  const [savingAutoAds, setSavingAutoAds] = useState(false);
   const [savingShopSetting, setSavingShopSetting] = useState(false);
   // T3.13: Mini App / bot buyurtmalari uchun standart filial
   const [shopDefaultBranch, setShopDefaultBranch] = useState('');
@@ -985,6 +1078,7 @@ function TelegramBotTab({ companyId }) {
     api.get('/companies').then(r => {
       if (r.data?.length > 0) {
         const co = r.data[0];
+        setCompanyName(co.name || '');
         if (co.tg_bot_token) {
            setUserBot({ bot_token: co.tg_bot_token, bot_username: co.tg_bot_username });
         } else {
@@ -993,6 +1087,12 @@ function TelegramBotTab({ companyId }) {
         setShopAllowOutOfStock(co.shop_allow_out_of_stock_orders !== false);
         setShopReceiptFormat(co.receipt_format || 'text');
         setTgProtectContent(Boolean(co.tg_protect_content));
+        setTgSalesBotEnabled(Boolean(co.tg_sales_bot_enabled));
+        setTgOrdersEnabled(co.tg_orders_enabled !== false);
+        setWholesaleModeEnabled(Boolean(co.wholesale_mode_enabled));
+        if (co.tg_auto_ads_settings && typeof co.tg_auto_ads_settings === 'object') {
+          setAutoAds(prev => ({ ...prev, ...co.tg_auto_ads_settings }));
+        }
         setShopDefaultBranch(co.shop_default_branch_id ? String(co.shop_default_branch_id) : '');
         setMarketEnabled(Boolean(co.market_enabled));
         setCourierBot(co.courier_bot_username ? { bot_username: co.courier_bot_username } : null);
@@ -1000,7 +1100,7 @@ function TelegramBotTab({ companyId }) {
     }).catch(e => toast.error(e.response?.data?.detail || e.message));
 
     if (companyId) {
-      api.get(`/companies/${companyId}/admin-bot`).then(r => {
+      api.get(`/companies/${companyId}/admin-bot`, { _suppressToast: true }).then(r => {
         if (r.data?.bot_username) {
           setAdminBot(r.data);
         } else {
@@ -1148,19 +1248,39 @@ function TelegramBotTab({ companyId }) {
     }
   };
 
-  const handleTgProtectContent = async (checked) => {
+  const handleCompanyToggle = async (field, prev, setter, checked, refreshFeatures = false) => {
     if (!companyId) return;
-    const prev = tgProtectContent;
-    setTgProtectContent(checked);
+    setter(checked);
     setSavingShopSetting(true);
     try {
-      await api.put(`/companies/${companyId}`, { tg_protect_content: checked });
+      await api.put(`/companies/${companyId}`, { [field]: checked });
+      if (refreshFeatures) refreshCompanyFeatures();
       toast.success(t('settings.saved'));
     } catch (e) {
-      setTgProtectContent(prev);
+      setter(prev);
       toast.error(e.response?.data?.detail || t('auth.errGeneral'));
     } finally {
       setSavingShopSetting(false);
+    }
+  };
+
+  const handleTgProtectContent = (checked) =>
+    handleCompanyToggle('tg_protect_content', tgProtectContent, setTgProtectContent, checked);
+
+  const updateAutoAds = async (patch) => {
+    if (!companyId) return;
+    const prev = autoAds;
+    const next = { ...autoAds, ...patch };
+    setAutoAds(next);
+    setSavingAutoAds(true);
+    try {
+      await api.put(`/companies/${companyId}`, { tg_auto_ads_settings: next });
+      toast.success(t('settings.saved'));
+    } catch (e) {
+      setAutoAds(prev);
+      toast.error(e.response?.data?.detail || t('auth.errGeneral'));
+    } finally {
+      setSavingAutoAds(false);
     }
   };
 
@@ -1175,9 +1295,360 @@ function TelegramBotTab({ companyId }) {
         </div>
       )}
       {companyId && (
-      <><div>
-        <h3 className="text-base font-bold text-slate-800">{t('settings.telegramBot.title')}</h3>
-        <p className="text-xs text-slate-400 mt-0.5">{t('settings.telegramBot.subtitle')}</p>
+      <>
+      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+        <div>
+          <h3 className="text-base font-bold text-slate-900 tracking-tight">Telegram boshqaruv markazi</h3>
+          <p className="text-xs text-slate-500 mt-0.5">Buyurtma qabulini boshqarish, avtomatik reklamalar va mijozlarga tarqatish</p>
+        </div>
+
+        <div className="inline-flex p-1 bg-slate-100 rounded-md border border-slate-200 self-start">
+          {[
+            { id: 'orders', label: 'Buyurtma va ulanish', Icon: Sliders },
+            { id: 'autopilot', label: 'Avtomatik qoidalar', Icon: Sparkles },
+            { id: 'studio', label: 'Kampaniya yuborish', Icon: Megaphone },
+          ].map(tab => {
+            const active = tgSubTab === tab.id;
+            const IconComp = tab.Icon;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setTgSubTab(tab.id)}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[5px] text-xs font-semibold transition-all cursor-pointer ${
+                  active
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <IconComp className={`w-3.5 h-3.5 ${active ? 'text-blue-600' : 'text-slate-400'}`} />
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {tgSubTab === 'studio' && (
+        <TelegramCampaignStudio
+          companyName={companyName}
+          botUsername={userBot?.bot_username}
+          ordersEnabled={tgOrdersEnabled}
+        />
+      )}
+
+      {tgSubTab === 'autopilot' && (
+        <div className="space-y-4">
+          <div className="bg-white rounded-lg border border-slate-200 shadow-sm p-6">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-5 border-b border-slate-100">
+              <div>
+                <h4 className="text-sm font-bold text-slate-900">Avtomatik Telegram reklama (Auto-Pilot)</h4>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Har daqiqada tizim belgilangan soat va daqiqada yangi kelgan va yuqori talabli tovarlarni tekshirib, xabar yuboradi.
+                </p>
+              </div>
+              <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold self-start sm:self-auto ${
+                autoAds.new_product_enabled || autoAds.high_demand_enabled || autoAds.inactive_enabled
+                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                  : 'bg-slate-100 text-slate-600 border border-slate-200'
+              }`}>
+                <span className={`w-1.5 h-1.5 rounded-sm ${
+                  autoAds.new_product_enabled || autoAds.high_demand_enabled || autoAds.inactive_enabled
+                    ? 'bg-emerald-500'
+                    : 'bg-slate-400'
+                }`} />
+                {autoAds.new_product_enabled || autoAds.high_demand_enabled || autoAds.inactive_enabled ? 'Avto-rejim faol' : "O'chirilgan"}
+              </span>
+            </div>
+
+            {!userBot?.bot_username && (
+              <div className="mt-4 p-3.5 rounded-md bg-amber-50 border border-amber-200 flex items-center justify-between gap-3">
+                <p className="text-xs text-amber-800 font-medium">
+                  Avtomatik xabar yuborish ishlashi uchun avval "Buyurtma va ulanish" bo'limida Mijoz botini ulang.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setTgSubTab('orders')}
+                  className="shrink-0 px-3 py-1.5 rounded-md bg-amber-600 text-white text-xs font-semibold hover:bg-amber-700 transition-colors"
+                >
+                  Bot ulash
+                </button>
+              </div>
+            )}
+
+            <div className="divide-y divide-slate-100 mt-3">
+              {/* Qoida 1: Yangi kelgan mahsulot */}
+              <div className="py-5 space-y-3.5">
+                <div className="flex items-start justify-between gap-4">
+                  <div className="flex items-start gap-3.5 min-w-0">
+                    <div className="w-10 h-10 rounded-md bg-blue-50 border border-blue-100 text-blue-600 flex items-center justify-center shrink-0">
+                      <Sparkles className="w-5 h-5" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <p className="text-sm font-semibold text-slate-900">Yangi mahsulot qo'shilganda xabar berish</p>
+                        <span className={`px-2 py-0.5 rounded text-[10px] font-semibold ${
+                          autoAds.new_product_enabled ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-slate-100 text-slate-500'
+                        }`}>
+                          {autoAds.new_product_enabled ? 'Faol' : "O'chirilgan"}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
+                        Oxirgi 24 soatda katalogga qo'shilgan va qoldig'i bor yangi tovarni ("do'koningiz rastalarida ham bo'lishi kerak") obuna bo'lgan mijozlarga yuboradi.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={savingAutoAds}
+                    onClick={() => updateAutoAds({ new_product_enabled: !autoAds.new_product_enabled })}
+                    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-60 ${
+                      autoAds.new_product_enabled ? 'bg-blue-600' : 'bg-slate-200'
+                    }`}
+                  >
+                    <span className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                      autoAds.new_product_enabled ? 'translate-x-6' : 'translate-x-1'
+                    }`} />
+                  </button>
+                </div>
+
+                <div className="sm:ml-[54px] bg-slate-50 border border-slate-200 rounded-md px-4 py-3 flex flex-wrap items-center gap-x-6 gap-y-2.5">
+                  <div className="flex items-center gap-2">
+                    <Clock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                    <span className="text-xs font-medium text-slate-600">Vaqt (soat : daq):</span>
+                    <Time24Box
+                      hour={autoAds.new_product_hour ?? 10}
+                      minute={autoAds.new_product_minute ?? 0}
+                      disabled={savingAutoAds}
+                      onChange={(h, m) => updateAutoAds({ new_product_hour: h, new_product_minute: m })}
+                    />
+                  </div>
+                  <span className="text-[11px] text-slate-400">
+                    Har kuni shu vaqtda (soat:daqiqa) oxirgi 24 soat ichida kiritilgan yangi tovarlar tekshiriladi
+                  </span>
+                </div>
+              </div>
+
+              {/* Qoida 2: Xadavoy (talab yuqori) tovar */}
+              <div className="py-5 space-y-3.5">
+                <div className="flex items-start justify-between gap-4">
+                  <div className="flex items-start gap-3.5 min-w-0">
+                    <div className="w-10 h-10 rounded-md bg-emerald-50 border border-emerald-100 text-emerald-600 flex items-center justify-center shrink-0">
+                      <Zap className="w-5 h-5" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <p className="text-sm font-semibold text-slate-900">Xadavoy (talab yuqori) mahsulotlarni eslatish</p>
+                        <span className={`px-2 py-0.5 rounded text-[10px] font-semibold ${
+                          autoAds.high_demand_enabled ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-slate-100 text-slate-500'
+                        }`}>
+                          {autoAds.high_demand_enabled ? 'Faol' : "O'chirilgan"}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
+                        So'nggi savdolarda eng ko'p sotilgan va omborda qoldig'i yetarli mahsulotlarni tanlangan kunlarda mijozlarga taklif qiladi.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={savingAutoAds}
+                    onClick={() => updateAutoAds({ high_demand_enabled: !autoAds.high_demand_enabled })}
+                    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-60 ${
+                      autoAds.high_demand_enabled ? 'bg-blue-600' : 'bg-slate-200'
+                    }`}
+                  >
+                    <span className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                      autoAds.high_demand_enabled ? 'translate-x-6' : 'translate-x-1'
+                    }`} />
+                  </button>
+                </div>
+
+                <div className="sm:ml-[54px] bg-slate-50 border border-slate-200 rounded-md px-4 py-3 flex flex-wrap items-center gap-x-6 gap-y-3">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-medium text-slate-600">Kunlar:</span>
+                    <div className="inline-flex items-center gap-1 p-1 bg-white border border-slate-300 rounded-md">
+                      {[
+                        { d: 0, l: 'Du' },
+                        { d: 1, l: 'Se' },
+                        { d: 2, l: 'Ch' },
+                        { d: 3, l: 'Pa' },
+                        { d: 4, l: 'Ju' },
+                        { d: 5, l: 'Sh' },
+                        { d: 6, l: 'Ya' },
+                      ].map(w => {
+                        const days = Array.isArray(autoAds.high_demand_days) ? autoAds.high_demand_days : [0, 3];
+                        const active = days.includes(w.d);
+                        return (
+                          <button
+                            key={w.d}
+                            type="button"
+                            disabled={savingAutoAds}
+                            onClick={() => {
+                              const next = active ? days.filter(x => x !== w.d) : [...days, w.d].sort((a, b) => a - b);
+                              if (next.length > 0) updateAutoAds({ high_demand_days: next });
+                            }}
+                            className={`px-2 py-1 rounded-[4px] text-[11px] font-semibold transition-colors cursor-pointer ${
+                              active ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-500 hover:bg-slate-100 hover:text-slate-800'
+                            }`}
+                          >
+                            {w.l}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <Clock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                    <span className="text-xs font-medium text-slate-600">Vaqt:</span>
+                    <Time24Box
+                      hour={autoAds.high_demand_hour ?? 11}
+                      minute={autoAds.high_demand_minute ?? 0}
+                      disabled={savingAutoAds}
+                      onChange={(h, m) => updateAutoAds({ high_demand_hour: h, high_demand_minute: m })}
+                    />
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-medium text-slate-600">Minimal qoldiq:</span>
+                    <div className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-white border border-slate-300 rounded-md">
+                      <input
+                        type="number"
+                        min={1}
+                        max={10000}
+                        disabled={savingAutoAds}
+                        value={autoAds.high_demand_min_stock ?? 20}
+                        onChange={e => setAutoAds(p => ({ ...p, high_demand_min_stock: Math.max(1, Number(e.target.value) || 1) }))}
+                        onBlur={e => updateAutoAds({ high_demand_min_stock: Math.max(1, Number(e.target.value) || 1) })}
+                        className="w-14 bg-transparent text-xs font-semibold text-slate-900 tabular-nums focus:outline-none text-right"
+                      />
+                      <span className="text-[11px] text-slate-400">dona</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Qoida 3: Faol bo'lmagan mijozlarni qaytarish & kunlik limit */}
+              <div className="py-5 space-y-3.5">
+                <div className="flex items-start justify-between gap-4">
+                  <div className="flex items-start gap-3.5 min-w-0">
+                    <div className="w-10 h-10 rounded-md bg-slate-100 border border-slate-200 text-slate-700 flex items-center justify-center shrink-0">
+                      <Send className="w-5 h-5" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <p className="text-sm font-semibold text-slate-900">Tanaffus qilgan mijozlarni faollashtirish va kunlik limit</p>
+                        <span className={`px-2 py-0.5 rounded text-[10px] font-semibold ${
+                          autoAds.inactive_enabled ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-slate-100 text-slate-500'
+                        }`}>
+                          {autoAds.inactive_enabled ? 'Faol' : "O'chirilgan"}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
+                        Ma'lum muddat buyurtma bermagan mijozlarga talab yuqori tovarlarni eslatadi. Spam bo'lmasligi uchun har bir mijozga kunlik limit qo'yiladi.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={savingAutoAds}
+                    onClick={() => updateAutoAds({ inactive_enabled: !autoAds.inactive_enabled })}
+                    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-60 ${
+                      autoAds.inactive_enabled ? 'bg-blue-600' : 'bg-slate-200'
+                    }`}
+                  >
+                    <span className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                      autoAds.inactive_enabled ? 'translate-x-6' : 'translate-x-1'
+                    }`} />
+                  </button>
+                </div>
+
+                <div className="sm:ml-[54px] bg-slate-50 border border-slate-200 rounded-md px-4 py-3 flex flex-wrap items-center gap-x-6 gap-y-3">
+                  <div className="flex items-center gap-2">
+                    <Clock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                    <span className="text-xs font-medium text-slate-600">Vaqt:</span>
+                    <Time24Box
+                      hour={autoAds.inactive_hour ?? 12}
+                      minute={autoAds.inactive_minute ?? 0}
+                      disabled={savingAutoAds}
+                      onChange={(h, m) => updateAutoAds({ inactive_hour: h, inactive_minute: m })}
+                    />
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-medium text-slate-600">Tanaffus davri:</span>
+                    <select
+                      disabled={savingAutoAds}
+                      value={autoAds.inactive_days ?? 14}
+                      onChange={e => updateAutoAds({ inactive_days: Number(e.target.value) })}
+                      className="px-2.5 py-1.5 bg-white border border-slate-300 rounded-md text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                    >
+                      <option value={7}>7 kun kelmagan</option>
+                      <option value={14}>14 kun kelmagan</option>
+                      <option value={30}>30 kun kelmagan</option>
+                      <option value={45}>45 kun kelmagan</option>
+                      <option value={60}>60 kun kelmagan</option>
+                    </select>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-medium text-slate-600">Kunlik limit:</span>
+                    <select
+                      disabled={savingAutoAds}
+                      value={autoAds.daily_cap ?? 1}
+                      onChange={e => updateAutoAds({ daily_cap: Number(e.target.value) })}
+                      className="px-2.5 py-1.5 bg-white border border-slate-300 rounded-md text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                    >
+                      <option value={1}>Kuniga maks 1 xabar</option>
+                      <option value={2}>Kuniga maks 2 xabar</option>
+                      <option value={3}>Kuniga maks 3 xabar</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {tgSubTab === 'orders' && (
+      <>
+      {/* Master Toggle: Telegram buyurtma qabul qilish */}
+      <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-5 flex items-center justify-between gap-4">
+        <div className="flex items-start gap-3.5 min-w-0">
+          <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+            tgOrdersEnabled ? 'bg-blue-50 text-blue-600' : 'bg-slate-100 text-slate-400'
+          }`}>
+            <ShoppingBag className="w-5 h-5" />
+          </div>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h4 className="text-sm font-bold text-slate-900">Telegram orqali buyurtma qabul qilish</h4>
+              <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                tgOrdersEnabled ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'
+              }`}>
+                <span className={`w-1.5 h-1.5 rounded-full ${tgOrdersEnabled ? 'bg-emerald-500' : 'bg-slate-400'}`} />
+                {tgOrdersEnabled ? 'Yoqilgan' : "O'chirilgan (faqat katalog)"}
+              </span>
+            </div>
+            <p className="text-xs text-slate-500 mt-0.5">
+              O'chirilsa, mijozlar Telegram bot va Mini App orqali narx va mahsulotlarni ko'rishi mumkin, lekin yangi buyurtma yuborish va savat tugmalari yashiriladi.
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          disabled={savingShopSetting}
+          onClick={() => handleCompanyToggle('tg_orders_enabled', tgOrdersEnabled, setTgOrdersEnabled, !tgOrdersEnabled, true)}
+          className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors disabled:opacity-60 cursor-pointer ${
+            tgOrdersEnabled ? 'bg-blue-600' : 'bg-slate-200'
+          }`}
+        >
+          <span className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+            tgOrdersEnabled ? 'translate-x-6' : 'translate-x-1'
+          }`} />
+        </button>
       </div>
 
       {/* ── E-code Market mijoz ilovasi ── */}
@@ -1257,6 +1728,80 @@ function TelegramBotTab({ companyId }) {
                   className="flex-1 py-2 bg-red-50 hover:bg-red-100 text-red-600 text-xs font-semibold rounded-lg transition-colors">{t('common.delete')}</button>
               </div>
 
+              {/* Mijozlarni botga ulash QR-kod va chop etiladigan poster */}
+              {(() => {
+                const botUrl = `https://t.me/${userBot.bot_username}`;
+                let qrSrc = '';
+                try {
+                  const qr = qrcode(0, 'M');
+                  qr.addData(botUrl);
+                  qr.make();
+                  qrSrc = qr.createDataURL(6, 2);
+                } catch { qrSrc = ''; }
+                const copyBotUrl = () => {
+                  navigator.clipboard?.writeText(botUrl).then(() => toast.success("Havola nusxalandi")).catch(() => {});
+                };
+                const printQrPoster = () => {
+                  const w = window.open('', '_blank', 'width=520,height=680');
+                  if (!w) return;
+                  const safeName = (companyName || 'Do\'kon').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+                  w.document.write(
+                    `<!doctype html><html><head><meta charset="utf-8"><title>${safeName} QR</title>` +
+                    `<style>body{font-family:Inter,Arial,sans-serif;text-align:center;padding:36px;color:#0f172a}` +
+                    `.box{border:2px solid #e2e8f0;border-radius:12px;padding:32px;max-width:420px;margin:0 auto}` +
+                    `h1{font-size:22px;margin:0 0 8px}p{color:#475569;font-size:14px;margin:6px 0}` +
+                    `img{width:240px;height:240px;margin:18px auto;display:block}.tag{font-weight:700;color:#2563eb;font-size:16px}</style>` +
+                    `</head><body><div class="box"><h1>${safeName}</h1>` +
+                    `<p>Telegram orqali buyurtma berish va aktual prays-list olish uchun kamerada skanerlang:</p>` +
+                    `<img src="${qrSrc}" alt="QR" /><p class="tag">@${userBot.bot_username}</p>` +
+                    `<p style="font-size:12px;color:#94a3b8">${botUrl}</p></div><script>window.onload=()=>window.print()<\/script></body></html>`
+                  );
+                  w.document.close();
+                };
+                return (
+                  <div className="p-3 rounded-md bg-slate-50 border border-slate-200 flex items-center gap-3.5">
+                    {qrSrc ? (
+                      <img src={qrSrc} alt="Bot QR" className="w-20 h-20 rounded-md bg-white border border-slate-200 p-1 shrink-0" />
+                    ) : (
+                      <div className="w-20 h-20 rounded-md bg-white border border-slate-200 flex items-center justify-center shrink-0 text-slate-400">
+                        <QrCode className="w-7 h-7" />
+                      </div>
+                    )}
+                    <div className="flex-1 min-w-0 space-y-2">
+                      <div>
+                        <p className="text-xs font-semibold text-slate-800">Mijozlarni botga ulash QR-kodi</p>
+                        <p className="text-[11px] text-slate-500 truncate">{botUrl}</p>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        <button
+                          type="button"
+                          onClick={copyBotUrl}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white border border-slate-300 hover:bg-slate-100 text-[11px] font-semibold text-slate-700 cursor-pointer"
+                        >
+                          <Copy className="w-3 h-3" /> Nusxa
+                        </button>
+                        {qrSrc && (
+                          <a
+                            href={qrSrc}
+                            download={`${userBot.bot_username}_qr.png`}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white border border-slate-300 hover:bg-slate-100 text-[11px] font-semibold text-slate-700"
+                          >
+                            <Download className="w-3 h-3" /> PNG
+                          </a>
+                        )}
+                        <button
+                          type="button"
+                          onClick={printQrPoster}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-semibold cursor-pointer"
+                        >
+                          <Printer className="w-3 h-3" /> Chop etish
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
+
               {/* ── Do'kon (Mini App) sozlamalari ── */}
               <div className="pt-3 border-t border-slate-50">
                 <div className="flex items-start justify-between gap-3">
@@ -1306,11 +1851,12 @@ function TelegramBotTab({ companyId }) {
                   </div>
                   <div className="grid grid-cols-3 gap-2 mt-2">
                     {[
-                      { id: 'text', icon: '📝', label: tf('settings.telegramBot.fmtText', 'Matn'), sub: tf('settings.telegramBot.fmtTextSub', 'Tezkor xabar') },
-                      { id: 'image', icon: '🖼', label: tf('settings.telegramBot.fmtImage', 'Rasm (JPG)'), sub: tf('settings.telegramBot.fmtImageSub', 'Nakladnoy chek') },
-                      { id: 'pdf', icon: '📄', label: tf('settings.telegramBot.fmtPdf', 'PDF fayl'), sub: tf('settings.telegramBot.fmtPdfSub', 'A4 hujjat') },
+                      { id: 'text', Icon: FileText, label: tf('settings.telegramBot.fmtText', 'Matn'), sub: tf('settings.telegramBot.fmtTextSub', 'Tezkor xabar') },
+                      { id: 'image', Icon: ImageIcon, label: tf('settings.telegramBot.fmtImage', 'Rasm (JPG)'), sub: tf('settings.telegramBot.fmtImageSub', 'Nakladnoy chek') },
+                      { id: 'pdf', Icon: FileCheck2, label: tf('settings.telegramBot.fmtPdf', 'PDF fayl'), sub: tf('settings.telegramBot.fmtPdfSub', 'A4 hujjat') },
                     ].map(fmt => {
                       const active = (shopReceiptFormat || 'text') === fmt.id;
+                      const FmtIcon = fmt.Icon;
                       return (
                         <button
                           key={fmt.id}
@@ -1323,7 +1869,7 @@ function TelegramBotTab({ companyId }) {
                               : 'bg-slate-50/70 border-slate-200 text-slate-600 hover:bg-slate-100 hover:border-slate-300 font-medium'
                           } disabled:opacity-60 cursor-pointer`}
                         >
-                          <span className="text-lg leading-none mb-1">{fmt.icon}</span>
+                          <FmtIcon className={`w-4 h-4 mb-1.5 ${active ? 'text-blue-600' : 'text-slate-400'}`} />
                           <span className="text-xs leading-tight">{fmt.label}</span>
                           <span className={`text-[10px] mt-0.5 ${active ? 'text-blue-600 font-semibold' : 'text-slate-400'}`}>{fmt.sub}</span>
                         </button>
@@ -1336,7 +1882,7 @@ function TelegramBotTab({ companyId }) {
                 <div className="mt-4 pt-3 border-t border-slate-100 flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5">
-                      <span className="text-sm">🔒</span>
+                      <Lock className="w-3.5 h-3.5 text-slate-500 shrink-0" />
                       <p className="text-xs font-semibold text-slate-700">
                         {tf('settings.telegramBot.protectContentTitle', "Xabar va cheklarni forward qilishni cheklash")}
                       </p>
@@ -1352,6 +1898,52 @@ function TelegramBotTab({ companyId }) {
                     className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors disabled:opacity-60 cursor-pointer ${tgProtectContent ? 'bg-blue-600' : 'bg-slate-200'}`}
                   >
                     <span className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${tgProtectContent ? 'translate-x-6' : 'translate-x-1'}`} />
+                  </button>
+                </div>
+
+                {/* AI Telegram Savdo Agenti */}
+                <div className="mt-4 pt-3 border-t border-slate-100 flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <Bot className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                      <p className="text-xs font-semibold text-slate-700">
+                        AI Telegram savdo agenti (chatdan buyurtma qabul qilish)
+                      </p>
+                    </div>
+                    <p className="text-[11px] text-slate-400 mt-0.5 leading-snug">
+                      Yoqilgan bo'lsa, mijoz botga erkin matn bilan yozganda AI mahsulot va qoldiqni tekshirib buyurtma qoralamasini yig'adi.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={savingShopSetting}
+                    onClick={() => handleCompanyToggle('tg_sales_bot_enabled', tgSalesBotEnabled, setTgSalesBotEnabled, !tgSalesBotEnabled, true)}
+                    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors disabled:opacity-60 cursor-pointer ${tgSalesBotEnabled ? 'bg-blue-600' : 'bg-slate-200'}`}
+                  >
+                    <span className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${tgSalesBotEnabled ? 'translate-x-6' : 'translate-x-1'}`} />
+                  </button>
+                </div>
+
+                {/* Ulgurji savdo rejimi */}
+                <div className="mt-4 pt-3 border-t border-slate-100 flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <Boxes className="w-3.5 h-3.5 text-slate-600 shrink-0" />
+                      <p className="text-xs font-semibold text-slate-700">
+                        Ulgurji savdo (Wholesale) soddalashtirilgan menyusi
+                      </p>
+                    </div>
+                    <p className="text-[11px] text-slate-400 mt-0.5 leading-snug">
+                      Yoqilgan bo'lsa, chap menyudagi chakana POS va ortiqcha modullar yashirilib, ulgurji savdo, buyurtmalar, ombor va Telegram reklama qoldiriladi.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={savingShopSetting}
+                    onClick={() => handleCompanyToggle('wholesale_mode_enabled', wholesaleModeEnabled, setWholesaleModeEnabled, !wholesaleModeEnabled, true)}
+                    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors disabled:opacity-60 cursor-pointer ${wholesaleModeEnabled ? 'bg-blue-600' : 'bg-slate-200'}`}
+                  >
+                    <span className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${wholesaleModeEnabled ? 'translate-x-6' : 'translate-x-1'}`} />
                   </button>
                 </div>
               </div>
@@ -1478,6 +2070,8 @@ function TelegramBotTab({ companyId }) {
           )}
         </div>
       </div>
+      </>
+      )}
       </>)}
 
       {showModal && (
@@ -2804,7 +3398,6 @@ function PaymentTerminalsSection() {
 
 import Filiallar from './Filiallar';
 import { getSettingsMenus } from '../../constants/settingsMenus';
-import qrcode from 'qrcode-generator';
 
 /** E-code Market: do'kon QR-kodi (skanerlansa ilovada shu do'kon ochiladi, ilova yo'q bo'lsa Play Market) */
 const marketShopLink = (companyId) => `${window.location.origin}/api/market/open/${companyId}`;

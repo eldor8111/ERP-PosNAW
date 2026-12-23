@@ -7,9 +7,17 @@ import api from '../api/axios';
 import { ROLES, ROLE_GROUPS, ROLE_LABELS, ROLE_GRADIENTS } from '../constants/roles';
 import { getSettingsMenus, getSettingsMenuGroups } from '../constants/settingsMenus';
 import ECodeLogo, { ECodeIcon } from './ECodeLogo';
+import {
+  WinterSnowOverlay,
+  SnowyNavIcon,
+  SidebarItemSnowTrim,
+  FairyLightsGarland,
+  FestivePineIcon,
+  WeatherVectorIcon,
+} from './WinterFestiveEffects';
 import toast from 'react-hot-toast';
 import {
-  BriefcaseBusiness, CircleChevronLeft, Copy, Minus, TextAlignJustify, X, Sparkles,
+  BriefcaseBusiness, CircleChevronLeft, Copy, Minus, TextAlignJustify, X,
   ChevronRight, ShoppingBag, Navigation, Package, DollarSign, BarChart3,
   Settings as SettingsIcon, ShieldAlert, Layers, ShieldCheck, Store, Truck, Shield,
   Users, AlertTriangle, FileText, CheckCircle2, SlidersHorizontal,
@@ -32,6 +40,8 @@ const fmt = (n) => Number(n || 0).toLocaleString('ru-RU');
 function isNavLinkVisible(user, link, features) {
   if (!user) return false;
   if (link.feature && !features?.[link.feature]) return false;
+  // Ulgurji savdo (wholesale_mode) yoqilganda chakana POS va boshqa ortiqcha bo'limlar yashiriladi
+  if (link.hideForWholesale && features?.wholesale_mode) return false;
   if (user.role === 'super_admin') return true;
 
   const permKey = link.path.split('?')[0].split('/').pop();
@@ -282,6 +292,7 @@ function buildNavGroups(t, alertsCount = 0, approvalsCount = 0, ordersPending = 
         {
           name: t('nav.pos') || 'POS (Chakana kassa)',
           path: '/admin/pos-kassa',
+          hideForWholesale: true,
           roles: ROLE_GROUPS.SALES,
           icon: <ShoppingBag className="w-[18px] h-[18px]" />,
         },
@@ -388,6 +399,7 @@ function buildNavGroups(t, alertsCount = 0, approvalsCount = 0, ordersPending = 
       primaryPath: '/admin/marketplace-agents',
       icon: <Store className="w-[20px] h-[20px]" />,
       feature: 'marketplace_agents',
+      hideForWholesale: true,
       roles: ROLE_GROUPS.MANAGEMENT,
       links: [
         {
@@ -515,6 +527,22 @@ export default function AdminLayout() {
   const location = useLocation();
   const [collapsed, setCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [weather, setWeather] = useState(null);
+
+  useEffect(() => {
+    let alive = true;
+    const loadWeather = () => {
+      api.get('/companies/me/weather', { _suppressToast: true })
+        .then((r) => { if (alive) setWeather(r.data); })
+        .catch(() => {});
+    };
+    loadWeather();
+    const timer = setInterval(loadWeather, 15 * 60 * 1000);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, [user?.company_id]);
 
   // Universal Flyout State (sotuv, sfa, ombor, moliya, analytics, settings, etc.)
   const [activeFlyout, setActiveFlyout] = useState(null);
@@ -689,6 +717,8 @@ export default function AdminLayout() {
 
   return (
     <div className="flex h-screen bg-slate-50 font-sans overflow-hidden relative">
+      <FairyLightsGarland compact />
+      <WinterSnowOverlay count={58} subtle />
       {/* Mobile Backdrop */}
       {mobileMenuOpen && (
         <div
@@ -707,12 +737,12 @@ export default function AdminLayout() {
         <div className={`flex justify-between items-center ${collapsed ? 'px-2.5 py-1' : 'px-4 py-2'} border-b border-slate-100`}>
           {!collapsed && (
             <Link to={'/admin/sotuv'} className="flex items-center gap-2 min-w-0 overflow-hidden">
-              <ECodeLogo size={40} showText={true} className="shrink-0" textClassName="text-[18px] xl:text-[22px] truncate" />
+              <ECodeLogo size={40} showText={true} festive className="shrink-0" textClassName="text-[18px] xl:text-[22px] truncate" />
             </Link>
           )}
           {collapsed && (
             <Link to={'/admin/sotuv'}>
-              <ECodeIcon size={42} className="scale-90 xl:scale-100" />
+              <ECodeIcon size={42} festive className="scale-90 xl:scale-100" />
             </Link>
           )}
 
@@ -729,6 +759,7 @@ export default function AdminLayout() {
           {navGroups.map((group) => {
             if (!user) return null;
             if (group.feature && !features?.[group.feature]) return null;
+            if (group.hideForWholesale && features?.wholesale_mode) return null;
             // Guruh — kamida bitta havolasi ko'rinsagina (rol + huquq filtri havola darajasida)
             if (!group.links.some((l) => isNavLinkVisible(user, l, features))) return null;
 
@@ -764,7 +795,7 @@ export default function AdminLayout() {
                       setActiveFlyout(null);
                       setMobileMenuOpen(false);
                     }}
-                    className={`flex items-center gap-2.5 px-3 py-2.5 rounded-xl transition-all duration-150 group cursor-pointer ${
+                    className={`relative flex items-center gap-2.5 px-3 py-2.5 rounded-xl transition-all duration-150 group cursor-pointer ${
                       isBlocked
                         ? 'opacity-40 cursor-not-allowed pointer-events-none'
                         : isGroupActive
@@ -773,12 +804,13 @@ export default function AdminLayout() {
                     }`}
                     title={collapsed ? group.label : undefined}
                   >
+                    {!collapsed && <SidebarItemSnowTrim active={isGroupActive} />}
                     <span
                       className={`shrink-0 transition-transform ${
                         collapsed ? 'scale-110' : ''
                       } ${isGroupActive ? 'text-white' : 'text-slate-500 group-hover:text-blue-600'}`}
                     >
-                      {group.icon}
+                      <SnowyNavIcon active={isGroupActive}>{group.icon}</SnowyNavIcon>
                     </span>
 
                     {!collapsed && (
@@ -816,7 +848,7 @@ export default function AdminLayout() {
                       setActiveFlyout(isFlyoutOpen ? null : group.key);
                     }
                   }}
-                  className={`flex items-center gap-2.5 px-3 py-2.5 rounded-xl transition-all duration-150 group cursor-pointer ${
+                  className={`relative flex items-center gap-2.5 px-3 py-2.5 rounded-xl transition-all duration-150 group cursor-pointer ${
                     isGroupActive
                       ? 'bg-blue-600 text-white shadow-md shadow-blue-500/20 font-bold'
                       : isFlyoutOpen
@@ -835,8 +867,9 @@ export default function AdminLayout() {
                     }
                   }}
                 >
+                  {!collapsed && <SidebarItemSnowTrim active={isGroupActive} />}
                   <span className={`shrink-0 transition-transform ${collapsed ? 'scale-110' : ''} ${isGroupActive ? 'text-white' : 'text-slate-500 group-hover:text-blue-600'}`}>
-                    {group.icon}
+                    <SnowyNavIcon active={isGroupActive}>{group.icon}</SnowyNavIcon>
                   </span>
 
                   {!collapsed && (
@@ -1035,7 +1068,51 @@ export default function AdminLayout() {
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2.5">
+            {ROLE_GROUPS.SALES.includes(user?.role) && ordersPending > 0 && (
+              <Link
+                to="/admin/customers?tab=buyurtmalar"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 hover:bg-amber-100 text-xs font-semibold transition-colors"
+                title="Yangi Telegram / Mini App buyurtmalari"
+              >
+                <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" />
+                <span className="hidden sm:inline">Buyurtmalar</span>
+                <span className="px-1.5 py-0.2 rounded bg-amber-600 text-white text-[11px] font-bold tabular-nums">
+                  {ordersPending}
+                </span>
+              </Link>
+            )}
             <BranchSwitcher />
+
+            {/* Bayram tabrigi va kompaniya hududining jonli ob-havosi */}
+            <div
+              className="hidden sm:inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-gradient-to-r from-white via-sky-50/80 to-blue-50/90 border border-sky-200/80 text-xs shadow-2xs"
+              title={
+                weather
+                  ? `${weather.location_label}: ${lang === 'ru' ? weather.label_ru : lang === 'en' ? weather.label_en : weather.label_uz}`
+                  : undefined
+              }
+            >
+              <span className="inline-flex items-center gap-1.5 font-bold text-slate-800 whitespace-nowrap">
+                <FestivePineIcon className="w-4 h-4 shrink-0" />
+                <span>
+                  {lang === 'ru' ? 'С наступающим!' : lang === 'en' ? 'Happy Holidays!' : 'Bayram muborak!'}
+                </span>
+              </span>
+              {weather && (
+                <>
+                  <span className="w-px h-3.5 bg-sky-200" />
+                  <span className="inline-flex items-center gap-1.5 text-slate-700 font-medium whitespace-nowrap">
+                    <span className="text-slate-500 max-w-[130px] truncate">{weather.location_label}</span>
+                    <span className="font-extrabold text-blue-700 tabular-nums">
+                      {weather.temp_c !== null && weather.temp_c !== undefined
+                        ? `${weather.temp_c > 0 ? `+${weather.temp_c}` : weather.temp_c}°C`
+                        : '—'}
+                    </span>
+                    <WeatherVectorIcon code={weather.weather_code} className="w-4 h-4 shrink-0" />
+                  </span>
+                </>
+              )}
+            </div>
 
             <LangSwitcher t={t} lang={lang} setLang={setLang} LANGUAGES={LANGUAGES} />
 

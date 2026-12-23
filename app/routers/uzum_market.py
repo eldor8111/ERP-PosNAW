@@ -21,6 +21,7 @@ from app.models.uzum_market import (
 )
 from app.models.warehouse import Warehouse
 from app.schemas.uzum_market import (
+    UzumAutoSlotIn,
     UzumBindIdentifiersIn,
     UzumConnectionCreateIn,
     UzumConnectionUpdateIn,
@@ -77,6 +78,8 @@ def _conn_out(conn: UzumMarketConnection) -> dict:
         "auto_confirm_orders": conn.auto_confirm_orders,
         "auto_create_sale": bool(getattr(conn, "auto_create_sale", False)),
         "notify_tg_orders": bool(getattr(conn, "notify_tg_orders", True)),
+        "notify_tg_defects": bool(getattr(conn, "notify_tg_defects", True)),
+        "auto_hunt_timeslots": bool(getattr(conn, "auto_hunt_timeslots", True)),
         "shops_cache": conn.shops_cache or [],
         "selected_shop_ids": conn.selected_shop_ids or [],
         "last_sync_at": conn.last_sync_at.isoformat() if conn.last_sync_at else None,
@@ -139,6 +142,8 @@ def create_connection(
         auto_confirm_orders=data.auto_confirm_orders,
         auto_create_sale=data.auto_create_sale,
         notify_tg_orders=data.notify_tg_orders,
+        notify_tg_defects=data.notify_tg_defects,
+        auto_hunt_timeslots=data.auto_hunt_timeslots,
         selected_shop_ids=data.selected_shop_ids,
     )
     db.add(conn)
@@ -193,6 +198,10 @@ def update_connection(
         conn.auto_create_sale = data.auto_create_sale
     if data.notify_tg_orders is not None:
         conn.notify_tg_orders = data.notify_tg_orders
+    if data.notify_tg_defects is not None:
+        conn.notify_tg_defects = data.notify_tg_defects
+    if data.auto_hunt_timeslots is not None:
+        conn.auto_hunt_timeslots = data.auto_hunt_timeslots
     if data.selected_shop_ids is not None:
         conn.selected_shop_ids = [int(s) for s in data.selected_shop_ids]
     db.commit()
@@ -630,9 +639,15 @@ def list_fbs_invoices(
                 "uzum_invoice_id": inv.uzum_invoice_id,
                 "invoice_number": inv.invoice_number,
                 "status": inv.status,
+                "drop_off_uuid": inv.drop_off_uuid,
                 "drop_off_address": inv.drop_off_address,
                 "time_from": inv.time_from,
                 "time_to": inv.time_to,
+                "auto_earlier_slot": bool(getattr(inv, "auto_earlier_slot", False)),
+                "target_before": getattr(inv, "target_before", None),
+                "slot_watch_status": getattr(inv, "slot_watch_status", None),
+                "slot_moved_from": getattr(inv, "slot_moved_from", None),
+                "slot_last_checked_at": inv.slot_last_checked_at.isoformat() if getattr(inv, "slot_last_checked_at", None) else None,
                 "orders_count": inv.orders_count,
                 "orders_accepted_count": inv.orders_accepted_count,
                 "full_price": float(inv.full_price or 0),
@@ -992,6 +1007,46 @@ def update_fbs_invoice_timeslot(
         )
         return {"id": updated.id, "status": updated.status, "time_from": updated.time_from, "time_to": updated.time_to}
     except (UzumApiError, ValueError) as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/invoices/{invoice_id}/auto-slot")
+def toggle_fbs_invoice_auto_slot(
+    invoice_id: int,
+    data: UzumAutoSlotIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(_mgmt),
+):
+    inv = (
+        db.query(UzumMarketFbsInvoice)
+        .filter(UzumMarketFbsInvoice.id == invoice_id, UzumMarketFbsInvoice.company_id == user.company_id)
+        .first()
+    )
+    if not inv:
+        raise HTTPException(status_code=404, detail="Nakladnoy topilmadi")
+    inv.auto_earlier_slot = bool(data.enabled)
+    inv.target_before = data.target_before.strip() if data.target_before else None
+    inv.slot_watch_status = "hunting" if data.enabled else "paused"
+    db.commit()
+    db.refresh(inv)
+    return {
+        "id": inv.id,
+        "auto_earlier_slot": inv.auto_earlier_slot,
+        "slot_watch_status": inv.slot_watch_status,
+        "target_before": inv.target_before,
+    }
+
+
+@router.post("/connections/{conn_id}/hunt-timeslots")
+def run_auto_hunt_timeslots(
+    conn_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(_mgmt),
+):
+    conn = _conn_or_404(db, user, conn_id)
+    try:
+        return svc.hunt_earlier_timeslots_for_connection(db, conn)
+    except UzumApiError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
 

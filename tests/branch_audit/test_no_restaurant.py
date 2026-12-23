@@ -15,6 +15,7 @@ import pytest
 
 from app.core.limiter import limiter
 from app.core.security import create_access_token
+from app.models.agent import Agent
 from app.models.billing import Tariff
 from app.models.company import Company
 from app.models.user import User, UserRole
@@ -36,11 +37,13 @@ def _read(rel):
 
 
 def test_register_is_always_retail(db, client):
+    db.add(Agent(code="T0002", name="Test Agent", phone="998900000002", is_active=True))
+    db.flush()
     phone = "998901119001"
     token = create_access_token({"type": "otp_verified", "phone": phone})
     r = client.post("/api/auth/register", json={
         "company_name": "Korxona", "name": "Ali", "phone": phone, "region": "Toshkent",
-        "district": "Chilonzor", "password": "Parol12345", "otp_verified_token": token,
+        "district": "Chilonzor", "password": "Parol12345", "otp_verified_token": token, "agent_code": "T0002",
         "business_type": "restaurant", "restaurant_format": "fast_food"})
     assert r.status_code == 201, r.text
     c = db.get(Company, db.query(User).filter(User.phone == phone).one().company_id)

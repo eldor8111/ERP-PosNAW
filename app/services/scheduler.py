@@ -934,6 +934,23 @@ async def _scheduler_tick(uz_now: datetime = None) -> None:
 
     await _company_reports_tick(uz_now, today)
 
+    # Avtomatik Telegram reklama qoidalari (Auto-Pilot) + Admin churn eslatmasi
+    db_ads = SessionLocal()
+    try:
+        from app.services.tg_campaign_service import run_auto_ads_tick, run_scheduled_campaigns_tick
+        await run_auto_ads_tick(db_ads, uz_now)
+        await run_scheduled_campaigns_tick(db_ads, datetime.now(timezone.utc).replace(tzinfo=None))
+        from app.admin_tg_bot.ai_qa import notify_churning_customers_tick
+        await notify_churning_customers_tick(db_ads, uz_now)
+    except Exception as e:
+        logger.error("[Scheduler] Auto-ads xatoligi: %s", e)
+        try:
+            db_ads.rollback()
+        except Exception:
+            pass
+    finally:
+        db_ads.close()
+
 
 # ─── Mir-maza buyurtmalarini tortish (alohida sikl) ──────────────────────
 
@@ -1012,15 +1029,23 @@ async def _uzum_market_sync_once() -> None:
                     await asyncio.to_thread(uzum_svc.push_stocks, db_uz, conn)
                 except Exception as e:
                     logger.warning("[Scheduler] Uzum qoldiq yuborish xatosi (conn=%s): %s", conn.id, e)
+            if getattr(conn, "auto_hunt_timeslots", True):
+                try:
+                    await asyncio.to_thread(uzum_svc.hunt_earlier_timeslots_for_connection, db_uz, conn)
+                except Exception as e:
+                    logger.warning("[Scheduler] Uzum avto-taym-slot xatosi (conn=%s): %s", conn.id, e)
 
-            # Har 30 daqiqada vozvrat, FBS nakladnoy va moliyani avtomatik yangilaymiz
+            # Har 30 daqiqada katalog brak nazorati, vozvrat, FBS nakladnoy va moliyani avtomatik yangilaymiz
             if now_ts - _UZUM_HEAVY_SYNC_LAST.get(conn.id, 0.0) >= 1800:
                 _UZUM_HEAVY_SYNC_LAST[conn.id] = now_ts
-                for fn_name, fn_call in (
+                heavy_jobs = [
                     ("sync_returns", lambda c=conn: uzum_svc.sync_returns(db_uz, c)),
                     ("sync_fbs_invoices", lambda c=conn: uzum_svc.sync_fbs_invoices(db_uz, c)),
                     ("sync_finance", lambda c=conn: uzum_svc.sync_finance(db_uz, c, days_back=7)),
-                ):
+                ]
+                if getattr(conn, "notify_tg_defects", True):
+                    heavy_jobs.insert(0, ("sync_catalog_and_automap", lambda c=conn: uzum_svc.sync_catalog_and_automap(db_uz, c)))
+                for fn_name, fn_call in heavy_jobs:
                     try:
                         await asyncio.to_thread(fn_call)
                     except Exception as e:

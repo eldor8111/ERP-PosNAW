@@ -38,6 +38,7 @@ class Customer(Base):
     total_spent = Column(Numeric(14, 2), default=0)
     birth_date = Column(Date, nullable=True)   # R8.4: tug'ilgan kun (restoran tug'ilgan kun chegirmasi)
     receipt_format = Column(String(20), nullable=True, default=None)
+    tg_promo_opt_out = Column(Boolean, nullable=False, default=False, server_default="false")
 
     debt_edited = Column(JSON, nullable=False, server_default='[]', default=list)
 

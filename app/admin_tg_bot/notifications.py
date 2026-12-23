@@ -48,8 +48,8 @@ def prepare_send_with_db(db, company_id: int, notif_type: str, branch_id=None):
 
     # Admin/direktorlar + (yoqilgan bo'lsa) shu filial menejerlari; faqat faol a'zolar (T0.16, T3.16)
     # T4.6: tasdiq so'rovi — admin/director va so'rov filiali menejeri ("finance" qabul qiluvchilari qoidasi)
-    recipients = resolve_recipients(db, company_id, branch_id=branch_id,
-                                    kind="finance" if notif_type in ("approval", "recall") else notif_type)
+    eff_kind = "finance" if notif_type in ("approval", "recall") else ("sale" if notif_type == "order" else notif_type)
+    recipients = resolve_recipients(db, company_id, branch_id=branch_id, kind=eff_kind)
     chat_ids = [u.tg_chat_id for u in recipients]
     if not chat_ids:
         return None
@@ -61,6 +61,14 @@ def approval_keyboard(request_id: int) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[
         InlineKeyboardButton(text="✅ Tasdiqlash", callback_data=f"appr:ok:{request_id}"),
         InlineKeyboardButton(text="❌ Rad etish", callback_data=f"appr:no:{request_id}"),
+    ]])
+
+
+def shop_order_keyboard(order_group_id: str) -> InlineKeyboardMarkup:
+    """Mini App / AI bot buyurtmasini admin botda 1 bosishda tasdiqlash/bekor qilish tugmalari."""
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="✅ Tasdiqlash", callback_data=f"ord:confirm:{order_group_id}"),
+        InlineKeyboardButton(text="❌ Bekor qilish", callback_data=f"ord:cancel:{order_group_id}"),
     ]])
 
 
@@ -133,6 +141,63 @@ async def send_instant_notification(company_id: int, message_text: str, notif_ty
     token, chat_ids = prepared
     # 4096 belgidan uzun xabar bo'laklanadi (T2.10), oluvchilarga parallel
     await send_prepared(token, chat_ids, message_text, reply_markup)
+
+
+def _money(v) -> str:
+    return f"{float(v or 0):,.0f}".replace(",", " ")
+
+
+def _build_shop_order_notification(order_group_id: str, title: str = "Yangi Mini App buyurtma"):
+    """Do'kon / Mini App guruh buyurtmasi uchun (company_id, branch_id, html_msg) tuzadi."""
+    from app.models.customer import Customer
+    from app.models.order import Order
+    from app.models.product import Product
+
+    db = SessionLocal()
+    try:
+        orders = db.query(Order).filter(Order.order_group_id == order_group_id).order_by(Order.id).all()
+        if not orders:
+            return None
+        first = orders[0]
+        cust = db.query(Customer).filter(Customer.id == first.customer_id).first()
+        prod_ids = {o.product_id for o in orders}
+        pnames = {pid: n for pid, n in db.query(Product.id, Product.name).filter(Product.id.in_(prod_ids)).all()} if prod_ids else {}
+        location = describe_location(db, branch_id=first.branch_id)
+        msg = f"🛒 <b>{esc(title)}</b> (№ {first.id})\n"
+        if location:
+            msg += f"{location}\n"
+        if cust:
+            msg += f"👤 Mijoz: <b>{esc(cust.name)}</b> ({esc(first.contact_phone or cust.phone or '-')})\n"
+        if (first.delivery_type or "pickup") == "delivery":
+            msg += f"🚚 Yetkazib berish{': ' + esc(first.delivery_address) if first.delivery_address else ''}\n"
+        else:
+            msg += "🏬 Olib ketish\n"
+        msg += "\n"
+        total = 0.0
+        for o in orders[:12]:
+            line_sum = float(o.total_amount or 0)
+            total += line_sum
+            msg += f"• {esc(pnames.get(o.product_id, 'Mahsulot'))} × {o.quantity} = {_money(line_sum)} UZS\n"
+        if len(orders) > 12:
+            msg += f"• ... yana {len(orders) - 12} ta mahsulot\n"
+        msg += f"\n💰 Jami: <b>{_money(total)} UZS</b>"
+        return first.company_id, first.branch_id, msg
+    finally:
+        db.close()
+
+
+async def notify_shop_order_group(order_group_id: str, title: str = "Yangi Mini App buyurtma"):
+    """Mini App buyurtmasi tushganda admin botga 1 bosishda tasdiqlash tugmasi bilan xabar yuboradi."""
+    try:
+        built = await asyncio.to_thread(_build_shop_order_notification, order_group_id, title)
+        if not built:
+            return
+        company_id, branch_id, msg = built
+        await send_instant_notification(
+            company_id, msg, "order", branch_id, reply_markup=shop_order_keyboard(order_group_id)
+        )
+    except Exception as e:
+        logger.error("Mini App buyurtma xabarini yuborib bo'lmadi (%s): %s", order_group_id, e)
 
 
 def _build_sale_notification(sale_id: int):
