@@ -1753,7 +1753,7 @@ def export_scale_products(
 ):
     """T3.12: tarozi fayllari (Shtrix-M, TMA, Rongta) uchun kg/g mahsulotlar — sahifalashsiz,
     ixtiyoriy filial kesimida. Filial berilmasa va xodim filialga biriktirilgan bo'lsa, o'z filiali majburlanadi."""
-    from sqlalchemy import exists
+    from sqlalchemy import exists, or_
     from app.models.branch import Branch
     from app.models.warehouse import Warehouse
 
@@ -1785,7 +1785,20 @@ def export_scale_products(
         cond = [StockLevel.product_id == Product.id, StockLevel.warehouse_id.in_(wh_q.scalar_subquery())]
         if only_in_stock:
             cond.append(StockLevel.quantity > 0)
-        q = q.filter(exists().where(*cond))
+        in_scope = exists().where(*cond)
+        if only_in_stock:
+            q = q.filter(in_scope)
+        else:
+            # Hali hech bir omborga kirim qilinmagan (qoldiq yozuvi yo'q) tovar ham filial tarozisiga chiqadi —
+            # u hamma filial katalogida bor. Faqat boshqa filialga kirim qilingan tovar chiqmaydi.
+            # Filialda "Faqat shu filial tovarlari" yoqilgan bo'lsa — faqat shu filialga kirim qilinganlar.
+            # (Avval qoldiq yozuvi shart edi: OZOD MARKET da 380 ta kg tovardan 177 tasi chiqardi.)
+            from app.services.branch_products import own_products_condition
+            never_stocked = ~exists().where(StockLevel.product_id == Product.id)
+            if own_products_condition(db, current_user.company_id, scope) is not None:
+                q = q.filter(in_scope)
+            else:
+                q = q.filter(or_(in_scope, never_stocked))
 
     rows = q.order_by(Product.plu_code.asc().nulls_last(), Product.id.asc()).all()
     return [

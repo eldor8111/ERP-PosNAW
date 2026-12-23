@@ -231,30 +231,34 @@ def test_export_scale_branch_cut(db, mk, client):
     p1 = _prod(db, c, plu=1, name='Faqat 1-filial')
     p2 = _prod(db, c, plu=2, name='Faqat 2-filial')
     p12 = _prod(db, c, plu=3, name='Ikkalasida')
-    _prod(db, c, plu=4, name='Qoldiqsiz')
+    p0 = _prod(db, c, plu=4, name='Qoldiqsiz')   # hali hech qayerga kirim qilinmagan — hamma filial katalogida
     _stock(db, p1, w1, 5)
     _stock(db, p2, w2, 7)
     _stock(db, p12, w1, 1)
     _stock(db, p12, w2, 1)
     client.login(u)
     ids = lambda **params: sorted(x['id'] for x in client.get('/api/products/export/scale', params=params).json())
-    assert ids(branch_id=b1.id) == sorted([p1.id, p12.id])
-    assert ids(branch_id=b2.id) == sorted([p2.id, p12.id])
+    assert ids(branch_id=b1.id) == sorted([p1.id, p12.id, p0.id])
+    assert ids(branch_id=b2.id) == sorted([p2.id, p12.id, p0.id])
     assert len(ids()) == 4                                  # filialsiz — butun katalog
+    # "Faqat shu filial tovarlari" yoqilgan filialda — faqat shu filialga kirim qilinganlar
+    b1.own_products_only = True
+    db.flush()
+    assert ids(branch_id=b1.id) == sorted([p1.id, p12.id])
 
 
 def test_export_scale_only_in_stock(db, mk, client):
     c, b, w, u = mk.tenant()
     full = _prod(db, c, plu=1)
     empty = _prod(db, c, plu=2)
-    _prod(db, c, plu=3)
+    never = _prod(db, c, plu=3)
     _stock(db, full, w, 3)
     _stock(db, empty, w, 0)
     client.login(u)
     r = client.get('/api/products/export/scale', params={'branch_id': b.id, 'only_in_stock': True})
     assert [x['id'] for x in r.json()] == [full.id]
     r = client.get('/api/products/export/scale', params={'branch_id': b.id})
-    assert sorted(x['id'] for x in r.json()) == sorted([full.id, empty.id])
+    assert sorted(x['id'] for x in r.json()) == sorted([full.id, empty.id, never.id])
     r = client.get('/api/products/export/scale', params={'only_in_stock': True})
     assert [x['id'] for x in r.json()] == [full.id]
 
