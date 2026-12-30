@@ -24,6 +24,17 @@ const sumInto = (acc, m) => {
   for (const [c, v] of Object.entries(m || {})) acc[c] = (acc[c] || 0) + Number(v || 0)
   return acc
 }
+// Mijozning barcha sotuvlari: server bir so'rovda ko'pi bilan 200 ta beradi, qolgan sahifalar parallel olinadi
+const SALES_PAGE = 200
+const fetchAllSales = async (customerId, params = {}) => {
+  const page = (skip) => api.get('/sales/', { params: { ...params, customer_id: customerId, skip, limit: SALES_PAGE, with_total: true } }).then(r => r.data)
+  const first = await page(0)
+  const skips = []
+  for (let skip = SALES_PAGE; skip < first.total; skip += SALES_PAGE) skips.push(skip)
+  const rest = await Promise.all(skips.map(page))
+  // Yuklash paytida yangi sotuv kirsa sahifalar suriladi: takror qatorlar id bo'yicha tushib qoladi
+  return [...new Map([first, ...rest].flatMap(p => p.items).map(s => [s.id, s])).values()]
+}
 const fmtDate = (d) => d ? new Date(d).toLocaleString('uz-UZ', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'
 
 const TIER_STYLES = {
@@ -183,6 +194,7 @@ export default function CustomerDetail() {
   const [history, setHistory] = useState([])
   const [loading, setLoading] = useState(true)
   const [loadingTab, setLoadingTab] = useState(false)
+  const [loadingSales, setLoadingSales] = useState(false)
   const [salesData, setSalesData] = useState([])
   const [currencies, setCurrencies] = useState([])
   const [income, setIncome] = useState([])
@@ -202,9 +214,6 @@ export default function CustomerDetail() {
     api.get('/finance/payments/income', { params: { customer_id: customerId }, _suppressToast: true })
       .then(r => setIncome(r.data.items))
       .catch(() => setIncome([]))
-    api.get('/sales/', { params: { customer_id: customerId }, _suppressToast: true })
-      .then(r => setSalesData(r.data))
-      .catch(() => setSalesData([]))
     api.get('/currencies', { _suppressToast: true }).then(r => setCurrencies(r.data)).catch(() => { })
     api.get('/inventory/warehouses', { _suppressToast: true }).then(r => setWarehouses(r.data)).catch(() => { })
     api.get('/finance/wallets', { _suppressToast: true }).then(r => setWallets(r.data)).catch(() => { })
@@ -225,13 +234,14 @@ export default function CustomerDetail() {
   }
 
   const loadSales = useCallback(async () => {
-    setLoadingTab(true)
+    setLoadingSales(true)
     try {
-      const { data } = await api.get(`/sales/`, { params: { customer_id: customerId }, _suppressToast: true })
+      const data = await fetchAllSales(customerId)
+      setSalesData(data)
       setSales(data.filter(s => s.status !== 'refunded' && s.status !== 'cancelled'))
       setReturns(data.filter(s => s.status === 'refunded' || s.status === 'partial_refund'))
-    } finally {
-      setLoadingTab(false)
+    } catch { /* xato xabarini axios ko'rsatadi */ } finally {
+      setLoadingSales(false)
     }
   }, [customerId])
 
@@ -247,7 +257,6 @@ export default function CustomerDetail() {
 
   const reloadAll = useCallback(() => {
     api.get(`/customers/${customerId}/stats`, { _suppressToast: true }).then(r => setStats(r.data))
-    api.get('/sales/', { params: { customer_id: customerId, limit: 200 }, _suppressToast: true }).then(r => setSalesData(r.data))
     loadSales()
     loadHistory()
   }, [customerId, loadSales, loadHistory])
@@ -474,7 +483,7 @@ export default function CustomerDetail() {
 
           {/* SOTUVLAR TAB */}
           {tab === 'sotuvlar' && (
-            <SalesTable rows={sales} customerId={customerId} stats={stats} salesData={salesData} loading={loadingTab} onRefresh={reloadAll} />
+            <SalesTable rows={sales} customerId={customerId} salesData={salesData} loading={loadingSales} onRefresh={reloadAll} />
           )}
 
           {/* QAYTARISHLAR TAB */}
@@ -491,7 +500,7 @@ export default function CustomerDetail() {
                   {t('customerDetail.newReturn')}
                 </button>
               </div>
-              <ReturnsTable rows={returns} loading={loadingTab} />
+              <ReturnsTable rows={returns} loading={loadingSales} />
               {returnModal && (
                 <CustomerReturnModal
                   customerId={customerId}
@@ -516,7 +525,7 @@ export default function CustomerDetail() {
 
           {/* AKT SVERKA TAB */}
           {tab === 'akt' && (
-            <AktSverka stats={{ ...stats, debt_balance: dynamicBalance }} sales={sales} history={history} loading={loadingTab} onRefresh={reloadAll} />
+            <AktSverka stats={{ ...stats, debt_balance: dynamicBalance }} sales={sales} history={history} loading={loadingTab || loadingSales} onRefresh={reloadAll} />
           )}
 
           {tab === 'kirim_tolovlar' && (
@@ -527,7 +536,7 @@ export default function CustomerDetail() {
     </div>
   )
 }
-function SalesTable({ rows, customerId, stats, salesData, loading, onRefresh, emptyText }) {
+function SalesTable({ rows, customerId, salesData, loading, onRefresh, emptyText }) {
   const { t } = useLang();
 
   // 1. BARCHA HOOKLAR ENG TEPADA BO'LISHI SHART
@@ -536,31 +545,19 @@ function SalesTable({ rows, customerId, stats, salesData, loading, onRefresh, em
   const [selectedEmployee, setSelectedEmployee] = useState('all');
   const [credit, setCredit] = useState('');   // '' | 'sold' (qarzga sotilgan) | 'unpaid' (yopilmagan qarz)
 
-  // salesData faqat oxirgi sotuvlar sahifasi; filtr yoqilganda mos sotuvlarning hammasi serverdan olinadi
-  const filterOn = !!(credit || fromDate || toDate || selectedEmployee !== 'all');
-  const [found, setFound] = useState(null);
+  // salesData: mijozning barcha sotuvlari. Qarz filtri serverda (to'lanmagan qoldiq valyuta kursi bilan hisoblanadi)
+  const [creditResult, setCreditResult] = useState(null);
   useEffect(() => {
-    if (!filterOn) { setFound(null); return undefined; }
+    if (!credit) return undefined;
     let stale = false;
-    setFound(null);
-    (async () => {
-      const all = [];
-      try {
-        for (let skip = 0; ; skip += 200) {
-          const { data } = await api.get('/sales/', { params: {
-            customer_id: customerId, skip, limit: 200,
-            credit: credit || undefined, date_from: fromDate || undefined, date_to: toDate || undefined,
-          } });
-          if (stale) return;
-          all.push(...data);
-          if (data.length < 200) break;
-        }
-        setFound(all);
-      } catch { /* xato xabarini axios ko'rsatadi */ }
-    })();
+    fetchAllSales(customerId, { credit })
+      .then(all => { if (!stale) setCreditResult({ credit, salesData, all }); })
+      .catch(() => { /* xato xabarini axios ko'rsatadi */ });
     return () => { stale = true; };
-  }, [filterOn, credit, fromDate, toDate, customerId, salesData]);
-  const searching = filterOn && !found;
+  }, [credit, customerId, salesData]);
+  // Natija faqat o'zi so'ralgan filtr va ro'yxat uchun yaroqli
+  const found = credit && creditResult?.credit === credit && creditResult.salesData === salesData ? creditResult.all : null;
+  const searching = !!credit && !found;
 
   const [openSaleDetailModal, setOpenSaleDetailModal] = useState(false);
   const [saleDetailData, setSaleDetailData] = useState(null);
@@ -582,6 +579,7 @@ function SalesTable({ rows, customerId, stats, salesData, loading, onRefresh, em
 
   // Filtrlar o'zgarganda 1-sahifaga qaytish
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setPage(1);
   }, [fromDate, toDate, selectedEmployee, credit, limit]);
 
@@ -592,10 +590,8 @@ function SalesTable({ rows, customerId, stats, salesData, loading, onRefresh, em
   // 3. ASOSIY MANTIQ
   const filteredByEmployee = [];
 
-  // Ma'lumotlarni ham mijoz bo'yicha, ham sana bo'yicha filtrlash
-  const filtered_sales = found || salesData.filter(i => {
-    if (i.customer_name !== stats.name) return false;
-
+  // Sana bo'yicha filtrlash
+  const filtered_sales = (found || salesData).filter(i => {
     if (fromDate || toDate) {
       const itemDate = new Date(i.created_at);
 

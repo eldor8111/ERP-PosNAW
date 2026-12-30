@@ -667,7 +667,7 @@ def list_sales(
     response.headers["X-Total-Count"] = str(total)
     rows = (
         q.options(joinedload(Sale.cashier), joinedload(Sale.customer), joinedload(Sale.currency), joinedload(Sale.branch), joinedload(Sale.wallet))
-        .order_by(Sale.created_at.desc()).offset(skip).limit(limit).all()
+        .order_by(Sale.created_at.desc(), Sale.id.desc()).offset(skip).limit(limit).all()
     )
 
     from app.models.sale_delivery import SaleDelivery
