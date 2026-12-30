@@ -112,6 +112,20 @@ const Reports = (() => {
   const CARD_F = ['paid_card', 'paid_uzcard', 'paid_humo'], CARD_T = ['card', 'uzcard', 'humo'];
   const ONLINE_F = ['paid_click', 'paid_payme', 'paid_uzum'], ONLINE_T = ['click', 'payme', 'uzum'];
 
+  // Hisobotga kiradigan sotuvlar: yakunlangan va qisman qaytarilgan. Qisman qaytarilganda summa va to'lovlar
+  // serverdagi sof summaga (qaytarilgani ayirilgan) moslab kamaytiriladi
+  function countable(sales) {
+    return sales.filter(s => s.status === 'completed' || s.status === 'partial_refund').map(s => {
+      const total = Number(s.total_amount) || 0;
+      const net = s.status === 'partial_refund' && s.currency_breakdown && s.currency_breakdown.sold
+        ? Number(s.currency_breakdown.sold[s.currency_code || 'UZS']) : NaN;
+      if (!(net >= 0) || !(total > 0)) return s;
+      const k = net / total, r = { ...s, total_amount: net, paid_amount: (Number(s.paid_amount) || 0) * k };
+      [...CASH_F, ...CARD_F, ...ONLINE_F].forEach(f => { if (s[f] != null) r[f] = (Number(s[f]) || 0) * k; });
+      return r;
+    });
+  }
+
   async function load() {
     const today = (new Date(Date.now() - new Date().getTimezoneOffset() * 60000)).toISOString().split('T')[0];
     const from  = document.getElementById('rep-from')?.value || today;
@@ -133,7 +147,7 @@ const Reports = (() => {
 
     try {
       const sales = await getSales(from, to);
-      const done  = sales.filter(s => s.status === 'completed');
+      const done  = countable(sales);
       const total = done.reduce((s, x) => s + (x.total_amount || 0), 0);
       const cash  = done.reduce((s, x) => s + paidOf(x, CASH_F, CASH_T), 0);
       const card  = done.reduce((s, x) => s + paidOf(x, CARD_F, CARD_T), 0);
@@ -181,7 +195,7 @@ const Reports = (() => {
       }
 
       const sales = resp;
-      const done  = sales.filter(s => s.status === 'completed');
+      const done  = countable(sales);
       const total = done.reduce((s, x) => s + (x.total_amount || 0), 0);
       const cash  = done.reduce((s, x) => s + paidOf(x, CASH_F, CASH_T), 0);
       const card  = done.reduce((s, x) => s + paidOf(x, CARD_F, CARD_T), 0);
@@ -242,5 +256,5 @@ const Reports = (() => {
     if (el2) el2.value = today;
   }
 
-  return { load, initDates };
+  return { countable, load, initDates };
 })();
