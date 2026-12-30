@@ -2499,6 +2499,8 @@ export default {
   'customerDetail.newReturn': 'Yangi qaytarish',
   'customerDetail.noSales': 'Sotuvlar yo\'q',
   'customerDetail.all': 'Barchasi',
+  'customerDetail.creditSold': 'Qarzga sotilgan',
+  'customerDetail.creditUnpaid': 'To\'lanmagan qarz',
   'customerDetail.fromLabel': 'dan',
   'customerDetail.toLabel': 'gacha',
   'customerDetail.noDataForStatus': 'Ushbu holat bo\'yicha ma\'lumot topilmadi',

@@ -2501,6 +2501,8 @@ export default {
   'customerDetail.newReturn': 'Новый возврат',
   'customerDetail.noSales': 'Продаж нет',
   'customerDetail.all': 'Все',
+  'customerDetail.creditSold': 'Продано в долг',
+  'customerDetail.creditUnpaid': 'Непогашенный долг',
   'customerDetail.fromLabel': 'с',
   'customerDetail.toLabel': 'по',
   'customerDetail.noDataForStatus': 'По данному статусу информация не найдена',

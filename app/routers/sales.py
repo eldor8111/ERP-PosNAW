@@ -16,7 +16,7 @@ from app.config import settings
 from app.database import get_db
 from app.models.company import Company
 from app.models.customer import Customer
-from app.models.sale import Sale, SaleItem, SaleStatus
+from app.models.sale import PaymentType, Sale, SaleItem, SaleStatus
 from app.models.user import User, UserRole
 from app.models.warehouse import Warehouse
 from app.schemas.sale import SaleCreate, SaleItemOut, SaleListOut, SaleOut, SaleUpdate, SaleReturnRequest, SaleBulkCreate, SaleFiscalUpdate, SalePage, SaleAssignCustomer, SalePrescriptionOut
@@ -605,6 +605,8 @@ def list_sales(
         date_today: Optional[bool] = Query(None, description="Faqat bugungi sotuvlar"),
         status: Optional[SaleStatus] = Query(None),
         search: Optional[str] = Query(None, description="Sotuv raqami yoki mijoz nomi bo'yicha qidiruv"),
+        credit: Optional[str] = Query(None, pattern="^(sold|unpaid)$",
+                                      description="sold: qarzga (to'liq yoki qisman) sotilgan; unpaid: qarzi hali yopilmagan"),
         with_total: bool = Query(False, description="true bo'lsa {items, total} shaklida qaytaradi"),
         skip: int = Query(0, ge=0),
         limit: int = Query(50, ge=1, le=200),
@@ -651,6 +653,16 @@ def list_sales(
                 CustomerQ.name.ilike(f"%{search}%"),
             )
         )
+    if credit:
+        from sqlalchemy import String, cast
+        from app.utils.report_utils import sale_rate
+        unpaid = Sale.total_amount - Sale.paid_amount * sale_rate() > 0.01
+        if credit == "sold":
+            # To'lov turi "naqd" bo'lsa ham bir qismi qarzga berilgan bo'lishi mumkin: debt_amounts sotuv paytidagi
+            # qarzni saqlaydi va to'lovda o'zgarmaydi. {"UZS": 0.0} qarz emas: matnda 1-9 raqami bo'lsa summa bor.
+            unpaid = or_(Sale.payment_type == PaymentType.debt, unpaid,
+                         cast(Sale.debt_amounts, String).regexp_match("[1-9]"))
+        q = q.filter(Sale.status != SaleStatus.refunded, unpaid)
     total = q.count()
     response.headers["X-Total-Count"] = str(total)
     rows = (

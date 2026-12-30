@@ -2382,6 +2382,8 @@ export default {
   'customerDetail.newReturn': 'New return',
   'customerDetail.noSales': 'No sales',
   'customerDetail.all': 'All',
+  'customerDetail.creditSold': 'Sold on credit',
+  'customerDetail.creditUnpaid': 'Unpaid debt',
   'customerDetail.fromLabel': 'From',
   'customerDetail.toLabel': 'To',
   'customerDetail.noDataForStatus': 'No data found for this status',

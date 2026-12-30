@@ -474,7 +474,7 @@ export default function CustomerDetail() {
 
           {/* SOTUVLAR TAB */}
           {tab === 'sotuvlar' && (
-            <SalesTable rows={sales} stats={stats} salesData={salesData} loading={loadingTab} onRefresh={reloadAll} />
+            <SalesTable rows={sales} customerId={customerId} stats={stats} salesData={salesData} loading={loadingTab} onRefresh={reloadAll} />
           )}
 
           {/* QAYTARISHLAR TAB */}
@@ -527,13 +527,40 @@ export default function CustomerDetail() {
     </div>
   )
 }
-function SalesTable({ rows, stats, salesData, loading, onRefresh, emptyText }) {
+function SalesTable({ rows, customerId, stats, salesData, loading, onRefresh, emptyText }) {
   const { t } = useLang();
 
   // 1. BARCHA HOOKLAR ENG TEPADA BO'LISHI SHART
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
   const [selectedEmployee, setSelectedEmployee] = useState('all');
+  const [credit, setCredit] = useState('');   // '' | 'sold' (qarzga sotilgan) | 'unpaid' (yopilmagan qarz)
+
+  // salesData faqat oxirgi sotuvlar sahifasi; filtr yoqilganda mos sotuvlarning hammasi serverdan olinadi
+  const filterOn = !!(credit || fromDate || toDate || selectedEmployee !== 'all');
+  const [found, setFound] = useState(null);
+  useEffect(() => {
+    if (!filterOn) { setFound(null); return undefined; }
+    let stale = false;
+    setFound(null);
+    (async () => {
+      const all = [];
+      try {
+        for (let skip = 0; ; skip += 200) {
+          const { data } = await api.get('/sales/', { params: {
+            customer_id: customerId, skip, limit: 200,
+            credit: credit || undefined, date_from: fromDate || undefined, date_to: toDate || undefined,
+          } });
+          if (stale) return;
+          all.push(...data);
+          if (data.length < 200) break;
+        }
+        setFound(all);
+      } catch { /* xato xabarini axios ko'rsatadi */ }
+    })();
+    return () => { stale = true; };
+  }, [filterOn, credit, fromDate, toDate, customerId, salesData]);
+  const searching = filterOn && !found;
 
   const [openSaleDetailModal, setOpenSaleDetailModal] = useState(false);
   const [saleDetailData, setSaleDetailData] = useState(null);
@@ -556,7 +583,7 @@ function SalesTable({ rows, stats, salesData, loading, onRefresh, emptyText }) {
   // Filtrlar o'zgarganda 1-sahifaga qaytish
   useEffect(() => {
     setPage(1);
-  }, [fromDate, toDate, selectedEmployee, limit]);
+  }, [fromDate, toDate, selectedEmployee, credit, limit]);
 
   // 2. HOOKLARDAN KEYINGI ERTA QAYTISHLAR (Early returns)
   if (loading) return <LoadingSpinner />
@@ -566,7 +593,7 @@ function SalesTable({ rows, stats, salesData, loading, onRefresh, emptyText }) {
   const filteredByEmployee = [];
 
   // Ma'lumotlarni ham mijoz bo'yicha, ham sana bo'yicha filtrlash
-  const filtered_sales = salesData.filter(i => {
+  const filtered_sales = found || salesData.filter(i => {
     if (i.customer_name !== stats.name) return false;
 
     if (fromDate || toDate) {
@@ -607,6 +634,21 @@ function SalesTable({ rows, stats, salesData, loading, onRefresh, emptyText }) {
   return (
     <div>
       <div className="flex justify-end mb-4 gap-1 flex-wrap xl:gap-3 sm:-mt-2">
+        {/* Qarz filtri */}
+        <div className="flex items-center border px-3 border-slate-200 rounded-md gap-2 bg-white">
+          <label htmlFor="credit" className='text-sm xl:text-md text-slate-600'>{t('admin.dict.debt')}</label>
+          <select
+            id="credit"
+            value={credit}
+            onChange={(e) => setCredit(e.target.value)}
+            className='cursor-pointer py-1.5 xl:py-2 border-l border-slate-200 pl-2 outline-none bg-transparent'
+          >
+            <option value="">{t('customerDetail.all')}</option>
+            <option value="sold">{t('customerDetail.creditSold')}</option>
+            <option value="unpaid">{t('customerDetail.creditUnpaid')}</option>
+          </select>
+        </div>
+
         {/* Xodim filtrlari */}
         <div className="flex items-center border px-3 border-slate-200 rounded-md gap-2 bg-white">
           <label htmlFor="employee" className='text-sm xl:text-md text-slate-600'>{t('admin.dict.employee')}</label>
@@ -658,7 +700,7 @@ function SalesTable({ rows, stats, salesData, loading, onRefresh, emptyText }) {
       </div>
 
       {/* Table Konteyneri */}
-      <div className="flex bg-white rounded-2xl flex-col h-full border border-slate-100 shadow-sm">
+      <div aria-busy={searching} className={`flex bg-white rounded-2xl flex-col h-full border border-slate-100 shadow-sm transition-opacity ${searching ? 'opacity-40 pointer-events-none' : ''}`}>
         <div className="w-full overflow-x-auto table-fixed scrollbar-thin scrollbar-thumb-slate-200 rounded-t-2xl overflow-hidden">
           <table className="min-w-[1200px] w-full text-sm">
             <thead>
@@ -705,6 +747,10 @@ function SalesTable({ rows, stats, salesData, loading, onRefresh, emptyText }) {
                         <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${PAY_STYLES[s.payment_type] || ''}`}>
                           {PAY_LABEL_KEYS[s.payment_type] ? t(PAY_LABEL_KEYS[s.payment_type]) : s.payment_type}
                         </span>
+                        {/* payment_type faqat to'langan qism turini saqlaydi; qarzga berilgan qismi alohida belgi */}
+                        {s.payment_type !== 'debt' && curEntries(s.debt_amounts).length > 0 && (
+                          <span className={`ml-1 px-2 py-0.5 rounded-full text-xs font-semibold whitespace-nowrap ${PAY_STYLES.debt}`}>{t('common.debt')}: {fmtMulti(s.debt_amounts)}</span>
+                        )}
                       </td>
                       <td className="px-4 py-4 text-left font-semibold text-slate-800">{cb ? fmtMulti(cb.sold) : `${fmt(s.total_amount)} ${currSign}`}</td>
                       <td className="px-4 py-4 text-left text-emerald-600 font-medium">{cb ? fmtMulti(cb.paid) : `${fmt(s.paid_amount)} ${currSign}`}</td>
