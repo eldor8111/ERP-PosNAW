@@ -621,6 +621,10 @@ export default {
 
   // === ROLES ===
   'role.admin': 'Admin',
+  'role.warehouse': 'Warehouse keeper',
+  'role.courier': 'Courier',
+  'role.agent': 'Agent',
+  'role.marketplace_agent': 'Marketplace agent',
   'role.cashier': 'Cashier',
   'role.manager': 'Manager',
   'role.director': 'Director',
@@ -2019,7 +2023,7 @@ export default {
   'shift.cashDifference': 'Cash difference',
   'shift.handoverSameWallet': 'This is the cashier\'s own register: no money is moved',
   'shift.handoverCapped': 'The transferred amount is capped by the register\'s actual balance',
-  'shift.noHandoverWallets': 'No suitable register found',
+  'shift.noHandoverWallets': 'No other register to hand the money over to',
   'shift.expectedCashBalance': 'Expected cash balance',
   'shift.handOverCash': 'Hand over cash (Register)',
   'shift.handOverTerminal': 'Hand over terminal funds (Bank)',

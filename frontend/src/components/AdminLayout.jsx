@@ -556,7 +556,7 @@ export default function AdminLayout() {
   const handleFlyoutLeave = useCallback(() => {
     flyoutTimeout.current = setTimeout(() => {
       setActiveFlyout(null);
-    }, 180);
+    }, 350);
   }, []);
 
   const SETTINGS_MENU_GROUPS = useMemo(() => getSettingsMenuGroups(t), [t]);
@@ -769,6 +769,7 @@ export default function AdminLayout() {
                   ? location.pathname === group.path.split('?')[0] && location.search.includes(group.path.split('?')[1])
                   : location.pathname === group.path || location.pathname.startsWith(group.path + '/') || (group.path === '/admin/purchases' && location.pathname.startsWith('/admin/suppliers')))
               : group.links?.some((l) => {
+                  if (group.isSettings && l.path.startsWith('/admin/settings')) return false;   // quyidagi shartda: xodimlar/rollar o'z guruhida yonadi
                   if (l.path.includes('?')) {
                     const [pathPart, queryPart] = l.path.split('?');
                     return location.pathname === pathPart && location.search.includes(queryPart);

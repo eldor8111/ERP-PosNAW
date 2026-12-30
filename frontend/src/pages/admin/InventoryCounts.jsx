@@ -423,7 +423,7 @@ function ReviziyaCreateView({ onBack, onSaved }) {
     if (!cart.length) { setErr(t('inventoryCount.addAtLeastOneProduct')); return; }
     setSaving(true); setErr('');
     try {
-      // bitta so'rov, bitta tranzaksiya (yaratish + boshlash + qatorlar + yakunlash): internet uzilsa ochiq revizya qolmaydi
+      // bitta so'rov, bitta tranzaksiya (yaratish + boshlash + qatorlar + yakunlash): internet uzilsa ochiq reviziya qolmaydi
       await api.post('/inventory-counts/quick', {
         warehouse_id: Number(form.warehouse_id),
         note: form.note || null,

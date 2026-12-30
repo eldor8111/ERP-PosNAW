@@ -113,6 +113,11 @@ function Badge({ meta, val }) {
   const m = meta[val] || { l: val, c: 'bg-slate-100 text-slate-600' };
   return <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold ${m.c}`}>{t(m.l) || m.l}</span>;
 }
+// Serverdagi texnik izohni ("payment:debt. summa:23000.00.") o'qiladigan ko'rinishga keltiradi
+const returnNote = (reason, t) => String(reason || '')
+  .replace(/payment:(\w+)/, (_, p) => { const l = t(`pay.${p}`); return l && l !== `pay.${p}` ? l : p; })
+  .replace(/summa:(\d+(?:\.\d+)?)/, (_, n) => `${fmt(Number(n))} ${t('common.sum')}`);
+
 const ic = 'border border-slate-200 rounded-xl px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white transition-colors hover:border-slate-300';
 function Btn({ v = 'primary', sm, children, ...p }) {
   const { t } = useLang();
@@ -460,6 +465,17 @@ function QaytarishCreateView({ products, type, onBack, suppliers, warehouses, ed
     setSel(null); setQty('1'); setCost(''); setErr(''); setBatchId('');
   };
 
+  // To'lov oynasi: standart holat "debt" bo'lib qolsa ro'yxatda "Naqd" ko'rinib, aslida qarz kamaytirilardi
+  const openPay = () => {
+    setErr('');
+    setForm(f => ({
+      ...f,
+      payment_type: f.payment_type === 'debt' ? 'cash' : f.payment_type,
+      wallet_id: f.wallet_id || (wallets.length === 1 ? String(wallets[0].id) : ''),
+    }));
+    setShowPay(true);
+  };
+
   const save = async (overridePayType) => {
     const pType = typeof overridePayType === 'string' ? overridePayType : form.payment_type;
     if (!items.length) { setErr(t('ops.addProduct')); return; }
@@ -603,7 +619,7 @@ function QaytarishCreateView({ products, type, onBack, suppliers, warehouses, ed
               <div className="grid grid-cols-2 gap-3">
                 <Lbl t={t('ops.returnQty') || "Qaytarish miqdori"}>
                   <div className="flex gap-2 items-center">
-                    <input type="number" min="0.001" step="any" value={qty} onChange={e => setQty(e.target.value)} className={`flex-1 ${ic} text-center font-bold`} />
+                    <input type="number" min="0.001" step="any" value={qty} onChange={e => setQty(e.target.value)} className={`flex-1 min-w-0 ${ic} text-center font-bold`} />
                   </div>
                 </Lbl>
                 <Lbl t={t('ops.returnPrice')}>
@@ -697,7 +713,7 @@ function QaytarishCreateView({ products, type, onBack, suppliers, warehouses, ed
             <svg className="w-4 h-4 inline mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>
             {t('ops.closeOnDebt')}
           </Btn>
-          <button disabled={saving || !items.length} onClick={() => { setErr(''); setShowPay(true); }}
+          <button disabled={saving || !items.length} onClick={openPay}
             className="inline-flex items-center gap-2.5 px-6 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl font-bold text-sm transition-all shadow-md shadow-blue-200 active:scale-95">
             <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z" /></svg>
             {t('ops.goToPayment')}
@@ -757,6 +773,8 @@ function QaytarishCreateView({ products, type, onBack, suppliers, warehouses, ed
                   </select>
                 </div>
               )}
+
+              {err && <div className="text-red-500 text-sm font-medium">{err}</div>}
 
               <div className="flex gap-3 pt-2">
                 <Btn v="ghost" onClick={() => setShowPay(false)}>{t('admin.dict.cancel')}</Btn>
@@ -879,7 +897,7 @@ function QaytarishlarTab({ products, suppliers, warehouses }) {
                   <td className="px-5 py-3.5 font-semibold">{r.product_name}</td>
                   <td className="px-5 py-3.5 text-center text-red-500 font-bold">{fmt(r.quantity)}</td>
                   <td className="px-5 py-3.5 text-slate-500 text-xs whitespace-nowrap">{r.warehouse_name || '—'}</td>
-                  <td className="px-5 py-3.5 text-slate-500 text-xs">{r.reason}</td>
+                  <td className="px-5 py-3.5 text-slate-500 text-xs">{returnNote(r.reason, t)}</td>
                   <td className="px-5 py-4 text-slate-700 text-sm">
                     {voided ? (
                       <span className="inline-block px-2 py-0.5 text-xs font-semibold rounded-sm bg-slate-100 text-slate-500">Bekor qilingan</span>

@@ -2026,6 +2026,20 @@ export default function UlgurjiSotuv() {
   const saleDisc = useMemo(() => discType === 'pct' ? subtotal * (parseN(discVal) / 100) : parseN(discVal), [discType, discVal, subtotal]);
   const total = useMemo(() => Math.max(0, subtotal - saleDisc), [subtotal, saleDisc]);
 
+  // To'lanadigan summa valyutalar bo'yicha: sotuv chegirmasi (so'mda) avval so'mdan, ortgani boshqa valyutalardan ayriladi
+  const payableByCurrency = useMemo(() => {
+    const rest = { ...totalsByCurrency };
+    let disc = saleDisc;
+    for (const c of Object.keys(rest).sort((a, b) => (b === 'UZS') - (a === 'UZS'))) {
+      if (disc <= 0) break;
+      const rate = getRate(c);
+      const cut = Math.min(rest[c], disc / rate);
+      rest[c] -= cut;
+      disc -= cut * rate;
+    }
+    return rest;
+  }, [totalsByCurrency, saleDisc, currencies]);   // eslint-disable-line react-hooks/exhaustive-deps
+
   const getPaidUZS = (paymentList) => {
     return paymentList.reduce((s, p) => {
       const rate = getRate(p.currency || 'UZS');
@@ -2090,9 +2104,9 @@ export default function UlgurjiSotuv() {
 
       if (overridePayType === 'debt' && pPaid === 0) {
         // To'liq qarzga berilsa (qarz tugmasi orqali)
-        Object.assign(actualDebts, totalsByCurrency);
+        Object.assign(actualDebts, payableByCurrency);
       } else {
-        const remain = { ...totalsByCurrency };
+        const remain = { ...payableByCurrency };
         let overpaidUZS = 0;
 
         // 1. To'lovlarni mos valyutadan ayiramiz
@@ -2146,7 +2160,7 @@ export default function UlgurjiSotuv() {
         discount_amount: saleDisc, note: note || payNote || undefined,
         customer_id: custId ? Number(custId) : undefined,
         warehouse_id: warehouseId ? Number(warehouseId) : undefined,
-        debt_due_date: overridePayType === 'debt' && debtDate ? debtDate : undefined,
+        debt_due_date: debtDate && total - pPaid > 0.01 ? debtDate : undefined,
         payments: paymentsList.length > 0 ? paymentsList : undefined,
         currency_totals: Object.keys(actualDebts).length > 0 ? actualDebts : undefined,
         currency_id: currencyId,
@@ -2324,7 +2338,7 @@ export default function UlgurjiSotuv() {
     if (!cart.length) return toast.error(t('sale.emptyCart'));
     if (!hasShift) { setShowShiftModal(true); return; }
     if (!custId && (!pharmacy || debt > 0)) return toast.error(t(pharmacy ? 'wholesale.selectCustomerForDebtSale' : 'wholesale.customerNotSelectedFull'));
-    if (debt > 0 && !debtDate && showDebtDate) return toast.error(t('wholesale.enterDebtDueDate'));
+    // Qarz qolsa muddat maydoni ko'rsatiladi (ixtiyoriy): ikkinchi bosishda sanasiz ham saqlanadi
     if (debt > 0 && !showDebtDate) { setShowDebtDate(true); return; }
     const totalPaidUZS = getPaidUZS(payments); // Haqiqiy to'langan hamma pulni so'mdagi qiymati
     const types = [...new Set(payments.map(p => p.type))];
@@ -3619,7 +3633,7 @@ export default function UlgurjiSotuv() {
           
           const lineCurr = line.currency || 'UZS';
           
-          const itemsCostInCurr = cart.filter(it => (it.currency || 'UZS') === lineCurr).reduce((sum, it) => sum + itemNet(it), 0);
+          const itemsCostInCurr = payableByCurrency[lineCurr] || 0;
           
           let formattedAmt = '0';
 
@@ -3823,7 +3837,7 @@ export default function UlgurjiSotuv() {
                       ...payments.map(p => p.currency || 'UZS')
                     ])).filter(Boolean);
 
-                    const remain = { ...totalsByCurrency };
+                    const remain = { ...payableByCurrency };
                     for (const p of payments) {
                       const a = parseN(p.amt);
                       if (a <= 0 || p.type === 'debt') continue;

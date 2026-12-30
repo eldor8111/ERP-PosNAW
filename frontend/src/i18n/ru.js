@@ -740,6 +740,10 @@ export default {
 
   // === ROLES ===
   'role.admin': 'Администратор',
+  'role.warehouse': 'Кладовщик',
+  'role.courier': 'Курьер',
+  'role.agent': 'Агент',
+  'role.marketplace_agent': 'Агент маркетплейса',
   'role.cashier': 'Кассир',
   'role.manager': 'Менеджер',
   'role.director': 'Директор',
@@ -2138,7 +2142,7 @@ export default {
   'shift.cashDifference': 'Разница кассы',
   'shift.handoverSameWallet': 'Это и есть касса кассира: деньги не перемещаются',
   'shift.handoverCapped': 'Сумма перемещения ограничена фактическим остатком кассы',
-  'shift.noHandoverWallets': 'Подходящая касса не найдена',
+  'shift.noHandoverWallets': 'Нет другой кассы для сдачи денег',
   'shift.expectedCashBalance': 'Ожидаемый остаток наличных',
   'shift.handOverCash': 'Сдать наличные (Касса)',
   'shift.handOverTerminal': 'Сдать терминальные средства (Банк)',

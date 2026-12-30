@@ -2,6 +2,11 @@ import { useState, useEffect } from 'react'
 import { toast } from '../utils/toast'
 
 const ICONS = {
+  success: (
+    <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+    </svg>
+  ),
   error: (
     <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
@@ -23,6 +28,7 @@ const ICONS = {
 }
 
 const STYLES = {
+  success: 'bg-emerald-50 border-emerald-200 text-emerald-700',
   error: 'bg-red-50 border-red-200 text-red-700',
   warn:  'bg-amber-50 border-amber-200 text-amber-700',
   info:  'bg-blue-50 border-blue-200 text-blue-700',

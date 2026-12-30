@@ -98,12 +98,12 @@ export default function ShiftCloseModal({ shift, onClosed, onCancel }) {
               return (
                 <div key={pType}>
                   <div className="flex justify-between text-blue-600">
-                    <span className="capitalize">{pType} {t('shift.salesPlus')}:</span>
+                    <span>{tOr(t, `pay.${pType}`, pType)} {t('shift.salesPlus')}:</span>
                     <span className="font-bold">{fmt(uzs(map))} so'm</span>
                   </div>
                   {foreign.map(([cur, v]) => (
                     <div key={cur} className="flex justify-between text-blue-500 text-xs">
-                      <span className="capitalize">{pType} ({cur}):</span>
+                      <span>{tOr(t, `pay.${pType}`, pType)} ({cur}):</span>
                       <span className="font-bold">{cur}: {fmt(v)}</span>
                     </div>
                   ))}

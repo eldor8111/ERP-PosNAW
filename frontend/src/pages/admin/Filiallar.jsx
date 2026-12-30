@@ -537,7 +537,7 @@ function AssignUsersModal({ branch, branches, onDone, onClose }) {
                 <div className="flex-1 min-w-0">
                   <div className="text-sm font-semibold text-slate-800 truncate">{u.name || u.phone}</div>
                   <div className="text-xs text-slate-500 truncate">
-                    {u.role}{' · '}{ids.length ? ids.map(nameOf).join(', ') : tf('branch.noBranch', 'Filialsiz')}
+                    {tf(`role.${u.role}`, u.role)}{' · '}{ids.length ? ids.map(nameOf).join(', ') : tf('branch.noBranch', 'Filialsiz')}
                   </div>
                 </div>
                 {here ? (
@@ -648,8 +648,12 @@ export default function Filiallar({ embedded = false }) {
 
   const toggleBranch = (branch, isExpanded) => {
     setExpandedBranch(isExpanded ? null : branch.id);
-    if (!isExpanded && !branchUsers[branch.id]) loadBranchUsers(branch.id);
   };
+
+  // Ochiq filial xodimlari yo'q bo'lsa yuklanadi (ro'yxat yangilanganda branchUsers tozalanadi)
+  useEffect(() => {
+    if (expandedBranch && !branchUsers[expandedBranch]) loadBranchUsers(expandedBranch);
+  }, [expandedBranch, branchUsers]);
 
   const unassignedWhs = warehouses.filter(w => !w.branch_id);
   const hasInactive = branches.some(b => !b.is_active);
@@ -874,7 +878,7 @@ export default function Filiallar({ embedded = false }) {
                           {branchUsers[branch.id].items.map(u => (
                             <span key={u.id} className="text-xs font-semibold px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-slate-700">
                               {u.name || u.phone || `#${u.id}`}
-                              {u.role && <span className="text-slate-400 font-normal"> · {u.role}</span>}
+                              {u.role && <span className="text-slate-400 font-normal"> · {tf(`role.${u.role}`, u.role)}</span>}
                             </span>
                           ))}
                         </div>

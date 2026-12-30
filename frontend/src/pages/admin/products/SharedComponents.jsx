@@ -756,7 +756,7 @@ export function BulkStockEditModal({ selectedIds, products, warehouses, onClose,
 
     setSaving(true); setErr('');
     try {
-      // bitta so'rov, bitta tranzaksiya: internet uzilsa ham ochiq revizya qolmaydi
+      // bitta so'rov, bitta tranzaksiya: internet uzilsa ham ochiq reviziya qolmaydi
       await api.post('/inventory-counts/quick', {
         warehouse_id: Number(warehouseId),
         note: note || 'Tezkor qoldiq tahrirlash',

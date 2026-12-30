@@ -24,6 +24,7 @@ from app.models.product_pharma import ProductPharma
 from app.services.customer_service import lock_customer, ARCHIVED_DETAIL
 from app.services.credit_service import check_credit_limit
 from app.services.loyalty_service import get_loyalty_rules, apply_sale_loyalty
+from app.services.sale_debts import trusted_currency_debts
 from app.services.sale_cash import build_sale_payment_entries, post_sale_payments
 from app.services.sale_helpers import (
     generate_sale_number, send_tg_sync, send_tg_photo, send_tg_document, resolve_item_pricing, sale_item_variant, resolve_branch_id, resolve_txn_branch, assert_sale_items_one_branch,
@@ -670,10 +671,10 @@ def create_sale(
                 if not customer.debt_balances:
                     customer.debt_balances = {}
 
-                final_debts = {}
-                if getattr(data, "currency_totals", None):
-                    final_debts = {k: Decimal(str(v)) for k, v in data.currency_totals.items()}
-                else:
+                final_debts = trusted_currency_debts(
+                    getattr(data, "currency_totals", None), sale_items_data,
+                    getattr(data, "payments", None), debt_amount_uzs)
+                if final_debts is None:
                     currency_rates = {"UZS": Decimal("1.0")}
                     remain = {}
                     for item in sale_items_data:

@@ -3501,7 +3501,7 @@ export default function Settings() {
   }, [tab]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
-    <div className="absolute inset-0 flex bg-slate-50 z-10 overflow-hidden">
+    <div className="absolute inset-0 flex bg-slate-50 overflow-hidden">
       {/* Content Area */}
       <div className="flex-1 h-full overflow-y-auto p-4 md:p-6 lg:p-8 relative">
         <div className="max-w-6xl mx-auto">

@@ -14,6 +14,7 @@ from app.models.product import Product, ProductConversion
 from app.models.sale import Sale, SaleItem, SaleStatus, PaymentType
 from app.models.shift import Shift
 from app.models.user import User, UserRole
+from app.services.sale_debts import trusted_currency_debts
 from app.services.customer_service import lock_customer, ARCHIVED_DETAIL
 from app.services.credit_service import check_credit_limit
 from app.services.loyalty_service import (
@@ -557,10 +558,10 @@ def update_sale(db: Session, sale_id: int, data, current_user: User) -> Sale:
                     if not new_customer.debt_balances:
                         new_customer.debt_balances = {}  # type: ignore
                     
-                    final_debts = {}
-                    if hasattr(data, "currency_totals") and data.currency_totals:
-                        final_debts = {k: Decimal(str(v)) for k, v in data.currency_totals.items()}
-                    else:
+                    final_debts = trusted_currency_debts(
+                        getattr(data, "currency_totals", None), sale_items_data,
+                        getattr(data, "payments", None), new_debt_uzs)
+                    if final_debts is None:
                         currency_rates = {"UZS": Decimal("1.0")}
                         remain = {}
                         for sid in sale_items_data:
