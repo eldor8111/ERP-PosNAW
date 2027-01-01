@@ -2451,9 +2451,17 @@ function BillingTab() {
                   <select value={subForm.tariff_id} onChange={e => setSubForm(p => ({ ...p, tariff_id: e.target.value }))}
                     className="w-full border border-slate-200 rounded-xl px-3 py-2.5 text-sm font-semibold outline-none focus:ring-2 focus:ring-blue-300 bg-white">
                     <option value="">— {t('superAdmin.selectTariff')} —</option>
-                    {tariffs.filter(tr => tr.price_per_month > 0).map(tr => (
-                      <option key={tr.id} value={tr.id}>{tr.name} — {fmtMoney(tr.price_per_month)} {t('superAdmin.sumPerMonth')}</option>
-                    ))}
+                    {[true, false].map(own => {
+                      const items = tariffs.filter(tr => tr.is_active && tr.price_per_month > 0
+                        && ((tr.for_companies_from || null) === (actionModal.company.tariff_generation || null)) === own);
+                      return items.length > 0 && (
+                        <optgroup key={String(own)} label={t(own ? 'superAdmin.tariffOwnGroup' : 'superAdmin.tariffOtherGroup')}>
+                          {items.map(tr => (
+                            <option key={tr.id} value={tr.id}>{tr.name} — {fmtMoney(tr.price_per_month)} {t('superAdmin.sumPerMonth')}</option>
+                          ))}
+                        </optgroup>
+                      );
+                    })}
                   </select>
                 </div>
                 <div>
@@ -2656,6 +2664,24 @@ function SettingsTab() {
     </>
   );
 }
+/* Tariflarni avlodlarga ajratadi: bepul sinov (hammaga umumiy), eng yangi yil, ..., oldingi tariflar */
+const fmtIsoDate = (iso) => String(iso || '').split('-').reverse().join('.');
+function groupTariffs(tariffs, t) {
+  const paid = tariffs.filter(x => x.price_per_month > 0);
+  const free = tariffs.filter(x => !(x.price_per_month > 0));
+  const starts = [...new Set(paid.map(x => x.for_companies_from || ''))].sort().reverse();
+  const groups = starts.map((from, i) => ({
+    key: from || 'old',
+    title: from ? t('superAdmin.tariffGroupYear', { year: from.slice(0, 4) }) : t('superAdmin.tariffGroupOld'),
+    hint: from && !i ? t('superAdmin.tariffGroupFrom', { date: fmtIsoDate(from) })
+      : from ? t('superAdmin.tariffGroupBetween', { from: fmtIsoDate(from), to: fmtIsoDate(starts[i - 1]) })
+        : i ? t('superAdmin.tariffGroupUntil', { date: fmtIsoDate(starts[i - 1]) }) : '',
+    items: paid.filter(x => (x.for_companies_from || '') === from),
+  }));
+  if (free.length) groups.unshift({ key: 'free', title: t('superAdmin.tariffGroupFree'), hint: t('superAdmin.tariffGroupFreeHint'), items: free });
+  return groups;
+}
+
 /* ─── TARIFLAR TAB ───────────────────────────────────── */
 function TariffsTab() {
   const { t } = useLang();
@@ -2688,6 +2714,7 @@ function TariffsTab() {
     has_uzum_market: false,
     sort_order: 0,
     bhm_percent: '',
+    for_companies_from: '',
   };
   const [form, setForm] = useState(defaultForm);
   const [saving, setSaving] = useState(false);
@@ -2732,6 +2759,7 @@ function TariffsTab() {
       has_uzum_market: !!tariff.has_uzum_market,
       sort_order: tariff.sort_order ?? 0,
       bhm_percent: tariff.bhm_percent ?? '',
+      for_companies_from: tariff.for_companies_from || '',
     });
     setShowForm(true);
   };
@@ -2739,7 +2767,12 @@ function TariffsTab() {
   const save = async () => {
     if (!form.name.trim()) return alert(t('superAdmin.enterTariffName'));
     setSaving(true);
-    const body = { ...form };
+    // Bo'sh maydon null bo'lib ketadi (bo'sh satrni server son yoki sana deb o'qiy olmaydi)
+    const body = {
+      ...form,
+      bhm_percent: form.bhm_percent === '' ? null : form.bhm_percent,
+      for_companies_from: form.for_companies_from || null,
+    };
     try {
       if (editItem) {
         await api.put(`/billing/tariffs/${editItem.id}`, body);
@@ -2780,8 +2813,15 @@ function TariffsTab() {
         {loading ? (
           <div className="flex justify-center py-16"><div className="w-8 h-8 border-4 border-blue-500 border-t-transparent rounded-full animate-spin" /></div>
         ) : (
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 p-6">
-            {tariffs.map(tariff => {
+          <div className="p-6 space-y-8">
+            {groupTariffs(tariffs, t).map(group => (
+            <section key={group.key}>
+              <div className="flex items-baseline gap-x-3 gap-y-1 flex-wrap mb-3">
+                <h4 className="text-base font-bold text-slate-800">{group.title}</h4>
+                {group.hint && <span className="text-xs text-slate-500">{group.hint}</span>}
+              </div>
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            {group.items.map(tariff => {
               const nameLower = (tariff.name || '').toLowerCase();
               let tierBadge = 'Distribyutor Start';
               let badgeCls = 'bg-sky-600 text-white shadow-xs';
@@ -2998,6 +3038,9 @@ function TariffsTab() {
                 </div>
               );
             })}
+              </div>
+            </section>
+            ))}
             {tariffs.length === 0 && (
               <div className="col-span-full py-14 text-center text-slate-400 text-sm font-semibold">
                 {t('superAdmin.noTariffsYet')}
@@ -3051,6 +3094,11 @@ function TariffsTab() {
                 <div>
                   <label className="block text-xs font-bold text-slate-600 mb-1">{t('superAdmin.minDurationMonths')}</label>
                   <input type="number" value={form.min_duration_months} onChange={e => setForm(p => ({ ...p, min_duration_months: Math.max(1, Number(e.target.value)) }))} className={inp} min="1" max="24" />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-bold text-slate-600 mb-1">{t('superAdmin.tariffForFrom')}</label>
+                  <input type="date" value={form.for_companies_from} onChange={e => setForm(p => ({ ...p, for_companies_from: e.target.value }))} className={inp} />
+                  <p className="mt-1 text-[11px] text-slate-500">{t('superAdmin.tariffForFromHint')}</p>
                 </div>
               </div>
 

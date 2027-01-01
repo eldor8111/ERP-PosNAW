@@ -2,15 +2,16 @@
 Billing API — Tariflar, Balans, Obuna boshqaruvi.
 Super Admin barcha korxonalarni boshqaradi.
 """
-from datetime import datetime, timezone, timedelta
+from datetime import date, datetime, timezone, timedelta
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException  # type: ignore
+from fastapi import APIRouter, Depends, HTTPException, Request  # type: ignore
 from pydantic import BaseModel, field_validator  # type: ignore
+from sqlalchemy import or_  # type: ignore
 from sqlalchemy.orm import Session  # type: ignore
 
 from app.core.audit import log_action  # type: ignore
-from app.core.dependencies import get_current_user, get_current_user_allow_expired  # type: ignore
+from app.core.dependencies import get_current_user, get_current_user_allow_expired, optional_bearer  # type: ignore
 from app.database import get_db  # type: ignore
 from app.models.billing import Tariff, BalanceLog, FeaturePackage, CompanyPackage  # type: ignore
 from app.models.company import Company  # type: ignore
@@ -95,6 +96,49 @@ def require_billing_owner_allow_expired(user: User = Depends(get_current_user_al
     return user
 
 
+# ─── Tarif avlodlari (2027 va keyingi yillar) ─────────────────────────────────
+# Korxona qachon ro'yxatdan o'tgan bo'lsa, o'sha paytdagi tariflarni ko'radi va sotib oladi:
+# yangi tariflar chiqsa ham oldingi korxonalar narxi o'zgarmaydi.
+
+def _generation_starts(db: Session) -> list:
+    """Sotuvdagi tarif avlodlarining boshlanish sanalari (NULL — eng birinchi avlod, ro'yxatga kirmaydi)."""
+    rows = db.query(Tariff.for_companies_from).filter(
+        Tariff.business_type == RETAIL, Tariff.is_active == True, Tariff.price_per_month > 0,  # noqa: E712
+        Tariff.for_companies_from.isnot(None),
+    ).distinct().all()
+    return [r[0] for r in rows]
+
+
+def _company_generation(starts: list, company: Optional[Company]) -> Optional[date]:
+    """Korxonaning tarif avlodi. Korxonasiz (hali ro'yxatdan o'tmagan mehmon) — bugungi avlod."""
+    moment = company.created_at if company is not None else datetime.now(timezone.utc)
+    if moment is None:
+        return None
+    if moment.tzinfo is not None:
+        moment = moment.astimezone(timezone.utc).replace(tzinfo=None)
+    day = (moment + timedelta(hours=5)).date()  # bazada UTC, sana Toshkent bo'yicha
+    return max((s for s in starts if s <= day), default=None)
+
+
+def _available_tariffs(db: Session, company: Optional[Company]):
+    """Korxona o'zi sotib oladigan tariflar: o'z avlodi va hozirgi tarifi (super admin boshqa avloddan bergan bo'lsa)."""
+    cond = Tariff.for_companies_from == _company_generation(_generation_starts(db), company)
+    if company is not None and company.tariff_id:
+        cond = or_(cond, Tariff.id == company.tariff_id)
+    return db.query(Tariff).filter(Tariff.business_type == RETAIL, Tariff.is_active == True,  # noqa: E712
+                                   Tariff.price_per_month > 0, cond)
+
+
+def _optional_user(request: Request, credentials=Depends(optional_bearer), db: Session = Depends(get_db)) -> Optional[User]:
+    """Token bo'lsa foydalanuvchi, bo'lmasa yoki yaroqsiz bo'lsa None (tariflar ro'yxati ochiq)."""
+    if credentials is None:
+        return None
+    try:
+        return get_current_user_allow_expired(request, credentials, db)
+    except HTTPException:
+        return None
+
+
 def _tariff_out(t: Tariff, bhm: Optional[float] = None) -> dict:
     price = float(t.price_per_month or 0)
     if t.bhm_percent and t.bhm_percent > 0:
@@ -123,6 +167,7 @@ def _tariff_out(t: Tariff, bhm: Optional[float] = None) -> dict:
         "is_active": t.is_active,
         "sort_order": t.sort_order,
         "bhm_percent": float(t.bhm_percent) if t.bhm_percent is not None else None,
+        "for_companies_from": t.for_companies_from.isoformat() if t.for_companies_from else None,
         "created_at": t.created_at.isoformat() if t.created_at else None,
     }
 
@@ -197,14 +242,18 @@ def get_payment_settings(
 def list_tariffs(
         all: bool = False,
         db: Session = Depends(get_db),
+        user: Optional[User] = Depends(_optional_user),
 ):
     """Barcha faol tariflar (hamma foydalanuvchilar ko'ra oladi, BHM asosida narxlar).
-    `all=true` (Super Admin) nofaollarini ham qaytaradi. Faqat do'kon tariflari: restoran alohida loyihada."""
+    Korxona faqat o'z avlodidagi tariflarni ko'radi (`for_companies_from`), mehmon eng yangilarini.
+    `all=true` (Super Admin) hammasini, nofaollarini ham qaytaradi. Faqat do'kon tariflari: restoran alohida loyihada."""
     bhm = get_bhm_amount(db)
-    query = db.query(Tariff).filter(Tariff.business_type == RETAIL)
-    if not all:
-        query = query.filter(Tariff.is_active == True, Tariff.price_per_month > 0)
-    tariffs = query.order_by(Tariff.sort_order).all()
+    if all:
+        query = db.query(Tariff).filter(Tariff.business_type == RETAIL)
+    else:
+        company = db.query(Company).filter(Company.id == user.company_id).first() if user and user.company_id else None
+        query = _available_tariffs(db, company)
+    tariffs = query.order_by(Tariff.sort_order, Tariff.id).all()
     return [_tariff_out(t, bhm) for t in tariffs]
 
 
@@ -217,7 +266,8 @@ def get_tariff_quote(
 ):
     """Muayyan tarif va oylar soni bo'yicha narx va chegirma hisoboti.
     `usage_warnings` — joriy foydalanish shu tarif limitidan oshsa (T3.9; hech narsa bloklanmaydi)."""
-    t = db.query(Tariff).filter(Tariff.id == tariff_id, Tariff.is_active == True, Tariff.business_type == RETAIL).first()
+    company = db.query(Company).filter(Company.id == user.company_id).first() if user.company_id else None
+    t = _available_tariffs(db, company).filter(Tariff.id == tariff_id).first()
     if not t:
         raise HTTPException(status_code=404, detail="Tarif topilmadi")
     bhm = get_bhm_amount(db)
@@ -248,6 +298,7 @@ class TariffCreate(BaseModel):
     period_discounts: Optional[dict] = None
     sort_order: int = 0
     bhm_percent: Optional[float] = None
+    for_companies_from: Optional[date] = None
 
 
 @router.post("/tariffs")
@@ -277,13 +328,14 @@ def create_tariff(
         period_discounts=data.period_discounts,
         sort_order=data.sort_order,
         bhm_percent=data.bhm_percent,
+        for_companies_from=data.for_companies_from,
         business_type=RETAIL,
         created_at=datetime.now(timezone.utc),
     )
     db.add(t)
     db.commit()
     db.refresh(t)
-    return _tariff_out(t)
+    return _tariff_out(t, get_bhm_amount(db))
 
 
 class TariffUpdate(BaseModel):
@@ -308,6 +360,7 @@ class TariffUpdate(BaseModel):
     is_active: Optional[bool] = None
     sort_order: Optional[int] = None
     bhm_percent: Optional[float] = None
+    for_companies_from: Optional[date] = None
 
 
 @router.put("/tariffs/{tariff_id}")
@@ -322,9 +375,13 @@ def update_tariff(
         raise HTTPException(status_code=404, detail="Tarif topilmadi")
     for field, val in data.model_dump(exclude_none=True).items():
         setattr(t, field, val)
+    # Bo'shatish mumkin bo'lgan maydonlar: ochiq null yuborilsa tozalanadi
+    for field in ("bhm_percent", "for_companies_from"):
+        if field in data.model_fields_set and getattr(data, field) is None:
+            setattr(t, field, None)
     db.commit()
     db.refresh(t)
-    return _tariff_out(t)
+    return _tariff_out(t, get_bhm_amount(db))
 
 
 @router.delete("/tariffs/{tariff_id}")
@@ -385,7 +442,12 @@ def list_companies_billing(
 ):
     """Barcha korxonalar billing holati"""
     companies = db.query(Company).order_by(Company.id).all()
-    return [_company_billing_out(c, db) for c in companies]
+    starts = _generation_starts(db)
+    out = []
+    for c in companies:
+        gen = _company_generation(starts, c)
+        out.append({**_company_billing_out(c, db), "tariff_generation": gen.isoformat() if gen else None})
+    return out
 
 
 @router.get("/companies/{company_id}")
@@ -645,8 +707,7 @@ def subscribe_my_company(
     if not c:
         raise HTTPException(status_code=404, detail="Korxona topilmadi")
 
-    tariff = db.query(Tariff).filter(Tariff.id == data.tariff_id, Tariff.is_active == True,
-                                     Tariff.business_type == RETAIL).first()
+    tariff = _available_tariffs(db, c).filter(Tariff.id == data.tariff_id).first()
     if not tariff:
         raise HTTPException(status_code=404, detail="Tarif topilmadi")
 
